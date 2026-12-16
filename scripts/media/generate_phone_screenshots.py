@@ -10,8 +10,8 @@ national teams only) copied into the debug app in place of its data, the
 language of the app chosen, the test run, the PNGs copied into
 `android/fastlane/metadata/android/<locale>/images/phoneScreenshots/`.
 
-    scripts/generate_phone_screenshots.py [--out DIR] [--langs it,en]
-    scripts/generate_phone_screenshots.py --site --video-match 2026-11-06_japan
+    scripts/media/generate_phone_screenshots.py [--out DIR] [--langs it,en]
+    scripts/media/generate_phone_screenshots.py --site --video-match 2026-11-06_japan
 
 With `--site` also the phone of the site (`web/src/assets/screens/<lang>/
 phone-*.webp`, laid over the desktop window of each feature): four
@@ -54,7 +54,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import generate_screenshots as desktop  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 ANDROID = ROOT / "android"
 LISTING = ANDROID / "fastlane" / "metadata" / "android"
 APP = "io.github.naighes.scout4all"

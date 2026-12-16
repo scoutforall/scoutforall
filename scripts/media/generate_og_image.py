@@ -8,7 +8,7 @@ fonts (`web/src/assets/fonts`) and colors, and the screenshot of the scouting
 of an attack (`web/src/assets/screens/en/scouting-attack.webp`, made by
 `generate_screenshots.py`): run this after the screenshots change.
 
-    scripts/generate_og_image.py [--out FILE] [--keep]
+    scripts/media/generate_og_image.py [--out FILE] [--keep]
 
 `--keep` keeps the page (printed) to look at it in a browser.
 Needs: Google Chrome (or `CHROME` its path), ImageMagick.
@@ -23,7 +23,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "web"
 FONTS = WEB / "src" / "assets" / "fonts"
 LOGO = WEB / "src" / "assets" / "theme-images" / "logo.svg"

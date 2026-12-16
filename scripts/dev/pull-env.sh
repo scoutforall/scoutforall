@@ -5,7 +5,7 @@
 # there. `--force` replaces an existing `.env`.
 set -eu
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 if [ -e .env ] && [ "${1:-}" != "--force" ]; then
     echo ".env is there already: --force to replace it" >&2
@@ -19,7 +19,7 @@ server="$(gh variable list --json name,value \
     --jq '.[] | select(.name == "ANALYTICS_UPLOAD_URL") | "#\(.name)=\"\(.value)\""')"
 
 {
-    echo "# from the variables of ${repository}: scripts/pull-env.sh"
+    echo "# from the variables of ${repository}: scripts/dev/pull-env.sh"
     echo "SCOUT4ALL_REPOSITORY_URL=\"${repository}\""
     echo "${values}"
     echo "# uncomment to send the statistics of this build to the server"

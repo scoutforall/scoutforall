@@ -137,7 +137,7 @@ dependencies {
     testImplementation("net.java.dev.jna:jna:5.19.1")
     testImplementation("androidx.work:work-testing:2.12.0")
     // the screenshots of Play, taken on a phone by
-    // scripts/generate_phone_screenshots.py: the real app, the real core
+    // scripts/media/generate_phone_screenshots.py: the real app, the real core
     androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test:runner:1.7.0")

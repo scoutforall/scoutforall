@@ -5,20 +5,20 @@
 # files of the 2021 MEVZA league (men and women), downloaded once into a
 # cache and never committed: they aren't ours to share.
 #
-#     scripts/bench.sh                     the table of the times, on the
+#     scripts/dev/bench.sh                     the table of the times, on the
 #                                          archives 1x300 and 10x100
-#     scripts/bench.sh generate DIR [TxM]  an archive of T teams of M matches
+#     scripts/dev/bench.sh generate DIR [TxM]  an archive of T teams of M matches
 #                                          each (default 1x300) kept in DIR,
 #                                          e.g. to try the apps on it
-#     scripts/bench.sh measure DIR         the reads on DIR, e.g. a copy of
+#     scripts/dev/bench.sh measure DIR         the reads on DIR, e.g. a copy of
 #                                          ~/.scout4all: the cache of the
 #                                          lists is emptied (and rebuilt),
 #                                          to time them without it
-#     scripts/bench.sh scouting DIR        the scouting of the match in
+#     scripts/dev/bench.sh scouting DIR        the scouting of the match in
 #                                          progress of an archive made by
 #                                          `generate` (it changes its last
 #                                          event back and forth)
-#     scripts/bench.sh reports DIR OUT     the statistics of every match and
+#     scripts/dev/bench.sh reports DIR OUT     the statistics of every match and
 #                                          team of DIR, as files in OUT: run
 #                                          before and after a change, then
 #                                          `diff -r` (e.g. on an archive of
@@ -41,7 +41,7 @@
 # The files: $SCOUT4ALL_DVW, else ~/.cache/scout4all/dvw (or under
 # $XDG_CACHE_HOME). Needs: cargo, curl.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 dvw="${SCOUT4ALL_DVW:-${XDG_CACHE_HOME:-$HOME/.cache}/scout4all/dvw}"
 # the download pages of the MEVZA, women and men

@@ -27,7 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /** The screenshots of the Play listing, taken by the app on a phone
- * (`scripts/generate_phone_screenshots.py`): the example matches copied into
+ * (`scripts/media/generate_phone_screenshots.py`): the example matches copied into
  * the app, its language chosen, then the screens reached as the user does,
  * by what they read on them (in the language of the app) and not by where
  * they are on the screen. Each one saved as `files/play-shots/<name>.png`,

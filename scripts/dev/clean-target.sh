@@ -6,13 +6,13 @@
 # of 300 MB copies of the desktop executable, most of it written in a few
 # days).
 #
-#     scripts/clean-target.sh              what would go, and how much: it
+#     scripts/dev/clean-target.sh              what would go, and how much: it
 #                                          removes nothing
-#     scripts/clean-target.sh --apply      removes it
-#     scripts/clean-target.sh --days N     the age of what is stale, by the
+#     scripts/dev/clean-target.sh --apply      removes it
+#     scripts/dev/clean-target.sh --days N     the age of what is stale, by the
 #                                          time of the last change (default
 #                                          7)
-#     scripts/clean-target.sh --all        `cargo clean`, the whole target/
+#     scripts/dev/clean-target.sh --all        `cargo clean`, the whole target/
 #                                          (with --apply)
 #
 # What is stale, in every profile and target (debug, release, mobile, the
@@ -24,7 +24,7 @@
 #
 # The target/ is CARGO_TARGET_DIR if set.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 days=7
 apply=0

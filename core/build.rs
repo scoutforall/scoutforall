@@ -20,7 +20,7 @@ const VARIABLES: [&str; 7] = [
 fn main() {
     let file = Path::new("../.env");
     // watched only when there: cargo would take a missing file as changed at
-    // every build (scripts/pull-env.sh touches this script when it creates it)
+    // every build (scripts/dev/pull-env.sh touches this script when it creates it)
     if file.exists() {
         println!("cargo:rerun-if-changed={}", file.display());
     }

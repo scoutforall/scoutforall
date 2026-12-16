@@ -107,7 +107,7 @@ jobs:
       - name: check lockfile matches Cargo.toml
         run: cargo metadata --locked --format-version 1 > /dev/null
       - name: check the licenses of the libraries are up to date
-        run: python3 scripts/licenses.py --check
+        run: python3 scripts/generate/licenses.py --check
 
   clippy:
     name: clippy
@@ -185,7 +185,7 @@ jobs:
       - name: compile nextest
         if: steps.nextest.outcome != 'success'
         run: cargo install cargo-nextest --locked
-      - run: scripts/test.sh
+      - run: scripts/dev/test.sh
         env:
           RUST_BACKTRACE: full
           CI: "true"

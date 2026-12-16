@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Releases the next version: major, minor or patch.
 #
-#     scripts/release.sh <major|minor|patch>
+#     scripts/release/release.sh <major|minor|patch>
 #
 # From master, up to date with origin and clean, but for the release notes
 # of the app (android/fastlane/metadata/android/<language>/changelogs/
@@ -12,7 +12,7 @@
 # (the app, to Play).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT}"
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -20,7 +20,7 @@ die() { echo "error: $*" >&2; exit 1; }
 part="${1:-}"
 case "${part}" in
     major|minor|patch) ;;
-    *) die "usage: scripts/release.sh <major|minor|patch>" ;;
+    *) die "usage: scripts/release/release.sh <major|minor|patch>" ;;
 esac
 
 # --- where we are -------------------------------------------------------

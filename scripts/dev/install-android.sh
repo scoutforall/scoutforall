@@ -2,10 +2,10 @@
 # Builds the Android app and installs it on the phone connected over adb (USB
 # debugging on), keeping its data, then opens it. The release build by default:
 # the debug one is far slower. Needs what android/README.md asks to build.
-# Usage: scripts/install-android.sh [--debug]
+# Usage: scripts/dev/install-android.sh [--debug]
 # With more than one device, choose it with ANDROID_SERIAL (see `adb devices`).
 set -euo pipefail
-cd "$(dirname "$0")/../android"
+cd "$(dirname "$0")/../../android"
 
 case "${1:-}" in
   "") variant=release ;;

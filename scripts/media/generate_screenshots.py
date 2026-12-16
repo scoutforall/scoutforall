@@ -13,7 +13,7 @@ in the data (`--video-data`, default `~/.scout4all`), or its id of before
 the database (the name of its folder then), which keeps the video and how
 it lines up with the events (the shared archives leave them out).
 
-    scripts/generate_screenshots.py --video-match 2026-11-06_japan
+    scripts/media/generate_screenshots.py --video-match 2026-11-06_japan
 
 The data are copied (the database with SQLite's backup, safe with the app
 open) and opened once by the app before the plan, so that a folder of
@@ -45,7 +45,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 LANGS = ["en", "it", "pt", "pl", "ja"]
 # the window of a 13" Mac at full screen, in points: the captures (twice as
 # large on a Retina screen) are made 2000 x 1256 for the site

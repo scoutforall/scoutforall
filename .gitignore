@@ -5,3 +5,6 @@ TODO
 .DS_Store
 .astro
 dashboard/
+
+# python caches
+__pycache__/

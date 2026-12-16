@@ -7,7 +7,7 @@ Each license text appears once, followed by the libraries under it with their
 copyright lines. Run it after changing dependencies; `--check` fails when the
 file is out of date (CI).
 
-    python3 scripts/licenses.py [--check]
+    python3 scripts/generate/licenses.py [--check]
 """
 
 import json
@@ -16,7 +16,7 @@ import re
 import subprocess
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "core" / "licenses" / "libraries.txt"
 OURS = {"scout4all-core", "scout4all-desktop", "scout4all-mobile", "scout4all-keys"}
 DESKTOP_TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc",
@@ -181,7 +181,7 @@ def main():
     match sys.argv[1:]:
         case ["--check"]:
             if not OUT.exists() or OUT.read_text() != body:
-                sys.exit(f"{OUT.relative_to(ROOT)} is out of date: run scripts/licenses.py")
+                sys.exit(f"{OUT.relative_to(ROOT)} is out of date: run scripts/generate/licenses.py")
         case _:
             OUT.parent.mkdir(exist_ok=True)
             OUT.write_text(body)

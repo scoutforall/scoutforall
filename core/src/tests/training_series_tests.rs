@@ -1,7 +1,7 @@
 //! The repetition of sessions (TODO/021 step 7): generation by weekday
 //! bands, conflicts, group edit and removal. The times are local and naive,
 //! so the cases with daylight saving time, leap days and months of different
-//! length must come out the same in every time zone (`scripts/test.sh`).
+//! length must come out the same in every time zone (`scripts/dev/test.sh`).
 
 #[cfg(test)]
 mod tests {
