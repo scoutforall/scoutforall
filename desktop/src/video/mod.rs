@@ -4337,7 +4337,7 @@ pub(crate) mod screen_tests {
         assert!(whole.sequence && !whole.is_clips());
     }
 
-    /// The real match (TODO/001, files in ~/Downloads): the attacks from 4
+    /// The real match (Cortona, the DVW and the two videos in ~/Downloads): the attacks from 4
     /// of the outside hitter with the most, their time in the video, to
     /// look at the frames with ffmpeg. `cargo test -p scout4all-desktop --
     /// --ignored real_clips --nocapture`
