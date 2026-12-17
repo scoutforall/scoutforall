@@ -171,7 +171,7 @@ mod tests {
                 name: file_name(p),
             })
             .collect();
-        review(app, team, m).add_files(files, 0).unwrap();
+        review(app, team, m).add_files(files, 0, None).unwrap();
     }
 
     fn write(dir: &std::path::Path, name: &str, content: &[u8]) -> String {

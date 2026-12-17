@@ -10,7 +10,7 @@ use crate::{
     clips_of, count_of, parse_id,
     strip::{ClipSpan, clip_spans},
 };
-use chrono::FixedOffset;
+use chrono::{DateTime, FixedOffset};
 use scout4all_core::{
     shapes::{enums::PhaseEnum, r#match::MatchEntry},
     video::{
@@ -18,6 +18,7 @@ use scout4all_core::{
         file_name,
     },
     video_copy::{self, Content, CopyError},
+    video_start::{self, ByteSource, FileSource, Start, Window},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -83,6 +84,28 @@ pub struct NewVideoFile {
     /// its SHA-256, in lowercase hexadecimal, when a copy read it already
     #[uniffi(default = None)]
     pub sha256: Option<String>,
+}
+
+/// The bytes of the files chosen, read by the app: what tells when a file
+/// starts when its name doesn't (TODO/021). Only for the documents of
+/// Android (`content://`): the core reads the files on the disk itself.
+#[uniffi::export(with_foreign)]
+pub trait FileBytes: Send + Sync {
+    /// Up to `len` bytes of the document `path` from `offset`: fewer at its
+    /// end, none when it can't be read.
+    fn read_at(&self, path: String, offset: u64, len: u32) -> Option<Vec<u8>>;
+}
+
+// a document, read through the app
+struct Document<'a> {
+    bytes: &'a dyn FileBytes,
+    path: &'a str,
+}
+
+impl ByteSource for Document<'_> {
+    fn read_at(&self, offset: u64, len: u32) -> Option<Vec<u8>> {
+        self.bytes.read_at(self.path.to_string(), offset, len)
+    }
 }
 
 /// A file of the video, in the order played.
@@ -248,6 +271,41 @@ pub struct TeamClipMatch {
 pub struct VideoReview {
     core: Arc<Scout4All>,
     state: Mutex<Review>,
+}
+
+impl VideoReview {
+    /// When the file chosen starts (`video_start::start_of`).
+    fn start_of(
+        &self,
+        file: &NewVideoFile,
+        offset: FixedOffset,
+        match_start: DateTime<FixedOffset>,
+        bytes: Option<&dyn FileBytes>,
+    ) -> Start {
+        let on_disk = match video::is_document(&file.path) {
+            true => None,
+            false => FileSource::open(&video::resolved_path(
+                self.core.archive_folder(),
+                &file.path,
+            )),
+        };
+        let document = bytes.map(|bytes| Document {
+            bytes,
+            path: &file.path,
+        });
+        let source: Option<&dyn ByteSource> = match (&on_disk, &document) {
+            (Some(disk), _) => Some(disk),
+            (None, Some(document)) => Some(document),
+            (None, None) => None,
+        };
+        video_start::start_of(
+            Path::new(&file.name),
+            offset,
+            source,
+            match_start,
+            &Window::default(),
+        )
+    }
 }
 
 struct Review {
@@ -720,31 +778,50 @@ impl VideoReview {
     }
 
     /// The files chosen added, the ones already there skipped, all in the
-    /// order of their starts (from their names, in the time zone of the
-    /// phone, `utc_offset_s` east of UTC).
+    /// order of their starts: from their names, in the time zone of the
+    /// phone (`utc_offset_s` east of UTC), otherwise from what each file
+    /// says of itself (`video_start`), read on the disk or, for a document
+    /// of Android, through `bytes`.
+    #[uniffi::method(default(bytes = None))]
     pub fn add_files(
         &self,
         files: Vec<NewVideoFile>,
         utc_offset_s: i32,
+        bytes: Option<Arc<dyn FileBytes>>,
     ) -> Result<(), MobileError> {
         let offset =
             FixedOffset::east_opt(utc_offset_s).unwrap_or_else(|| self.core.clock.offset());
-        let mut st = self.state();
-        let Some(profile) = st.profile.clone() else {
-            return Ok(());
+        let (match_start, there) = {
+            let st = self.state();
+            let Some(profile) = &st.profile else {
+                return Ok(());
+            };
+            let there: Vec<String> = profile.files.iter().map(|f| f.path.clone()).collect();
+            (st.the_match.date, there)
         };
-        let fresh: Vec<VideoFile> = files
-            .iter()
-            .filter(|f| !profile.files.iter().any(|there| there.path == f.path))
-            .map(|f| VideoFile {
+        // read with the state free: `bytes` may be the app's
+        let fresh = files.iter().filter(|f| !there.contains(&f.path)).map(|f| {
+            let start = self.start_of(f, offset, match_start, bytes.as_deref());
+            (f, start)
+        });
+        let fresh: Vec<VideoFile> = video_start::in_order(fresh.collect())
+            .into_iter()
+            .map(|(f, start)| VideoFile {
                 path: f.path.clone(),
                 name: Some(f.name.clone()),
-                start: video::start_from_name(Path::new(&f.name), offset),
+                start: start.saved(),
                 size: f.size,
                 sha256: f.sha256.clone(),
             })
             .collect();
-        let files = video::in_order([profile.files.clone(), fresh].concat());
+        let mut st = self.state();
+        let Some(profile) = st.profile.clone() else {
+            return Ok(());
+        };
+        let fresh = fresh
+            .into_iter()
+            .filter(|f| !profile.files.iter().any(|there| there.path == f.path));
+        let files = video::in_order([profile.files.clone(), fresh.collect()].concat());
         // the durations read again by the player
         st.durations.clear();
         self.save(&mut st, VideoProfile { files, ..profile })
@@ -1658,6 +1735,77 @@ pub(crate) mod tests {
         }
     }
 
+    const MAC: &[u8] = include_bytes!("../../core/src/tests/fixtures/video/mac_quicktime.mov");
+    const ANDROID: &[u8] = include_bytes!("../../core/src/tests/fixtures/video/android_xiaomi.mp4");
+
+    /// The documents of Android, as the app reads them.
+    struct Documents(Vec<(String, &'static [u8])>);
+
+    impl FileBytes for Documents {
+        fn read_at(&self, path: String, offset: u64, len: u32) -> Option<Vec<u8>> {
+            let (_, bytes) = self.0.iter().find(|(p, _)| *p == path)?;
+            bytes.read_at(offset, len)
+        }
+    }
+
+    /// Without the time in their names, the files start when they say with
+    /// their time zone, near the match (on the day of the fixture, without
+    /// an hour: from midnight); otherwise their other time only orders them
+    /// (TODO/021). Read on the disk, and through the app for its documents.
+    #[test]
+    fn the_start_from_what_the_files_say() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, team, m) = imported(&dir);
+        let review = app.video_review(team, m, MatchSide::A, None).unwrap();
+        // the recording of the Mac moved to the night of the match
+        let at = MAC
+            .windows(24)
+            .position(|w| w == b"2026-12-17T12:03:55+0100")
+            .unwrap();
+        let near = [&MAC[..at], b"2015-01-25T01:30:00+0100", &MAC[at + 24..]].concat();
+        let on_disk = dir.path().join("Movie Recording.mov");
+        std::fs::write(&on_disk, near).unwrap();
+        let document = |name: &str| file(name).path;
+        let documents = Documents(vec![
+            (document("far.mov"), MAC),
+            (document("GX010001.mp4"), ANDROID),
+        ]);
+        let added = NewVideoFile {
+            path: on_disk.to_string_lossy().into_owned(),
+            name: "Movie Recording.mov".into(),
+            size: None,
+            sha256: None,
+        };
+        review
+            .add_files(
+                vec![
+                    file("none.mp4"),
+                    file("far.mov"),
+                    file("GX010001.mp4"),
+                    added,
+                ],
+                3600,
+                Some(Arc::new(documents)),
+            )
+            .unwrap();
+        let files: Vec<(String, Option<String>)> = review
+            .files()
+            .into_iter()
+            .map(|f| (f.name, f.start))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("Movie Recording.mov".into(), Some("01:30:00".into())),
+                // the end of its recording, 10:56:23 UTC
+                ("GX010001.mp4".into(), None),
+                // 12:03:55 of another day: by its `mvhd`, 11:03:59 UTC
+                ("far.mov".into(), None),
+                ("none.mp4".into(), None),
+            ]
+        );
+    }
+
     /// Files added by their `content://`, in the order of the times in
     /// their names, kept in `video.json`; moved and removed.
     #[test]
@@ -1674,6 +1822,7 @@ pub(crate) mod tests {
             .add_files(
                 vec![file("20150125 185442.mp4"), file("20150125 175252.mp4")],
                 3600,
+                None,
             )
             .unwrap();
         let names: Vec<String> = review.files().into_iter().map(|f| f.name).collect();
@@ -1681,7 +1830,7 @@ pub(crate) mod tests {
         assert_eq!(review.files()[0].start.as_deref(), Some("17:52:52"));
         // the same again: skipped
         review
-            .add_files(vec![file("20150125 175252.mp4")], 3600)
+            .add_files(vec![file("20150125 175252.mp4")], 3600, None)
             .unwrap();
         assert_eq!(review.files().len(), 2);
         assert!(app.has_video(team.clone(), m.clone()).unwrap());
@@ -1733,7 +1882,7 @@ pub(crate) mod tests {
             name: "b.mp4".into(),
         };
         review
-            .add_files(vec![candidates[0].clone(), unknown], 0)
+            .add_files(vec![candidates[0].clone(), unknown], 0, None)
             .unwrap();
         let sizes: Vec<Option<u64>> = review
             .state()
@@ -1773,10 +1922,11 @@ pub(crate) mod tests {
                 added("here.mp4"),
             ],
             0,
+            None,
         )
         .unwrap();
         review(&other_team, &other)
-            .add_files(vec![added("b.mp4")], 0)
+            .add_files(vec![added("b.mp4")], 0, None)
             .unwrap();
         let before = one.files();
         let missing: Vec<String> = one.missing_files().into_iter().map(|f| f.name).collect();
@@ -1912,7 +2062,7 @@ pub(crate) mod tests {
             .video_review(team, m.clone(), MatchSide::A, None)
             .unwrap();
         review
-            .add_files(vec![file("a.mp4"), file("b.mp4")], 0)
+            .add_files(vec![file("a.mp4"), file("b.mp4")], 0, None)
             .unwrap();
         let paths: Vec<String> = review.files().into_iter().map(|f| f.path).collect();
         // its own doesn't count
@@ -1992,7 +2142,11 @@ pub(crate) mod tests {
             name: file_name(path),
         };
         review
-            .add_files(vec![new(".videos/a.mp4"), new(outside), file("c.mp4")], 0)
+            .add_files(
+                vec![new(".videos/a.mp4"), new(outside), file("c.mp4")],
+                0,
+                None,
+            )
             .unwrap();
         let rows: Vec<(String, String, bool)> = review
             .files()
@@ -2055,6 +2209,7 @@ pub(crate) mod tests {
                     name: file_name(&path),
                 }],
                 0,
+                None,
             )
             .unwrap();
         let before = review.files().remove(0);
@@ -2117,7 +2272,9 @@ pub(crate) mod tests {
             .clone()
             .video_review(team, m, MatchSide::A, None)
             .unwrap();
-        review.add_files(vec![file("partita.mp4")], 0).unwrap();
+        review
+            .add_files(vec![file("partita.mp4")], 0, None)
+            .unwrap();
         review.set_durations(vec![3 * 3600 * 1000]).unwrap();
         assert_eq!(review.alignment(), VideoAlignment::Missing);
         let events = review.events();
@@ -2172,7 +2329,9 @@ pub(crate) mod tests {
             .clone()
             .video_review(team, m, MatchSide::A, None)
             .unwrap();
-        review.add_files(vec![file("partita.mp4")], 0).unwrap();
+        review
+            .add_files(vec![file("partita.mp4")], 0, None)
+            .unwrap();
         review.set_durations(vec![3 * 3600 * 1000]).unwrap();
         let at = |i: usize| review.events()[i].offset_ms;
         assert!(!review.time_only_this(1));
@@ -2235,7 +2394,7 @@ pub(crate) mod tests {
             .clone()
             .video_review(team.clone(), m.clone(), MatchSide::A, None)
             .unwrap();
-        of_a.add_files(vec![file("a.mp4")], 0).unwrap();
+        of_a.add_files(vec![file("a.mp4")], 0, None).unwrap();
         of_a.set_durations(vec![9_000_000]).unwrap();
         of_a.anchor_here(0, 10_000).unwrap();
         let origins = app.origins_of_b(&team, &m).unwrap();
@@ -2334,7 +2493,7 @@ pub(crate) mod tests {
             .video_review(team.clone(), m.clone(), MatchSide::A, None)
             .unwrap();
         whole
-            .add_files(vec![file("a.mp4"), file("b.mp4")], 0)
+            .add_files(vec![file("a.mp4"), file("b.mp4")], 0, None)
             .unwrap();
         whole.set_durations(vec![1_800_000, 9_000_000]).unwrap();
         whole.anchor_here(0, 10_000).unwrap();
@@ -2417,7 +2576,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (app, team, id) = imported(&dir);
         let review = app.video_review(team, id, MatchSide::A, None).unwrap();
-        review.add_files(vec![file("a.mp4")], 0).unwrap();
+        review.add_files(vec![file("a.mp4")], 0, None).unwrap();
         review.set_durations(vec![3 * 3600 * 1000]).unwrap();
         review.anchor_here(0, 10_000).unwrap();
         assert_eq!(review.outside(), 0);

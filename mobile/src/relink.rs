@@ -158,7 +158,7 @@ mod tests {
         app.clone()
             .video_review(team.into(), m.into(), MatchSide::A, None)
             .unwrap()
-            .add_files(files.to_vec(), 0)
+            .add_files(files.to_vec(), 0, None)
             .unwrap();
     }
 

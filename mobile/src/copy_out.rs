@@ -141,7 +141,7 @@ mod tests {
         app.clone()
             .video_review(team, m, MatchSide::A, None)
             .unwrap()
-            .add_files(files.to_vec(), 0)
+            .add_files(files.to_vec(), 0, None)
             .unwrap();
 
         let wanted = app.videos_to_copy_out().unwrap();

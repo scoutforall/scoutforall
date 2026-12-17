@@ -203,7 +203,7 @@ mod tests {
         core.clone()
             .video_review(team, m, MatchSide::A, None)
             .unwrap()
-            .add_files(new, 0)
+            .add_files(new, 0, None)
             .unwrap();
         (core, folder)
     }
@@ -233,7 +233,7 @@ mod tests {
         core.clone()
             .video_review(team, m, MatchSide::A, None)
             .unwrap()
-            .add_files(vec![other.clone(), next.clone()], 0)
+            .add_files(vec![other.clone(), next.clone()], 0, None)
             .unwrap();
         let job = IdentityJob::start(core.clone());
         let pending = |path: &str| {

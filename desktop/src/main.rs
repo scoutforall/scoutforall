@@ -2855,6 +2855,7 @@ mod tests {
                     sha256: None,
                 }],
                 0,
+                None,
             )
             .unwrap();
         let mut app = App::on(

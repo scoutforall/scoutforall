@@ -250,7 +250,7 @@ mod tests {
         app.clone()
             .video_review(team.clone(), m.clone(), MatchSide::A, None)
             .unwrap()
-            .add_files(vec![new(&first_path), new(&second_path)], 0)
+            .add_files(vec![new(&first_path), new(&second_path)], 0, None)
             .unwrap();
 
         let exported = app.export_local_archive().unwrap();
@@ -342,6 +342,7 @@ mod tests {
                         sha256: None,
                     }],
                     0,
+                    None,
                 )
                 .unwrap();
         };
@@ -402,7 +403,7 @@ mod tests {
         app.clone()
             .video_review(team, m, MatchSide::A, None)
             .unwrap()
-            .add_files(documents, 0)
+            .add_files(documents, 0, None)
             .unwrap();
 
         let exported = app.export_local_archive().unwrap();

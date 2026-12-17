@@ -243,7 +243,7 @@ mod tests {
             sha256: None,
         };
         review
-            .add_files(vec![one.clone(), gone, document], 0)
+            .add_files(vec![one.clone(), gone, document], 0, None)
             .unwrap();
 
         // the one missing from the disk is left out, the document is told
@@ -279,7 +279,7 @@ mod tests {
         app.clone()
             .video_review(team.clone(), m.clone(), MatchSide::A, None)
             .unwrap()
-            .add_files(vec![one.clone()], 0)
+            .add_files(vec![one.clone()], 0, None)
             .unwrap();
 
         // stopped after the first megabyte: the process "dead" half way
@@ -308,6 +308,7 @@ mod tests {
                     ..one.clone()
                 }],
                 0,
+                None,
             )
             .unwrap();
         let digest = digest_of(b"12345");
@@ -411,7 +412,7 @@ mod tests {
         app.clone()
             .video_review(team.clone(), m.clone(), MatchSide::A, None)
             .unwrap()
-            .add_files(vec![other.clone(), same.clone()], 0)
+            .add_files(vec![other.clone(), same.clone()], 0, None)
             .unwrap();
         let pending = app.pending_identities().unwrap();
         assert_eq!(
