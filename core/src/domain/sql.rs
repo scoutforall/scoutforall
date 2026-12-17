@@ -36,7 +36,7 @@ use crate::{
     training::{ActivityStatus, AttendanceStatus, SessionStatus},
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use uuid::Uuid;
 
 /// A value of the database that isn't one of the values of its kind.
@@ -81,8 +81,8 @@ macro_rules! db_text {
         }
 
         impl ToSql for $type {
-            fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-                Ok(ToSqlOutput::from(self.db_text()))
+            fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+                self.db_text().to_sql(a)
             }
         }
 
@@ -218,11 +218,11 @@ db_text!(EvalEnum, "evaluation", EvalEnum::ALL, {
 
 /// `'a'`, `'b'`, null: neutral.
 impl ToSql for Home {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
         match self {
-            Home::A => Side::A.to_sql(),
-            Home::B => Side::B.to_sql(),
-            Home::Neutral => Ok(ToSqlOutput::from(rusqlite::types::Null)),
+            Home::A => Side::A.to_sql(a),
+            Home::B => Side::B.to_sql(a),
+            Home::Neutral => rusqlite::types::Null.to_sql(a),
         }
     }
 }
@@ -241,8 +241,8 @@ impl FromSql for Home {
 
 /// Two letters, upper case, as `team.json` has them.
 impl ToSql for CountryCode {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.as_str()))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        self.as_str().to_sql(a)
     }
 }
 
@@ -256,8 +256,8 @@ impl FromSql for CountryCode {
 }
 
 impl ToSql for EventFlags {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(i64::from(self.bits())))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        i64::from(self.bits()).to_sql(a)
     }
 }
 
@@ -270,8 +270,8 @@ impl FromSql for EventFlags {
 /// As in the files (`H`, `F`): read back with the type of its event
 /// (`technique_from_db`).
 impl ToSql for TechniqueEnum {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.to_string()))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        self.to_string().to_sql(a)
     }
 }
 
@@ -311,8 +311,8 @@ impl TeamRef {
 pub struct Sql<T>(pub T);
 
 impl ToSql for Sql<Uuid> {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.0.to_string()))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        self.0.to_string().to_sql(a)
     }
 }
 
@@ -328,10 +328,10 @@ impl FromSql for Sql<Uuid> {
 }
 
 impl ToSql for Sql<DateTime<FixedOffset>> {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(
-            self.0.to_rfc3339_opts(SecondsFormat::AutoSi, false),
-        ))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        self.0
+            .to_rfc3339_opts(SecondsFormat::AutoSi, false)
+            .to_sql(a)
     }
 }
 
@@ -347,8 +347,8 @@ impl FromSql for Sql<DateTime<FixedOffset>> {
 const LOCAL_TIME: &str = "%Y-%m-%dT%H:%M";
 
 impl ToSql for Sql<NaiveDateTime> {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.0.format(LOCAL_TIME).to_string()))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        self.0.format(LOCAL_TIME).to_string().to_sql(a)
     }
 }
 
@@ -362,10 +362,10 @@ impl FromSql for Sql<NaiveDateTime> {
 }
 
 impl ToSql for Sql<DateTime<Utc>> {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(
-            self.0.to_rfc3339_opts(SecondsFormat::AutoSi, true),
-        ))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        self.0
+            .to_rfc3339_opts(SecondsFormat::AutoSi, true)
+            .to_sql(a)
     }
 }
 
@@ -376,8 +376,8 @@ impl FromSql for Sql<DateTime<Utc>> {
 }
 
 impl ToSql for Sql<NaiveDate> {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.0.format("%Y-%m-%d").to_string()))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        self.0.format("%Y-%m-%d").to_string().to_sql(a)
     }
 }
 
