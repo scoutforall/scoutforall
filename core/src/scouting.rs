@@ -941,14 +941,23 @@ impl ScoutingSession {
             .chain(self.set.events.iter())
     }
 
+    /// Scouting both sides, the last touch when it's of the other side
+    /// than the one the scout is choosing for: their touch right before.
+    fn their_touch_before(&self) -> Option<&EventEntry> {
+        self.touches()
+            .last()
+            .filter(|(side, _)| *side != self.side)
+            .map(|(_, e)| e)
+    }
+
     /// The set or serve chosen before the scout picks one: the set told by
-    /// the attacker and the touch before, the last serve of the server in
+    /// the attacker and the touches before, the last serve of the server in
     /// the match.
     fn preselected_technique(&self) -> Option<TechniqueEnum> {
         match (self.event, self.player) {
             (Some(EventTypeEnum::A), Some(attacker)) => self
                 .active()
-                .preselected_set_type(&attacker)
+                .preselected_set_type(&attacker, self.their_touch_before())
                 .map(TechniqueEnum::Set),
             (Some(EventTypeEnum::S), Some(server)) => Some(TechniqueEnum::Serve(
                 ServeTypeEnum::preselected(&server, self.match_events()),

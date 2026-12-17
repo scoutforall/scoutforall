@@ -256,6 +256,9 @@ pub enum SetTypeEnum {
     Quick,
     Pipe,
     Eight,
+    SetterDump,
+    SecondTouch,
+    Overpass,
 }
 
 #[uniffi::remote(Enum)]

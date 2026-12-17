@@ -643,10 +643,15 @@ where
     bindings
 }
 impl Default for KeyBindings<SetTypeEnum> {
-    /// the double C (CC) on "d", as its first letter is the C's
+    /// the double C (CC) on "d", as its first letter is the C's; of the
+    /// attacks with no set, all starting with P, the setter's second touch
+    /// (PP) on "p", another's second touch (P2) on "t", the ball coming
+    /// back (PR) on "r"
     fn default() -> Self {
         let mut bindings = bound_to_codes(&SetTypeEnum::ALL);
         bindings.assign(SetTypeEnum::DoubleC, key!(d));
+        bindings.assign(SetTypeEnum::SecondTouch, key!(t));
+        bindings.assign(SetTypeEnum::Overpass, key!(r));
         bindings
     }
 }

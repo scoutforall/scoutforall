@@ -33,46 +33,46 @@ mod tests {
 
     // --- the sets to choose from --------------------------------------------
 
+    use SetTypeEnum::{Overpass, SecondTouch, SetterDump};
+
     #[test]
     fn sets_available_by_role_and_row() {
+        let middle = vec![
+            One,
+            Two,
+            Three,
+            Four,
+            C,
+            DoubleC,
+            SetTypeEnum::B,
+            Seven,
+            Fast,
+            SecondTouch,
+            Overpass,
+        ];
         let cases = [
+            (MiddleBlocker, false, middle.clone()),
+            (MiddleBlocker, true, middle),
             (
-                MiddleBlocker,
+                OutsideHitter,
                 false,
-                vec![
-                    One,
-                    Two,
-                    Three,
-                    Four,
-                    C,
-                    DoubleC,
-                    SetTypeEnum::B,
-                    Seven,
-                    Fast,
-                ],
+                vec![High, Five, Super, Nine, Quick, SecondTouch, Overpass],
             ),
             (
-                MiddleBlocker,
-                true,
-                vec![
-                    One,
-                    Two,
-                    Three,
-                    Four,
-                    C,
-                    DoubleC,
-                    SetTypeEnum::B,
-                    Seven,
-                    Fast,
-                ],
+                OppositeHitter,
+                false,
+                vec![High, Six, Super, Quick, SecondTouch, Overpass],
             ),
-            (OutsideHitter, false, vec![High, Five, Super, Nine, Quick]),
-            (OppositeHitter, false, vec![High, Six, Super, Quick]),
-            (OutsideHitter, true, vec![High, Pipe]),
-            (OppositeHitter, true, vec![High, Eight]),
-            // the setter attacks on the second touch only, the libero never
-            (Setter, false, vec![]),
-            (Setter, true, vec![]),
+            (OutsideHitter, true, vec![High, Pipe, SecondTouch, Overpass]),
+            (
+                OppositeHitter,
+                true,
+                vec![High, Eight, SecondTouch, Overpass],
+            ),
+            // the setter attacks on their second touch or on the ball
+            // coming back, the libero never
+            (Setter, false, vec![SetterDump, Overpass]),
+            (Setter, true, vec![SetterDump, Overpass]),
             (Libero, false, vec![]),
             (Libero, true, vec![]),
         ];
@@ -85,8 +85,19 @@ mod tests {
         }
     }
 
+    /// Every touch, with every evaluation and without, and no touch.
+    fn touches() -> Vec<Option<(EventTypeEnum, Option<EvalEnum>)>> {
+        std::iter::once(None)
+            .chain(EventTypeEnum::ALL.iter().flat_map(|event| {
+                std::iter::once(None)
+                    .chain(EvalEnum::ALL.iter().copied().map(Some))
+                    .map(move |eval| Some((*event, eval)))
+            }))
+            .collect()
+    }
+
     /// Every set is available to someone, and every preselected set is among
-    /// the available ones.
+    /// the available ones, whatever our touch and theirs before.
     #[test]
     fn every_set_is_available_and_preselections_are_among_them() {
         let roles = [MiddleBlocker, OutsideHitter, OppositeHitter, Setter, Libero];
@@ -102,30 +113,108 @@ mod tests {
                 "{set:?} never available"
             );
         }
-        let previous_touches: Vec<Option<(EventTypeEnum, Option<EvalEnum>)>> =
-            std::iter::once(None)
-                .chain(EventTypeEnum::ALL.iter().flat_map(|event| {
-                    std::iter::once(None)
-                        .chain(EvalEnum::ALL.iter().copied().map(Some))
-                        .map(move |eval| Some((*event, eval)))
-                }))
-                .collect();
+        let touches = touches();
         for (role, back) in &combos {
-            for previous in &previous_touches {
-                let available = SetTypeEnum::available(*role, *back);
-                match SetTypeEnum::preselected(*role, *back, *previous) {
-                    Some(set) => assert!(
-                        available.contains(&set),
-                        "{set:?} for {role:?} back {back} after {previous:?}"
-                    ),
-                    // nothing to choose only when there's no set at all
-                    None => assert!(available.is_empty(), "{role:?} back {back}"),
+            let available = SetTypeEnum::available(*role, *back);
+            for previous in &touches {
+                for theirs in &touches {
+                    match SetTypeEnum::preselected(*role, *back, *previous, *theirs) {
+                        Some(set) => assert!(
+                            available.contains(&set),
+                            "{set:?} for {role:?} back {back} after {previous:?} {theirs:?}"
+                        ),
+                        // nothing to choose only when there's no set at all
+                        None => assert!(available.is_empty(), "{role:?} back {back}"),
+                    }
                 }
             }
         }
     }
 
+    /// The attacks with no set are the last three, and only they.
+    #[test]
+    fn the_attacks_with_no_set() {
+        let without: Vec<SetTypeEnum> = SetTypeEnum::ALL
+            .into_iter()
+            .filter(|s| s.without_set())
+            .collect();
+        assert_eq!(without, [SetterDump, SecondTouch, Overpass]);
+        assert_eq!(SetTypeEnum::ALL[17..], without);
+    }
+
     // --- the set chosen first -------------------------------------------------
+
+    /// The ball coming back: after their reception coming straight back
+    /// (our serve `/`), or their reception or dig `/` scouting both sides.
+    fn coming_back() -> Vec<(
+        Option<(EventTypeEnum, Option<EvalEnum>)>,
+        Option<(EventTypeEnum, Option<EvalEnum>)>,
+    )> {
+        vec![
+            (Some((S, Some(Over))), None),
+            (Some((S, Some(Over))), Some((P, Some(Over)))),
+            (Some((A, Some(Positive))), Some((D, Some(Over)))),
+            (Some((B, Some(Exclamative))), Some((D, Some(Over)))),
+            (None, Some((P, Some(Over)))),
+            (Some((D, Some(Perfect))), Some((D, Some(Over)))),
+        ]
+    }
+
+    #[test]
+    fn preselected_ball_coming_back_for_everyone_but_the_libero() {
+        for (previous, theirs) in coming_back() {
+            for role in [MiddleBlocker, OutsideHitter, OppositeHitter, Setter] {
+                for back in [false, true] {
+                    assert_eq!(
+                        SetTypeEnum::preselected(role, back, previous, theirs),
+                        Some(Overpass),
+                        "{role:?} back {back} after {previous:?} {theirs:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                SetTypeEnum::preselected(Libero, true, previous, theirs),
+                None
+            );
+        }
+    }
+
+    /// Their other touches tell nothing: their attack `/` is followed by
+    /// our block, their freeball is told on our side (`OF`).
+    #[test]
+    fn their_other_touches_tell_nothing() {
+        for theirs in touches() {
+            let back = matches!(theirs, Some((P | D, Some(Over))));
+            for role in [MiddleBlocker, OutsideHitter, OppositeHitter, Setter] {
+                let alone = SetTypeEnum::preselected(role, false, Some((P, Some(Perfect))), None);
+                let with = SetTypeEnum::preselected(role, false, Some((P, Some(Perfect))), theirs);
+                match back {
+                    true => assert_eq!(with, Some(Overpass), "{role:?} {theirs:?}"),
+                    false => assert_eq!(with, alone, "{role:?} {theirs:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preselected_second_touch_of_the_setter() {
+        for previous in [
+            None,
+            Some((P, Some(Perfect))),
+            Some((P, Some(Negative))),
+            Some((D, Some(Positive))),
+            Some((OF, None)),
+            Some((A, Some(Exclamative))),
+        ] {
+            for back in [false, true] {
+                assert_eq!(
+                    SetTypeEnum::preselected(Setter, back, previous, None),
+                    Some(SetterDump),
+                    "back {back} after {previous:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn preselected_set_of_the_middle_blockers() {
@@ -134,15 +223,15 @@ mod tests {
             Some((P, Some(Perfect))),
             Some((P, Some(Negative))),
             Some((D, Some(Positive))),
-            Some((S, Some(Over))),
+            Some((OF, None)),
             Some((A, Some(Exclamative))),
         ] {
             assert_eq!(
-                SetTypeEnum::preselected(MiddleBlocker, false, previous),
+                SetTypeEnum::preselected(MiddleBlocker, false, previous, None),
                 Some(One)
             );
             assert_eq!(
-                SetTypeEnum::preselected(MiddleBlocker, true, previous),
+                SetTypeEnum::preselected(MiddleBlocker, true, previous, None),
                 Some(One)
             );
         }
@@ -155,16 +244,16 @@ mod tests {
             Some((P, Some(Perfect))),
             Some((P, Some(Positive))),
             Some((D, Some(Negative))),
-            Some((S, Some(Over))),
+            Some((OF, None)),
             Some((B, Some(Positive))),
         ] {
             assert_eq!(
-                SetTypeEnum::preselected(OutsideHitter, true, previous),
+                SetTypeEnum::preselected(OutsideHitter, true, previous, None),
                 Some(Pipe),
                 "{previous:?}"
             );
             assert_eq!(
-                SetTypeEnum::preselected(OppositeHitter, true, previous),
+                SetTypeEnum::preselected(OppositeHitter, true, previous, None),
                 Some(Eight),
                 "{previous:?}"
             );
@@ -183,12 +272,17 @@ mod tests {
         for touch in [P, D] {
             for (eval, outside, opposite) in cases {
                 assert_eq!(
-                    SetTypeEnum::preselected(OutsideHitter, false, Some((touch, Some(eval)))),
+                    SetTypeEnum::preselected(OutsideHitter, false, Some((touch, Some(eval))), None),
                     Some(outside),
                     "outside hitter after {touch} {eval}"
                 );
                 assert_eq!(
-                    SetTypeEnum::preselected(OppositeHitter, false, Some((touch, Some(eval)))),
+                    SetTypeEnum::preselected(
+                        OppositeHitter,
+                        false,
+                        Some((touch, Some(eval))),
+                        None
+                    ),
                     Some(opposite),
                     "opposite after {touch} {eval}"
                 );
@@ -196,12 +290,11 @@ mod tests {
         }
     }
 
-    /// After their reception coming straight back, their freeball, an
-    /// attack of ours `+` or `!`, or a block `+`: the super.
+    /// After their freeball, an attack of ours `+` or `!`, or a block `+`:
+    /// the super (a set is usually there).
     #[test]
-    fn preselected_set_in_the_front_row_after_a_ball_coming_back() {
+    fn preselected_set_in_the_front_row_after_a_freeball_or_a_ball_kept() {
         for previous in [
-            (S, Some(Over)),
             (A, Some(Positive)),
             (A, Some(Exclamative)),
             (B, Some(Positive)),
@@ -209,7 +302,7 @@ mod tests {
         ] {
             for role in [OutsideHitter, OppositeHitter] {
                 assert_eq!(
-                    SetTypeEnum::preselected(role, false, Some(previous)),
+                    SetTypeEnum::preselected(role, false, Some(previous), None),
                     Some(Super),
                     "{role:?} after {previous:?}"
                 );
@@ -230,7 +323,7 @@ mod tests {
         ] {
             for role in [OutsideHitter, OppositeHitter] {
                 assert_eq!(
-                    SetTypeEnum::preselected(role, false, previous),
+                    SetTypeEnum::preselected(role, false, previous, None),
                     Some(High),
                     "{role:?} after {previous:?}"
                 );
@@ -239,10 +332,10 @@ mod tests {
     }
 
     #[test]
-    fn no_preselected_set_for_the_setter_and_the_libero() {
-        for (role, back) in [(Setter, false), (Setter, true), (Libero, true)] {
+    fn no_preselected_set_for_the_libero() {
+        for back in [false, true] {
             assert_eq!(
-                SetTypeEnum::preselected(role, back, Some((P, Some(Perfect)))),
+                SetTypeEnum::preselected(Libero, back, Some((P, Some(Perfect))), None),
                 None
             );
         }
@@ -308,7 +401,7 @@ mod tests {
             codes,
             [
                 "1", "2", "3", "4", "C", "CC", "B", "7", "F", "A", "5", "6", "S", "9", "Q", "0",
-                "8"
+                "8", "PP", "P2", "PR"
             ]
         );
         for set in SetTypeEnum::ALL {
@@ -320,6 +413,46 @@ mod tests {
         }
         for code in ["", "X", "10", "AA", "CCC", "#"] {
             assert!(SetTypeEnum::from_str(code).is_err(), "{code}");
+        }
+    }
+
+    /// The set codes the released versions up to schema 11 (v1.6.1) read.
+    const SET_CODES_UP_TO_SCHEMA_11: [&str; 17] = [
+        "1", "2", "3", "4", "C", "CC", "B", "7", "F", "A", "5", "6", "S", "9", "Q", "0", "8",
+    ];
+
+    /// Every set code added since, with the schema it comes with.
+    const SET_CODES_SINCE: [(&str, i64); 3] = [("PP", 12), ("P2", 12), ("PR", 12)];
+
+    /// A version before reads a code it doesn't know as an error: a new
+    /// code is written only with a schema it refuses, so it asks to update
+    /// instead (023 G, decision 2). A code added without its schema here,
+    /// or with a schema that doesn't exist yet, fails.
+    #[test]
+    fn a_new_set_code_comes_with_a_newer_schema() {
+        for set in SetTypeEnum::ALL {
+            let code = set.to_string();
+            if SET_CODES_UP_TO_SCHEMA_11.contains(&code.as_str()) {
+                continue;
+            }
+            let since = SET_CODES_SINCE
+                .iter()
+                .find(|(c, _)| *c == code)
+                .map(|(_, schema)| *schema);
+            match since {
+                None => panic!("{code}: new set code without its schema"),
+                Some(schema) => {
+                    assert!(schema > 11, "{code}: schema {schema}");
+                    assert!(
+                        crate::db::schema_version() >= schema,
+                        "{code}: schema {schema}"
+                    );
+                }
+            }
+        }
+        // every code of before is still read
+        for code in SET_CODES_UP_TO_SCHEMA_11 {
+            assert!(SetTypeEnum::from_str(code).is_ok(), "{code}");
         }
     }
 
@@ -610,7 +743,10 @@ mod tests {
             s.available_set_types(&t.oh2),
             SetTypeEnum::available(OutsideHitter, true)
         );
-        assert!(s.available_set_types(&t.setter).is_empty());
+        assert_eq!(
+            s.available_set_types(&t.setter),
+            SetTypeEnum::available(Setter, false)
+        );
         assert!(s.available_set_types(&t.libero).is_empty());
         // not on court
         assert!(s.available_set_types(&t.mb1).is_empty());
@@ -628,7 +764,10 @@ mod tests {
             s.available_set_types(&t.oh2),
             SetTypeEnum::available(OutsideHitter, false)
         );
-        assert!(s.available_set_types(&t.setter).is_empty());
+        assert_eq!(
+            s.available_set_types(&t.setter),
+            SetTypeEnum::available(Setter, false)
+        );
     }
 
     #[test]
@@ -642,17 +781,29 @@ mod tests {
         ];
         for (eval, outside, opposite) in cases {
             let s = t.setter_in_the_back_row(vec![act(P, t.libero, eval, None)]);
-            assert_eq!(s.preselected_set_type(&t.oh1), Some(outside), "{eval}");
             assert_eq!(
-                s.preselected_set_type(&t.opposite),
+                s.preselected_set_type(&t.oh1, None),
+                Some(outside),
+                "{eval}"
+            );
+            assert_eq!(
+                s.preselected_set_type(&t.opposite, None),
                 Some(opposite),
                 "{eval}"
             );
-            assert_eq!(s.preselected_set_type(&t.mb2), Some(One), "{eval}");
-            assert_eq!(s.preselected_set_type(&t.oh2), Some(Pipe), "{eval}");
-            assert_eq!(s.preselected_set_type(&t.setter), None, "{eval}");
+            assert_eq!(s.preselected_set_type(&t.mb2, None), Some(One), "{eval}");
+            assert_eq!(s.preselected_set_type(&t.oh2, None), Some(Pipe), "{eval}");
+            assert_eq!(
+                s.preselected_set_type(&t.setter, None),
+                Some(SetterDump),
+                "{eval}"
+            );
             let s = t.setter_in_the_front_row(vec![act(P, t.libero, eval, None)]);
-            assert_eq!(s.preselected_set_type(&t.opposite), Some(Eight), "{eval}");
+            assert_eq!(
+                s.preselected_set_type(&t.opposite, None),
+                Some(Eight),
+                "{eval}"
+            );
         }
     }
 
@@ -667,8 +818,8 @@ mod tests {
                 reception.clone(),
                 act(A, t.oh1, second_touch, Some(TechniqueEnum::Set(Five))),
             ]);
-            assert_eq!(s.preselected_set_type(&t.oh1), Some(Super));
-            assert_eq!(s.preselected_set_type(&t.opposite), Some(Super));
+            assert_eq!(s.preselected_set_type(&t.oh1, None), Some(Super));
+            assert_eq!(s.preselected_set_type(&t.opposite, None), Some(Super));
         }
         // our attack "-", their attack, our block "+"
         let s = t.setter_in_the_back_row(vec![
@@ -676,14 +827,14 @@ mod tests {
             act(A, t.oh1, Negative, Some(TechniqueEnum::Set(Five))),
             act(B, t.mb2, Positive, None),
         ]);
-        assert_eq!(s.preselected_set_type(&t.oh1), Some(Super));
-        assert_eq!(s.preselected_set_type(&t.mb2), Some(One));
+        assert_eq!(s.preselected_set_type(&t.oh1, None), Some(Super));
+        assert_eq!(s.preselected_set_type(&t.mb2, None), Some(One));
     }
 
-    /// After our serve "/" (their reception coming straight back) we
-    /// attack a free ball.
+    /// After our serve "/" (their reception coming straight back) the
+    /// ball comes back: no set for anyone (023 G).
     #[test]
-    fn sets_preselected_on_court_after_a_free_ball() {
+    fn sets_preselected_on_court_after_their_reception_back() {
         let t = Team::new();
         // we win the first rally: rotation 1, we serve
         let s = t.setter_in_the_back_row(vec![
@@ -705,7 +856,7 @@ mod tests {
             .collect();
         assert!(!front_hitters.is_empty());
         for hitter in front_hitters {
-            assert_eq!(s.preselected_set_type(&hitter), Some(Super));
+            assert_eq!(s.preselected_set_type(&hitter, None), Some(Overpass));
         }
     }
 

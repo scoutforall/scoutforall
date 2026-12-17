@@ -888,6 +888,73 @@ mod tests {
         assert_eq!(stats.zone_distribution(ZoneEnum::Four, &break_), None);
     }
 
+    /// The attacks with no set (023 G: the setter's second touch, another's,
+    /// the ball coming back) aren't in the distribution, of the detail and
+    /// of the overview; they count in the attacks and in the
+    /// counter-attacks.
+    #[test]
+    fn the_attacks_with_no_set_are_not_in_the_distribution() {
+        use crate::shapes::technique::SetTypeEnum;
+        for without in [
+            SetTypeEnum::SetterDump,
+            SetTypeEnum::SecondTouch,
+            SetTypeEnum::Overpass,
+        ] {
+            let mut stats = Stats::new();
+            let player = Uuid::new_v4();
+            let mut attack = |zone, eval, prev_type, set_type| {
+                stats.attacks.add(AttackKey {
+                    phase: PhaseEnum::SideOut,
+                    rotation: 0,
+                    player,
+                    zone,
+                    eval,
+                    prev_type,
+                    prev_eval: Some(Perfect),
+                    situation: Default::default(),
+                    role: None,
+                    set_type,
+                })
+            };
+            attack(ZoneEnum::Four, Perfect, P, Some(SetTypeEnum::High));
+            attack(ZoneEnum::Two, Error, P, None);
+            // with no set: a kill from 3 on the reception, an error from 4
+            // in counter-attack
+            attack(ZoneEnum::Three, Perfect, P, Some(without));
+            attack(ZoneEnum::Four, Error, D, Some(without));
+            let distribution = |zone| stats.zone_distribution(zone, &all());
+            assert_eq!(
+                distribution(ZoneEnum::Four),
+                Some((50.0, 100.0)),
+                "{without:?}"
+            );
+            assert_eq!(distribution(ZoneEnum::Two), Some((50.0, 0.0)));
+            assert_eq!(distribution(ZoneEnum::Three), None);
+            let zones: Vec<(ZoneEnum, u32)> = crate::overview::distribution(&stats, None)
+                .into_iter()
+                .map(|z| (z.zone, z.attacks.total))
+                .collect();
+            assert_eq!(
+                zones,
+                [(ZoneEnum::Four, 1), (ZoneEnum::Two, 1)],
+                "{without:?}"
+            );
+            for counter_attack in [false, true] {
+                let zones = crate::overview::distribution(&stats, Some(counter_attack));
+                assert!(zones.iter().all(|z| z.attacks.total == 1), "{without:?}");
+            }
+            // in the attacks
+            let first = stats.attack_summary(false, &all()).unwrap();
+            assert_eq!((first.total, first.kills), (3, 2));
+            let counter = stats.attack_summary(true, &all()).unwrap();
+            assert_eq!((counter.total, counter.errors), (1, 1));
+            assert_eq!(
+                stats.counter_attack_conversion(ZoneEnum::Four, &all()),
+                Some((0.0, 1, 0))
+            );
+        }
+    }
+
     /// The attacks from each zone: all of them, or only the ones on our
     /// reception or in counter-attack.
     #[test]

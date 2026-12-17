@@ -18,7 +18,11 @@ use uuid::Uuid;
 /// - outside hitters in the front row: high (A), 5, super (S), 9, quick (Q);
 /// - the opposite in the front row: high (A), 6, super (S), quick (Q);
 /// - outside hitters in the back row: high (A), pipe (0);
-/// - the opposite in the back row: high (A), 8.
+/// - the opposite in the back row: high (A), 8;
+/// - and the attacks with no set, as DataVolley tells them (TODO 023 G):
+///   the setter's second touch (PP), another's second touch (P2), the ball
+///   coming back over the net (PR). They count in the attacks of the
+///   player and in the counter-attacks, not in the distribution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SetTypeEnum {
@@ -39,6 +43,9 @@ pub enum SetTypeEnum {
     Quick,
     Pipe,
     Eight,
+    SetterDump,
+    SecondTouch,
+    Overpass,
 }
 
 /// The serve: float (F) or spin (S).
@@ -59,7 +66,9 @@ pub enum TechniqueEnum {
 }
 
 impl SetTypeEnum {
-    pub const ALL: [SetTypeEnum; 17] = [
+    /// In the order of the codes; the ones added last, last: the bit of a
+    /// set in a `SetTypeSet` is its place here.
+    pub const ALL: [SetTypeEnum; 20] = [
         SetTypeEnum::One,
         SetTypeEnum::Two,
         SetTypeEnum::Three,
@@ -77,44 +86,69 @@ impl SetTypeEnum {
         SetTypeEnum::Quick,
         SetTypeEnum::Pipe,
         SetTypeEnum::Eight,
+        SetTypeEnum::SetterDump,
+        SetTypeEnum::SecondTouch,
+        SetTypeEnum::Overpass,
     ];
 
-    /// The sets an attacker can receive, told by their role and row: none
-    /// for the setter (who attacks on the second touch only) and the libero.
+    /// An attack with no set (023 G): not in the distribution.
+    pub fn without_set(&self) -> bool {
+        matches!(
+            self,
+            SetTypeEnum::SetterDump | SetTypeEnum::SecondTouch | SetTypeEnum::Overpass
+        )
+    }
+
+    /// The sets an attacker can receive, told by their role and row, then
+    /// the attacks with no set: the setter has only their second touch and
+    /// the ball coming back, the others another's second touch and the
+    /// ball coming back, the libero none.
     pub fn available(role: RoleEnum, back_row: bool) -> Vec<SetTypeEnum> {
         use RoleEnum::*;
         use SetTypeEnum::*;
-        match (role, back_row) {
-            (MiddleBlocker, _) => vec![One, Two, Three, Four, C, DoubleC, B, Seven, Fast],
-            (OutsideHitter, false) => vec![High, Five, Super, Nine, Quick],
-            (OppositeHitter, false) => vec![High, Six, Super, Quick],
-            (OutsideHitter, true) => vec![High, Pipe],
-            (OppositeHitter, true) => vec![High, Eight],
-            (Setter | Libero, _) => vec![],
-        }
+        let without_set = [SecondTouch, Overpass];
+        let sets: &[SetTypeEnum] = match (role, back_row) {
+            (MiddleBlocker, _) => &[One, Two, Three, Four, C, DoubleC, B, Seven, Fast],
+            (OutsideHitter, false) => &[High, Five, Super, Nine, Quick],
+            (OppositeHitter, false) => &[High, Six, Super, Quick],
+            (OutsideHitter, true) => &[High, Pipe],
+            (OppositeHitter, true) => &[High, Eight],
+            (Setter, _) => return vec![SetterDump, Overpass],
+            (Libero, _) => return vec![],
+        };
+        sets.iter().copied().chain(without_set).collect()
     }
 
     /// The set chosen before the scout picks one, told by the role and row
-    /// of the attacker and by the touch before the attack (event and
-    /// evaluation, `None` for an event without one):
+    /// of the attacker, by our touch before the attack (event and
+    /// evaluation, `None` for an event without one) and, scouting both
+    /// sides, by theirs right before it:
     ///
+    /// - the ball coming back, after their reception (our serve `/`) or
+    ///   their dig `/`: the ball coming back (PR) for everyone;
+    /// - the setter: their second touch (PP);
     /// - middle blockers: 1;
     /// - back row: pipe (0) for the outside hitters, 8 for the opposite;
     /// - front row, after a reception or a dig `#`: super; `+`: 5 for the
     ///   outside hitters, 6 for the opposite; `-` or `!`: high;
-    /// - front row, after their reception coming straight back (serve `/`),
-    ///   their freeball (`OF`), an attack of ours `+` or `!` or a block `+`:
-    ///   super;
+    /// - front row, after their freeball (`OF`), an attack of ours `+` or
+    ///   `!` or a block `+`: super;
     /// - front row, after anything else: high.
     pub fn preselected(
         role: RoleEnum,
         back_row: bool,
         previous: Option<(EventTypeEnum, Option<EvalEnum>)>,
+        theirs: Option<(EventTypeEnum, Option<EvalEnum>)>,
     ) -> Option<SetTypeEnum> {
         use EvalEnum::*;
         use EventTypeEnum::*;
         use RoleEnum::*;
+        let came_back = matches!(previous, Some((S, Some(Over))))
+            || matches!(theirs, Some((P | D, Some(Over))));
         match (role, back_row, previous) {
+            (Libero, _, _) => None,
+            _ if came_back => Some(SetTypeEnum::Overpass),
+            (Setter, _, _) => Some(SetTypeEnum::SetterDump),
             (MiddleBlocker, _, _) => Some(SetTypeEnum::One),
             (OutsideHitter, true, _) => Some(SetTypeEnum::Pipe),
             (OppositeHitter, true, _) => Some(SetTypeEnum::Eight),
@@ -125,14 +159,12 @@ impl SetTypeEnum {
                 false,
                 Some(
                     (P | D, Some(Perfect))
-                    | (S, Some(Over))
                     | (OF, _)
                     | (A, Some(Positive | Exclamative))
                     | (B, Some(Positive)),
                 ),
             ) => Some(SetTypeEnum::Super),
             (OutsideHitter | OppositeHitter, false, _) => Some(SetTypeEnum::High),
-            (Setter | Libero, _, _) => None,
         }
     }
 
@@ -145,6 +177,9 @@ impl SetTypeEnum {
             Super => Some(labels.super_set),
             Quick => Some(labels.quick_set),
             Pipe => Some(labels.pipe_set),
+            SetterDump => Some(labels.setter_dump_set),
+            SecondTouch => Some(labels.second_touch_set),
+            Overpass => Some(labels.overpass_set),
             One | Two | Three | Four | C | DoubleC | B | Seven | Five | Six | Nine | Eight => None,
         }
     }
@@ -171,6 +206,9 @@ impl fmt::Display for SetTypeEnum {
             Quick => "Q",
             Pipe => "0",
             Eight => "8",
+            SetterDump => "PP",
+            SecondTouch => "P2",
+            Overpass => "PR",
         };
         write!(f, "{}", label)
     }

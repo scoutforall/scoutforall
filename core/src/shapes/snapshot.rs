@@ -439,10 +439,15 @@ impl Snapshot {
     }
 
     /// The set chosen for the attacker before the scout picks one, told by
-    /// their role and row and by the touch before (see
-    /// [`SetTypeEnum::preselected`]).
-    pub fn preselected_set_type(&self, attacker: &Uuid) -> Option<SetTypeEnum> {
+    /// their role and row, by our touch before and by theirs right before
+    /// it, scouting both sides (see [`SetTypeEnum::preselected`]).
+    pub fn preselected_set_type(
+        &self,
+        attacker: &Uuid,
+        theirs: Option<&EventEntry>,
+    ) -> Option<SetTypeEnum> {
         let previous = self.last_event.as_ref().map(|e| (e.event_type, e.eval));
+        let theirs = theirs.map(|e| (e.event_type, e.eval));
         self.current_lineup
             .get_role(attacker)
             .ok()
@@ -451,6 +456,7 @@ impl Snapshot {
                     role,
                     self.current_lineup.is_back_row_player(attacker),
                     previous,
+                    theirs,
                 )
             })
     }
