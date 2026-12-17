@@ -50,7 +50,10 @@ val uploadKey: Map<String, String> = run {
 
 android {
     namespace = "io.github.naighes.scout4all"
-    compileSdk = 37
+    // 37.2: the Compose of the BOM 2026.12 asks at least 37.1 (AAR metadata)
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
@@ -106,7 +109,7 @@ android {
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3")
     // no longer in the BOM: Add, Edit, ArrowBack
@@ -126,7 +129,7 @@ dependencies {
     implementation("androidx.media3:media3-effect:1.11.1")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core-ktx:1.7.0")
     // the one of ui-test is too old for the SDK 37 of Robolectric
     testImplementation("androidx.test.espresso:espresso-core:3.7.0")
@@ -138,7 +141,7 @@ dependencies {
     testImplementation("androidx.work:work-testing:2.12.0")
     // the screenshots of Play, taken on a phone by
     // scripts/media/generate_phone_screenshots.py: the real app, the real core
-    androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
