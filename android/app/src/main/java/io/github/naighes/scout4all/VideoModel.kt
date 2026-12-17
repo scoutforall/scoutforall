@@ -15,6 +15,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import io.github.naighes.scout4all.core.ClipMargins
 import io.github.naighes.scout4all.core.ClipSpan
+import io.github.naighes.scout4all.core.FileBytes
 import io.github.naighes.scout4all.core.StripClick
 import io.github.naighes.scout4all.core.VideoSeconds
 import io.github.naighes.scout4all.core.MatchSide
@@ -33,7 +34,9 @@ import io.github.naighes.scout4all.core.VideoLogos
 import io.github.naighes.scout4all.core.VideoReview
 import io.github.naighes.scout4all.core.VideoStanding
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
+import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -642,7 +645,9 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
         val match = matchId
         try {
             val shared = app.core { it.sharedVideos(match, names.keys.toList()) }
-            app.onCore { r.addFiles(new, offset) }
+            // what tells when a file starts, if its name doesn't (TODO/021)
+            val bytes = DocumentBytes(app)
+            app.onCore { r.addFiles(new, offset, bytes) }
             app.videosChanged()
             loadFiles()
             if (shared.isNotEmpty()) {
@@ -747,6 +752,29 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
 internal fun uriOf(source: String): Uri = when {
     source.startsWith("content://") -> Uri.parse(source)
     else -> Uri.fromFile(File(source))
+}
+
+/** The bytes of the documents chosen, read for the core: what tells when a
+ * video starts when its name doesn't (TODO/021). None from a document that
+ * can't be read at a place (a pipe, a provider that refuses). */
+internal class DocumentBytes(private val context: Context) : FileBytes {
+    override fun readAt(path: String, offset: ULong, len: UInt): ByteArray? = try {
+        context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { descriptor ->
+            FileInputStream(descriptor.fileDescriptor).channel.use { channel ->
+                channel.position(offset.toLong())
+                val buffer = ByteBuffer.allocate(len.toInt())
+                // to the end of the file, or as many as asked
+                var read = 0
+                while (read >= 0 && buffer.hasRemaining()) read = channel.read(buffer)
+                buffer.array().copyOf(buffer.position())
+            }
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: RuntimeException) {
+        // not found, not allowed
+        null
+    }
 }
 
 /** How long the video is, in milliseconds: none when it can't be read. */
