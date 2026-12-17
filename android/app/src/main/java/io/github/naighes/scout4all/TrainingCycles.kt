@@ -188,8 +188,7 @@ fun CyclesTab(
                             { MarkBox(name, c.id in marked) { onMarked(if (c.id in marked) marked - c.id else marked + c.id) } }
                         } else null,
                         overlineContent = { Text(windowText(c.firstDay, c.lastDay)) },
-                        headlineContent = { Text(name) },
-                    )
+                    ) { Text(name) }
                 }
                 // what the levels are, for who has never planned a season:
                 // under the list, so that the cycles come first (at a large
@@ -414,7 +413,7 @@ fun CycleScreen(
                 }
             } else {
                 items(children.orEmpty(), key = { it.id }) { child ->
-                    ListItem(modifier = Modifier.clickable { onChild(child.id) }, headlineContent = { Text(windowText(child.firstDay, child.lastDay)) })
+                    ListItem(modifier = Modifier.clickable { onChild(child.id) }) { Text(windowText(child.firstDay, child.lastDay)) }
                 }
             }
         }

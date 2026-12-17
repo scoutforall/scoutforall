@@ -14,7 +14,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import io.github.naighes.scout4all.core.EvalEnum
@@ -50,7 +50,7 @@ class ScreensLayoutTest(private val screen: Size) {
     private fun assertWholeWords(text: String) {
         val layouts = mutableListOf<TextLayoutResult>()
         rule.onNode(hasText(text), useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { val _ = it(layouts) }
         val layout = layouts.single()
         val broken = (0 until layout.lineCount - 1)
             .map { layout.getLineEnd(it) }

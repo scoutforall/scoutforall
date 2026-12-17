@@ -18,6 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.insert
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -44,9 +51,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -59,12 +68,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.naighes.scout4all.core.DetailFilter
@@ -301,19 +306,22 @@ internal fun dayOf(digits: String): LocalDate? = when (digits.length) {
     else -> null
 }
 
-/** The digits of a day typed, shown as YYYY-MM-DD. */
-internal object DayMask : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val digits = text.text
-        val shown = digits.mapIndexed { i, c -> if (i == 4 || i == 6) "-$c" else "$c" }.joinToString("")
-        return TransformedText(
-            AnnotatedString(shown),
-            object : OffsetMapping {
-                override fun originalToTransformed(offset: Int) = offset + listOf(4, 6).count { offset > it }
-                override fun transformedToOriginal(offset: Int) =
-                    (offset - listOf(5, 8).count { offset >= it }).coerceIn(0, digits.length)
-            },
-        )
+/** The digits of a day typed, shown as YYYY-MM-DD: the dashes only on
+ * screen, the cursor kept on the digits. */
+internal object DayMask : OutputTransformation {
+    override fun TextFieldBuffer.transformOutput() {
+        // the later first, so the earlier stays where it is
+        if (length > 6) insert(6, "-")
+        if (length > 4) insert(4, "-")
+    }
+}
+
+/** Only the digits of a day, eight at most. */
+internal object DayDigits : InputTransformation {
+    override fun TextFieldBuffer.transformInput() {
+        val typed = asCharSequence().toString()
+        val kept = typed.filter(Char::isDigit).take(8)
+        if (kept != typed) replace(0, length, kept)
     }
 }
 
@@ -474,18 +482,29 @@ private fun DaysChooser(from: String, to: String, onDays: (String, String) -> Un
  * analysis, beside its calendar of a range: not the `DayField` of the
  * forms). */
 @Composable
-private fun TypedDayField(label: String, digits: String, modifier: Modifier, onDigits: (String) -> Unit) {
+internal fun TypedDayField(label: String, digits: String, modifier: Modifier, onDigits: (String) -> Unit) {
+    val state = rememberTextFieldState(digits)
+    val onTyped by rememberUpdatedState(onDigits)
+    val told by rememberUpdatedState(digits)
+    // the digits from outside (the calendar of a range) shown, the typed
+    // ones told
+    LaunchedEffect(digits) {
+        if (state.text.toString() != digits) state.setTextAndPlaceCursorAtEnd(digits)
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { if (it != told) onTyped(it) }
+    }
     val wrong = digits.length == 8 && dayOf(digits) == null
     OutlinedTextField(
-        value = digits,
-        onValueChange = { onDigits(it.filter(Char::isDigit).take(8)) },
+        state = state,
         modifier = modifier,
         label = { Text(label) },
         placeholder = { Text(stringResource(R.string.date_placeholder)) },
-        singleLine = true,
+        lineLimits = TextFieldLineLimits.SingleLine,
         isError = wrong,
         supportingText = noteOf(if (wrong) stringResource(R.string.not_a_day) else null),
-        visualTransformation = DayMask,
+        inputTransformation = DayDigits,
+        outputTransformation = DayMask,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
     )
 }

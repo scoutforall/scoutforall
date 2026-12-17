@@ -89,8 +89,7 @@ fun StatisticsSwitch(modifier: Modifier = Modifier) {
     }
     ListItem(
         modifier = modifier.toggleable(value = checked, role = Role.Switch, onValueChange = change),
-        headlineContent = { Text(stringResource(R.string.send_statistics)) },
         supportingContent = { Text(stringResource(R.string.send_statistics_detail)) },
         trailingContent = { Switch(checked = checked, onCheckedChange = null, modifier = Modifier.padding(start = 8.dp)) },
-    )
+    ) { Text(stringResource(R.string.send_statistics)) }
 }

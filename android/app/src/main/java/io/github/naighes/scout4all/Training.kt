@@ -1,5 +1,7 @@
 package io.github.naighes.scout4all
 
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -438,9 +440,6 @@ private fun Labelled(label: Int, text: String) {
 private fun ActivityRow(a: ActivityRecord, first: Boolean, last: Boolean, onClick: () -> Unit, onMove: (Move) -> Unit) {
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
-        headlineContent = {
-            Text(a.name, textDecoration = if (a.status == ActivityStatus.SKIPPED) TextDecoration.LineThrough else null)
-        },
         supportingContent = {
             val minutes = a.plannedMin?.let { p -> a.actualMin?.let { "$p → $it" } ?: "$p" } ?: a.actualMin?.toString()
             val state = when (a.status) {
@@ -453,16 +452,22 @@ private fun ActivityRow(a: ActivityRecord, first: Boolean, last: Boolean, onClic
             if (line.isNotEmpty()) Text(line)
         },
         trailingContent = {
-            Row {
-                IconButton(onClick = { onMove(Move.UP) }, enabled = !first) {
-                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.tr_move_up))
-                }
-                IconButton(onClick = { onMove(Move.DOWN) }, enabled = !last) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.tr_move_down))
+            // the list item lowers the touch size of its side, counting its
+            // padding: right for one button, not for two side by side
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 48.dp) {
+                Row {
+                    IconButton(onClick = { onMove(Move.UP) }, enabled = !first) {
+                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.tr_move_up))
+                    }
+                    IconButton(onClick = { onMove(Move.DOWN) }, enabled = !last) {
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.tr_move_down))
+                    }
                 }
             }
         },
-    )
+    ) {
+        Text(a.name, textDecoration = if (a.status == ActivityStatus.SKIPPED) TextDecoration.LineThrough else null)
+    }
 }
 
 /** The planned activities to mark completed with the session, all

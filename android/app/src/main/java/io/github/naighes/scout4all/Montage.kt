@@ -102,7 +102,8 @@ class Montage(
                 }
             }
         }
-        val sequence = EditedMediaItemSequence.Builder(items).build()
+        // the audio is removed from every clip: video only
+        val sequence = EditedMediaItemSequence.withVideoFrom(items)
         val composition = Composition.Builder(sequence).build()
         transformer = Transformer.Builder(context)
             .setVideoMimeType(MimeTypes.VIDEO_H264)

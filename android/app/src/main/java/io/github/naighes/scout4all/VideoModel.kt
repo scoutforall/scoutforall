@@ -530,7 +530,7 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
         if (!copy) {
             uris.forEach { uri ->
                 // kept readable after the phone restarts
-                runCatching {
+                val _ = runCatching {
                     context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 keepWritable(context, uri)
@@ -667,7 +667,7 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
                 val outcome = app.onCore { r.relink(wanted, candidates) }
                 if (outcome.found > 0u) {
                     // kept readable after the phone restarts
-                    runCatching {
+                    val _ = runCatching {
                         app.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     keepWritable(app, tree)

@@ -5,7 +5,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -66,7 +66,7 @@ class TeamBarTest {
         val team = saveTeam("Cortona")
         show(team)
         rule.waitForText(string(R.string.no_players))
-        val menu = { rule.onNodeWithContentDescription(string(R.string.more_actions)).performClick() }
+        fun menu() = rule.onNodeWithContentDescription(string(R.string.more_actions)).performClick()
         menu()
         rule.onNodeWithText(string(R.string.hide_from_home)).performClick()
         rule.waitFor { core { it.teamHidden(team) } }

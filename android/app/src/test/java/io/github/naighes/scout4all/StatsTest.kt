@@ -7,7 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import io.github.naighes.scout4all.core.BlockersEnum
 import io.github.naighes.scout4all.core.EvalEnum
@@ -243,7 +243,7 @@ class TrendTest {
         assertEquals(7, where().size)
         assertEquals(List(7) { 0f }, where())
         rule.onAllNodes(across, useUnmergedTree = true)[6]
-            .performSemanticsAction(SemanticsActions.ScrollBy) { it(200f, 0f) }
+            .performSemanticsAction(SemanticsActions.ScrollBy) { val _ = it(200f, 0f) }
         rule.waitForIdle()
         val moved = where()
         assertTrue("$moved", moved.first() > 0f && moved.all { it == moved.first() })

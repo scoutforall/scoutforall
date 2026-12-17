@@ -247,7 +247,7 @@ class PlayerFormViewModel(
         // the photo of the person, shown as the preview
         viewModelScope.launch {
             val (photo, form) = try {
-                app.core { core -> core.personPhoto(choice.id.toString()) to core.proposing(choice.form) }
+                app.core { core -> core.personPhoto(choice.id) to core.proposing(choice.form) }
             } catch (e: MobileException) {
                 null to choice.form
             }

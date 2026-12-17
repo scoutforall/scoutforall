@@ -469,7 +469,7 @@ fun ScoutingScreen(teamId: String, matchId: String, onBack: () -> Unit) {
                         configuration.screenWidthDp > configuration.screenHeightDp
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(view?.let { stringResource(R.string.set_n, it.state.setNumber.toInt()) } ?: "", Modifier.title())
-                        if (low) view?.let { BarScore(it.state) }
+                        if (low) BarScore(view.state)
                     }
                 },
                 navigationIcon = { BackButton(onBack) },
@@ -773,7 +773,11 @@ private fun CourtAbove(height: Dp, min: Dp, court: @Composable () -> Unit, panel
         val above = courts.map { it.measure(constraints.copy(minHeight = left, maxHeight = left)) }
         layout(constraints.maxWidth, left + below.sumOf { it.height }) {
             above.forEach { it.place(0, 0) }
-            below.fold(left) { y, p -> p.place(0, y).let { y + p.height } }
+            var y = left
+            below.forEach { p ->
+                p.place(0, y)
+                y += p.height
+            }
         }
     }
 

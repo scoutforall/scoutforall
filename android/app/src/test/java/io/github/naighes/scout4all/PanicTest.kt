@@ -3,7 +3,7 @@ package io.github.naighes.scout4all
 import android.content.Intent
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.lifecycleScope
 import io.github.naighes.scout4all.core.InternalException

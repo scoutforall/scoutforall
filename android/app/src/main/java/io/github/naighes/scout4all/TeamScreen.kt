@@ -483,6 +483,5 @@ private fun rememberTeamDeletion(id: String, name: String, onDeleted: () -> Unit
                 error = e.reason
             }
         }
-        Unit
     }
 }

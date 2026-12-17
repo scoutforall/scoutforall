@@ -11,7 +11,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import io.github.naighes.scout4all.core.EvalEnum
@@ -393,7 +393,7 @@ class ScoutingTest {
 
     @Test
     fun theSetThatWinsTheMatchSaysSo() {
-        lastSet({ ourAce(it) }) { touch("#") }
+        lastSet({ val _ = ourAce(it) }) { touch("#") }
         rule.waitForText(string(R.string.match_won))
         rule.waitForText(string(R.string.sets_score, 3, 0))
         rule.waitForText(List(3) { string(R.string.score_to, 25, 0) }.joinToString(", "))
@@ -404,7 +404,7 @@ class ScoutingTest {
 
     @Test
     fun theSetThatLosesTheMatchSaysSoAndCanBeUndone() {
-        lastSet({ theirPoint(it) }) { touch(string(R.string.their_point)) }
+        lastSet({ val _ = theirPoint(it) }) { touch(string(R.string.their_point)) }
         rule.waitForText(string(R.string.match_lost))
         rule.waitForText(string(R.string.sets_score, 0, 3))
         rule.shot("match-lost")

@@ -365,7 +365,7 @@ private fun Blockers(hole: Rect?) = Layout(
     )
     val placeables = measurables.zip(areas) { m, (_, size) -> m.measure(Constraints.fixed(size.width, size.height)) }
     layout(width, height) {
-        placeables.zip(areas) { p, (at, _) -> p.place(at) }
+        placeables.zip(areas).forEach { (p, area) -> p.place(area.first) }
     }
 }
 

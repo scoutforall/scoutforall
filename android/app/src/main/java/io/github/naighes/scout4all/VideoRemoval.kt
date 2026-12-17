@@ -106,7 +106,7 @@ internal suspend fun deleteVideos(context: Context, files: List<RemovableVideo>)
 /** The permission to write the document or the folder chosen kept, to delete
  * its videos when asked: not all of them give it. */
 internal fun keepWritable(context: Context, uri: Uri) {
-    runCatching {
+    val _ = runCatching {
         context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
     }
 }

@@ -9,7 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled

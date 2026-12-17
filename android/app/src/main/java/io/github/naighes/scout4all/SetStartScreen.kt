@@ -418,7 +418,6 @@ private fun ServingTeam(lineup: Lineup, model: SetStartViewModel) {
 @Composable
 private fun Choice(name: Int, player: LineupPlayer?, optional: Boolean = false, onClick: () -> Unit) = ListItem(
     modifier = Modifier.clickable(onClick = onClick),
-    headlineContent = { Text(stringResource(name)) },
     supportingContent = {
         when {
             player != null -> Text("${player.number} · ${player.name}")
@@ -426,7 +425,7 @@ private fun Choice(name: Int, player: LineupPlayer?, optional: Boolean = false, 
             else -> Text(stringResource(R.string.choose), color = MaterialTheme.colorScheme.primary)
         }
     },
-)
+) { Text(stringResource(name)) }
 
 /** The players to choose for `pick`, scrolling on their own: the court
  * stays where it is. */
@@ -457,10 +456,9 @@ private fun PlayerPicker(pick: Pick, lineup: Lineup, model: SetStartViewModel, m
                 item {
                     ListItem(
                         modifier = Modifier.clickable { model.choose(pick, null) },
-                        headlineContent = {
-                            Text(stringResource(if (pick is Pick.Position) R.string.empty_position else R.string.none))
-                        },
-                    )
+                    ) {
+                        Text(stringResource(if (pick is Pick.Position) R.string.empty_position else R.string.none))
+                    }
                 }
             }
             if (choices.isEmpty()) {
@@ -492,9 +490,8 @@ private fun PlayerPicker(pick: Pick, lineup: Lineup, model: SetStartViewModel, m
                             PlayerPhoto(player.id, 40.dp)
                         }
                     },
-                    headlineContent = { Text(player.name) },
                     supportingContent = player.roleName?.let { { Text(it) } },
-                )
+                ) { Text(player.name) }
             }
         }
     }

@@ -68,7 +68,7 @@ class ArchiveRelinkModel : ViewModel() {
         val planned = (state as? ArchiveRelink.Planned)?.takeIf { it.plan.found.isNotEmpty() } ?: return
         step {
             // kept readable after the phone restarts
-            runCatching {
+            val _ = runCatching {
                 app.contentResolver.takePersistableUriPermission(planned.tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             keepWritable(app, planned.tree)

@@ -50,7 +50,8 @@ import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -191,7 +192,7 @@ fun StatsSheet(
     // a fundamental in detail of both sides
     loadDetails: LoadDetails = { _, _, _ -> null },
 ) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     LaunchedEffect(Unit) { onScope(StatsScope.Set(currentSet.toUByte())) }
     // the step of the tutorial that opens it is over
     val tutorial = LocalTutorial.current

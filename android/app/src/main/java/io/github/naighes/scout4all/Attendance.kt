@@ -238,7 +238,6 @@ private fun PlayerRow(row: AttendanceRowRecord, onCycle: () -> Unit, onNote: () 
                 Text(row.number?.toString().orEmpty(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             }
         },
-        headlineContent = { Text(row.name) },
         supportingContent = {
             val line = listOfNotNull(
                 stringResource(R.string.tr_guest).takeIf { row.guest },
@@ -263,7 +262,7 @@ private fun PlayerRow(row: AttendanceRowRecord, onCycle: () -> Unit, onNote: () 
                 }
             }
         },
-    )
+    ) { Text(row.name) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -370,11 +369,10 @@ private fun GuestDialog(teamId: String, taken: Set<String>, onDismiss: () -> Uni
                     items(shown, key = { it.personId }) { c ->
                         ListItem(
                             modifier = Modifier.clickable { onPick(c) },
-                            headlineContent = { Text(c.name) },
                             supportingContent = {
                                 Text(c.teams.joinToString(" · ") { "${it.name} ${it.year} #${it.number}" })
                             },
-                        )
+                        ) { Text(c.name) }
                     }
                     if (written.isNotEmpty()) {
                         item(key = "new") {
@@ -389,8 +387,7 @@ private fun GuestDialog(teamId: String, taken: Set<String>, onDismiss: () -> Uni
                                     }
                                 },
                                 leadingContent = { Icon(Icons.Filled.Add, contentDescription = null) },
-                                headlineContent = { Text(stringResource(R.string.tr_new_person, written)) },
-                            )
+                            ) { Text(stringResource(R.string.tr_new_person, written)) }
                         }
                     }
                 }

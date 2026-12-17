@@ -88,7 +88,7 @@ private class Folder(private val app: Scout4AllApplication, private val tree: Ur
             try {
                 resolver.openFileDescriptor(probe, "w")?.use { app.freeSpaceOf(it) }
             } finally {
-                runCatching { DocumentsContract.deleteDocument(resolver, probe) }
+                val _ = runCatching { DocumentsContract.deleteDocument(resolver, probe) }
             }
         }
     } catch (_: IOException) {
@@ -111,7 +111,7 @@ private class Folder(private val app: Scout4AllApplication, private val tree: Ur
                     }
                 }
             } finally {
-                runCatching { DocumentsContract.deleteDocument(resolver, probe) }
+                val _ = runCatching { DocumentsContract.deleteDocument(resolver, probe) }
             }
         } ?: true
     } catch (_: IOException) {
@@ -178,7 +178,7 @@ private class Folder(private val app: Scout4AllApplication, private val tree: Ur
             return displayName(app, part) to original
         } catch (e: Exception) {
             // gone, or to leave: what stays is cleaned the next time
-            runCatching { DocumentsContract.deleteDocument(resolver, part) }
+            val _ = runCatching { DocumentsContract.deleteDocument(resolver, part) }
             throw e
         }
     }
@@ -255,7 +255,7 @@ class CopyOutModel : ViewModel() {
                         }
                         // what the file in the archive is, read to copy it: a help to find it again,
                         // so a failure to keep it doesn't undo the copy
-                        runCatching { app.core { it.saveVideoIdentity(file.path, content.size.toULong(), content.digest) } }
+                        val _ = runCatching { app.core { it.saveVideoIdentity(file.path, content.size.toULong(), content.digest) } }
                         copied++
                         if (name != file.name) renamed += file.name to name
                     } catch (_: CopyStopped) {

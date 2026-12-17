@@ -38,6 +38,12 @@ unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 zip = "9"
 
+[workspace.lints.rust]
+# the macOS linker says a big debug binary has more unwind information than
+# its compact table holds, and keeps it in the DWARF one (Rust 1.100 shows
+# what the linker says as a warning): nothing to act on
+linker_messages = "allow"
+
 [workspace.lints.clippy]
 type_complexity = "allow"
 too_many_arguments = "allow"

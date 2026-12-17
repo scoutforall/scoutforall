@@ -186,7 +186,6 @@ private fun VideoSecondsRows() {
 /** A number of seconds, one more or less with its buttons, in `range`. */
 @Composable
 private fun SecondsRow(headline: String, supporting: String, seconds: UInt, range: SecondsRange, onChange: (UInt) -> Unit) = ListItem(
-    headlineContent = { Text(headline) },
     supportingContent = { Text(supporting) },
     trailingContent = {
         androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
@@ -199,7 +198,7 @@ private fun SecondsRow(headline: String, supporting: String, seconds: UInt, rang
             }
         }
     },
-)
+) { Text(headline) }
 
 /** The version, the license, the licenses of the parts of others, the
  * data, the code, and how to report a
@@ -254,9 +253,8 @@ fun AboutScreen(onBack: () -> Unit, onLicenses: () -> Unit = {}) {
 @Composable
 private fun Row(headline: String, supporting: String?, onClick: (() -> Unit)?) = ListItem(
     modifier = onClick?.let { Modifier.clickable(onClick = it) } ?: Modifier,
-    headlineContent = { Text(headline) },
     supportingContent = supporting?.let { { Text(it) } },
-)
+) { Text(headline) }
 
 /** What helps to reproduce a problem, at the end of a report. */
 fun device(): String = "scout4all ${version()} · Android ${Build.VERSION.RELEASE} · " +

@@ -9,15 +9,16 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.text.AnnotatedString
 import java.time.LocalDate
 import io.github.naighes.scout4all.core.AnalysisPeriod
 import io.github.naighes.scout4all.core.EvalEnum
@@ -84,7 +85,7 @@ class AnalysisLayoutTest(private val screen: Size) {
         }
         rule.waitForText("ALESSIA ORRO", substring = true)
         // a phone on its side is short: the header scrolls away first
-        val scrollTo = { text: String -> rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text)) }
+        fun scrollTo(text: String) = rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
         scrollTo(string(R.string.statistics))
         click(string(R.string.statistics))
         rule.waitForIdle()
@@ -121,12 +122,19 @@ class AnalysisTest {
         // not whole, not a day
         assertNull(dayOf("2026102"))
         assertNull(dayOf("20261332"))
-        assertEquals("2026-10-25", DayMask.filter(AnnotatedString("20261025")).text.text)
-        assertEquals("2026-1", DayMask.filter(AnnotatedString("20261")).text.text)
-        val mapping = DayMask.filter(AnnotatedString("20261025")).offsetMapping
-        assertEquals(10, mapping.originalToTransformed(8))
-        assertEquals(8, mapping.transformedToOriginal(10))
-        assertEquals(4, mapping.transformedToOriginal(5))
+        // typed: only the digits kept, eight at most; the dashes on screen
+        var digits by mutableStateOf("")
+        rule.setContent { Scout4AllTheme { TypedDayField("day", digits, Modifier) { digits = it } } }
+        val field = rule.onNode(hasSetTextAction())
+        field.performTextReplacement("2026-10x251")
+        rule.waitForIdle()
+        assertEquals("20261025", digits)
+        field.assert(hasText("2026-10-25"))
+        // from outside (the calendar of a range), not whole
+        digits = "20261"
+        rule.waitForIdle()
+        field.assert(hasText("2026-1"))
+        assertEquals("20261", digits)
     }
 
     /** The matches between two days typed: the ones of October, then none

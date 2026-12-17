@@ -228,19 +228,17 @@ private fun VenueChoiceDialog(teamId: String, onDismiss: () -> Unit, onPick: (St
                 found.take(SEARCH_FROM).forEach { v ->
                     ListItem(
                         modifier = Modifier.clickable { onPick(v.id) },
-                        headlineContent = { Text(v.name) },
                         supportingContent = v.address.takeIf { it.isNotBlank() }?.let { { Text(it) } },
                         trailingContent = if (v.pinned) {
                             { Icon(Icons.Filled.Star, contentDescription = null) }
                         } else null,
-                    )
+                    ) { Text(v.name) }
                 }
                 if (!adding) {
                     ListItem(
                         modifier = Modifier.clickable { adding = true },
                         leadingContent = { Icon(Icons.Filled.Add, contentDescription = null) },
-                        headlineContent = { Text(stringResource(R.string.venue_new)) },
-                    )
+                    ) { Text(stringResource(R.string.venue_new)) }
                 }
             }
         },
@@ -473,19 +471,18 @@ private fun OccupationRow(o: io.github.naighes.scout4all.core.OccupationRecord, 
             androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
         } else androidx.compose.material3.ListItemDefaults.colors(),
         overlineContent = { Text("${start.toLocalTime().format(HOUR_MINUTE)}–${end.toLocalTime().format(HOUR_MINUTE)}") },
-        headlineContent = {
-            Text(
-                o.teams.joinToString(" · ") { it.name },
-                color = if (o.overlapping) error else MaterialTheme.colorScheme.onSurface,
-            )
-        },
         supportingContent = if (o.overlapping) {
             { Text(stringResource(R.string.venue_busy_mark), color = error) }
         } else null,
         trailingContent = if (o.overlapping) {
             { Icon(Icons.Filled.Warning, contentDescription = stringResource(R.string.venue_busy_mark), tint = error) }
         } else null,
-    )
+    ) {
+        Text(
+            o.teams.joinToString(" · ") { it.name },
+            color = if (o.overlapping) error else MaterialTheme.colorScheme.onSurface,
+        )
+    }
 }
 
 /** The form of a gym, new (no `id`) or edited. The coordinates left empty

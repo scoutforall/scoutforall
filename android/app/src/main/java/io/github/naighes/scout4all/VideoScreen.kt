@@ -51,12 +51,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
@@ -76,6 +76,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -485,8 +486,10 @@ private fun Controls(model: VideoModel, onTouch: () -> Unit = {}) = Column(Modif
     val total = model.total.coerceAtLeast(1)
     // dragged: the thumb follows the finger, the video goes once let go
     var dragged by remember { mutableStateOf<Float?>(null) }
+    val slider = remember { SliderState() }
+    slider.value = dragged ?: (model.position.toFloat() / total)
     Slider(
-        value = dragged ?: (model.position.toFloat() / total),
+        state = slider,
         onValueChange = {
             dragged = it
             onTouch()
@@ -629,7 +632,7 @@ private fun ClipsBar(model: VideoModel) = Column(Modifier.fillMaxWidth().padding
         val m = c.matches.getOrNull(model.at)
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { model.otherMatch(false) }, enabled = model.at > 0) {
-                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.previous_match))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.previous_match))
             }
             Text(
                 stringResource(R.string.clips_match_of, model.at + 1, c.matches.size) + (m?.let { " · ${it.opponent} · ${shortDay(it.day)}" } ?: ""),
@@ -639,7 +642,7 @@ private fun ClipsBar(model: VideoModel) = Column(Modifier.fillMaxWidth().padding
                 overflow = TextOverflow.Ellipsis,
             )
             IconButton(onClick = { model.otherMatch(true) }, enabled = model.at < c.matches.size - 1) {
-                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = stringResource(R.string.next_match))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = stringResource(R.string.next_match))
             }
         }
     }
