@@ -51,7 +51,7 @@ jobs:
     name: build the signed bundle
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: check the tag matches Cargo.toml
@@ -114,7 +114,7 @@ jobs:
           echo "${certs}" | grep -q "jar verified" || { echo "the bundle is not signed"; exit 1; }
           ! echo "${certs}" | grep -q "CN=Android Debug" || { echo "the bundle is signed with a debug key"; exit 1; }
           rm -f "${RUNNER_TEMP}/upload.jks"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: scout4all-android-${{ github.ref_name }}
           path: android/app/build/outputs/bundle/release/app-release.aab
@@ -134,11 +134,11 @@ jobs:
       group: play
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: android/fastlane
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: scout4all-android-${{ github.ref_name }}
       - uses: ruby/setup-ruby@v1

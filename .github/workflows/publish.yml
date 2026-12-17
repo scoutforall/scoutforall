@@ -38,7 +38,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: install rust
@@ -57,7 +57,7 @@ jobs:
     name: create release
     needs: version
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # a draft until every asset is uploaded: the website and the self update
@@ -103,7 +103,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             features: "--features self-update"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: check the values of the build
@@ -154,7 +154,7 @@ jobs:
         env:
           SOURCE: ${{ steps.variables.outputs.source }}
       - name: attest
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "${{ steps.variables.outputs.source }}"
           subject-name: "${{ steps.variables.outputs.archive }}-${{ needs.version.outputs.version }}"
@@ -240,7 +240,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: download the binaries of both architectures
@@ -256,7 +256,7 @@ jobs:
           package/scout4all --version | grep -q "^scout4all ${VERSION}$" || { echo "the universal binary does not report scout4all ${VERSION}"; exit 1; }
           tar cvzf dist/scout4all-macos.tar.gz -C package scout4all
       - name: attest
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: package/scout4all
           subject-name: "scout4all-macos-${{ needs.version.outputs.version }}"

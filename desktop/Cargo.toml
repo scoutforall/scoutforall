@@ -92,7 +92,8 @@ rqrr = { version = "0.10", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile.workspace = true
 
-[build-dependencies]
+# the icon of the executable, on Windows only (`build.rs`)
+[target.'cfg(windows)'.build-dependencies]
 winres = "0.1.12"
 
 [lints]
