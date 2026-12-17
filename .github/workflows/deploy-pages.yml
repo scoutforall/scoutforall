@@ -23,7 +23,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           path: ./web
-          node-version: 22
+          node-version: 26
           package-manager: npm
   deploy:
     needs: build

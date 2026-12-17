@@ -10,9 +10,9 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/sitemap": "^3.6.0",
-    "@tailwindcss/vite": "4.1.11",
-    "astro": "5.14.1",
-    "tailwindcss": "4.1.11"
+    "@astrojs/sitemap": "^3.7.8",
+    "@tailwindcss/vite": "4.3.5",
+    "astro": "7.5.2",
+    "tailwindcss": "4.3.5"
   }
 }
