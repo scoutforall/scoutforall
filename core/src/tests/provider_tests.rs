@@ -123,6 +123,7 @@ mod tests {
             target_player: None,
             technique: Some(TechniqueEnum::Serve(ServeTypeEnum::Float)),
             flags: Default::default(),
+            attack: Default::default(),
         }
     }
 
@@ -135,6 +136,7 @@ mod tests {
             target_player: None,
             technique: None,
             flags: Default::default(),
+            attack: Default::default(),
         }
     }
 
@@ -916,6 +918,7 @@ mod tests {
             target_player: None,
             technique: None,
             flags: Default::default(),
+            attack: Default::default(),
         };
         // rotation 0, break: the attacks of the two hitters
         let scouted = |positions: [Uuid; 6]| {

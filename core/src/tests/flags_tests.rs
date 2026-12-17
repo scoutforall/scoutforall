@@ -24,6 +24,7 @@ mod tests {
             target_player: None,
             technique: None,
             flags,
+            attack: Default::default(),
         }
     }
 

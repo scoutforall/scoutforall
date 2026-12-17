@@ -1017,6 +1017,7 @@ mod tests {
             target_player,
             technique: None,
             flags: Default::default(),
+            attack: Default::default(),
         };
         // a player who isn't on court is substituted
         assert_eq!(

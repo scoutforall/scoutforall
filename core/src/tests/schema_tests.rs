@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn a_new_database_has_the_tables_of_this_version() {
         let db = db::open_in_memory().unwrap();
-        assert_eq!(db::schema_version(), 11);
+        assert_eq!(db::schema_version(), 12);
         let expected: &[(&str, &[&str])] = &[
             ("assets", &["id", "kind", "mime", "width", "height", "data"]),
             (
@@ -169,6 +169,9 @@ mod tests {
                     "technique",
                     "flags",
                     "deleted",
+                    "attack_start_zone",
+                    "setter_call",
+                    "attack_hit",
                 ],
             ),
             (

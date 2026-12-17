@@ -747,6 +747,7 @@ impl SetTranslator<'_> {
             target_player,
             technique,
             flags: flags.with_inverted_p1(self.inverted_p1),
+            attack: Default::default(),
         };
         if let Some(refusal) = self.snapshot.refusal(&event) {
             return Err(Issue::Refused {

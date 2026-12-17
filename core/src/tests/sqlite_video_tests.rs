@@ -85,6 +85,7 @@ mod tests {
                 target_player: None,
                 technique: Some(TechniqueEnum::Serve(ServeTypeEnum::Float)),
                 flags: Default::default(),
+                attack: Default::default(),
             },
             EventEntry {
                 timestamp: at(20 * i + 8),
@@ -94,6 +95,7 @@ mod tests {
                 target_player: None,
                 technique: None,
                 flags: Default::default(),
+                attack: Default::default(),
             },
         ]
     }

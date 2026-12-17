@@ -179,6 +179,7 @@ mod tests {
                                 target_player: None,
                                 technique: None,
                                 flags: EventFlags::default(),
+                                attack: Default::default(),
                             },
                             deleted: false,
                         },
@@ -347,6 +348,7 @@ mod tests {
             target_player: None,
             technique: None,
             flags: EventFlags::default(),
+            attack: Default::default(),
         };
         p.set_writer.append_event(&m, 1, &attack).await.unwrap();
         assert_eq!(
@@ -462,6 +464,7 @@ mod tests {
             target_player: None,
             technique: None,
             flags: EventFlags::default(),
+            attack: Default::default(),
         };
         p.set_writer.append_event(&m, 1, &serve).await.unwrap();
         assert_eq!(
@@ -661,6 +664,7 @@ mod tests {
                 target_player: None,
                 technique: None,
                 flags: EventFlags::default(),
+                attack: Default::default(),
             },
         )
     }
@@ -1556,6 +1560,7 @@ mod tests {
                 target_player: target.then_some(bench),
                 technique: None,
                 flags: EventFlags::default(),
+                attack: Default::default(),
             },
             deleted,
         };

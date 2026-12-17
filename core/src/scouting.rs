@@ -682,6 +682,7 @@ impl ScoutingSession {
             target_player: None,
             technique: None,
             flags: Default::default(),
+            attack: Default::default(),
         };
         let admitted = |eval| {
             rally::admits(
@@ -1074,6 +1075,7 @@ impl ScoutingSession {
                     target_player: None,
                     technique: None,
                     flags: Default::default(),
+                    attack: Default::default(),
                 })
                 .await
             }
@@ -1112,6 +1114,7 @@ impl ScoutingSession {
                     target_player: None,
                     technique: None,
                     flags: Default::default(),
+                    attack: Default::default(),
                 })
                 .await
             }
@@ -1140,6 +1143,7 @@ impl ScoutingSession {
                     target_player: None,
                     technique: None,
                     flags: Default::default(),
+                    attack: Default::default(),
                 })
                 .await
             }
@@ -1167,6 +1171,7 @@ impl ScoutingSession {
                     target_player: Some(replacement),
                     technique: None,
                     flags: Default::default(),
+                    attack: Default::default(),
                 })
                 .await
             }
@@ -1212,6 +1217,7 @@ impl ScoutingSession {
                                 .filter(|b| self.available_blockers().contains(b)),
                         )
                         .with_serve_start(self.serve_start.filter(|_| self.serve_start_applies())),
+                    attack: Default::default(),
                 })
                 .await
             }

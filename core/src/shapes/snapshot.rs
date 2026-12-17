@@ -1,3 +1,4 @@
+use crate::shapes::attack::AttackDetails;
 use crate::{
     constants::{
         DEFAULT_SET_PARTIALS, DEFAULT_SET_TARGET_SCORE, TIE_BREAK_SET_PARTIALS,
@@ -38,12 +39,17 @@ pub struct EventEntry {
     pub target_player: Option<Uuid>,
     pub technique: Option<TechniqueEnum>,
     pub flags: EventFlags,
+    /// what an attack tells besides its set (zone, call, hit), each told
+    /// or not; nothing for every other event
+    pub attack: AttackDetails,
 }
 
 /// An event as it's saved, one row of the events file. The technique and
 /// the flags are the last columns: the older versions, up to v0.4.3 and up
 /// to v0.10.1, don't write them and skip them when reading, as long as
-/// every row has them (v0.5.0 and later skip them anyway).
+/// every row has them (v0.5.0 and later skip them anyway). The details of
+/// an attack aren't in these files: what the statistics upload sends (the
+/// API and its readers count the columns) stays as it was.
 #[derive(Serialize, Deserialize)]
 struct EventRecord {
     timestamp: DateTime<Utc>,
@@ -74,6 +80,7 @@ impl TryFrom<EventRecord> for EventEntry {
             target_player: record.target_player,
             technique,
             flags,
+            attack: Default::default(),
         })
     }
 }
@@ -96,8 +103,14 @@ impl Display for EventEntry {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "event={:?} player={:?} eval={:?} target={:?} technique={:?} flags={:?}",
-            self.event_type, self.player, self.eval, self.target_player, self.technique, self.flags
+            "event={:?} player={:?} eval={:?} target={:?} technique={:?} flags={:?} attack={:?}",
+            self.event_type,
+            self.player,
+            self.eval,
+            self.target_player,
+            self.technique,
+            self.flags,
+            self.attack
         )
     }
 }

@@ -70,6 +70,7 @@ mod tests {
             target_player: None,
             technique: None,
             flags: Default::default(),
+            attack: Default::default(),
         }
     }
 

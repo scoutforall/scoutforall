@@ -151,6 +151,7 @@ mod tests {
                 eval: Some(EvalEnum::Perfect),
                 timestamp: crate::tests::clock::now(),
                 flags: Default::default(),
+                attack: Default::default(),
             }],
         };
         let mut snapshot = set
@@ -212,6 +213,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -240,6 +242,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -268,6 +271,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -308,6 +312,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -336,6 +341,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -364,6 +370,7 @@ mod tests {
                     player: Some(setter),
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -397,6 +404,7 @@ mod tests {
                     eval: Some(EvalEnum::Negative),
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -426,6 +434,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -454,6 +463,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -482,6 +492,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -510,6 +521,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -547,6 +559,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -575,6 +588,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -622,6 +636,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(
                     |snapshot: &Snapshot, available_options: &Vec<EventTypeEnum>| {
@@ -664,6 +679,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -692,6 +708,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -720,6 +737,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -760,6 +778,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -788,6 +807,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -816,6 +836,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -844,6 +865,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -872,6 +894,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -900,6 +923,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -928,6 +952,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -956,6 +981,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -984,6 +1010,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1012,6 +1039,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1040,6 +1068,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1068,6 +1097,7 @@ mod tests {
                     technique: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1105,6 +1135,7 @@ mod tests {
                     player: Some(setter_replacement),
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1135,6 +1166,7 @@ mod tests {
                     player: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1168,6 +1200,7 @@ mod tests {
                     player: Some(opposite),
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1199,6 +1232,7 @@ mod tests {
                     player: Some(oh1),
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1227,6 +1261,7 @@ mod tests {
                     player: Some(opposite),
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1264,6 +1299,7 @@ mod tests {
                     player: None,
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1293,6 +1329,7 @@ mod tests {
                     player: Some(setter),
                     timestamp: crate::tests::clock::now(),
                     flags: Default::default(),
+                    attack: Default::default(),
                 },
                 Box::new(|snapshot: &Snapshot, _: &Vec<EventTypeEnum>| {
                     assert_snapshot(
@@ -1348,6 +1385,7 @@ mod tests {
                 technique: None,
                 timestamp: crate::tests::clock::now(),
                 flags: Default::default(),
+                attack: Default::default(),
             })
             .expect("expected their error to apply");
 
@@ -1359,6 +1397,7 @@ mod tests {
             technique: None,
             timestamp: crate::tests::clock::now(),
             flags: Default::default(),
+            attack: Default::default(),
         });
         assert!(match setter_already_replaced {
             Err(AppError::Snapshot(SnapshotError::LineupError(error))) => {
@@ -1375,6 +1414,7 @@ mod tests {
             technique: None,
             timestamp: crate::tests::clock::now(),
             flags: Default::default(),
+            attack: Default::default(),
         });
         assert!(match setter_replacement_already_used {
             Err(AppError::Snapshot(SnapshotError::LineupError(error))) => {
@@ -1391,6 +1431,7 @@ mod tests {
             technique: None,
             timestamp: crate::tests::clock::now(),
             flags: Default::default(),
+            attack: Default::default(),
         });
         assert!(match libero_cannot_be_replaced {
             Err(AppError::Snapshot(SnapshotError::LineupError(error))) => {
@@ -1408,6 +1449,7 @@ mod tests {
                 technique: None,
                 timestamp: crate::tests::clock::now(),
                 flags: Default::default(),
+                attack: Default::default(),
             })
             .expect("should not throw");
 
@@ -1419,6 +1461,7 @@ mod tests {
             technique: None,
             timestamp: crate::tests::clock::now(),
             flags: Default::default(),
+            attack: Default::default(),
         });
         assert!(match unclosed_change_error {
             Err(AppError::Snapshot(SnapshotError::LineupError(error))) => {
@@ -1440,6 +1483,7 @@ mod tests {
                 technique: None,
                 timestamp: crate::tests::clock::now(),
                 flags: Default::default(),
+                attack: Default::default(),
             })
             .expect("should not throw");
 

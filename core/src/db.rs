@@ -38,6 +38,8 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0010_video_file_name.sql"),
     // v11: TODO/000, the size and the SHA-256 of the files of the videos
     include_str!("migrations/0011_video_file_identity.sql"),
+    // v12: TODO/023, the start zone, the call and the hit of an attack
+    include_str!("migrations/0012_attack_details.sql"),
 ];
 
 /// The version of the schema this app writes.

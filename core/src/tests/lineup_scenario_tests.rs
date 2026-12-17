@@ -123,6 +123,7 @@ mod tests {
             target_player: target,
             technique: None,
             flags: Default::default(),
+            attack: Default::default(),
         }
     }
 

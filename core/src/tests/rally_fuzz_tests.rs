@@ -162,6 +162,7 @@ pub(crate) mod tests {
             target_player: (event_type == R).then(|| rng.pick(&team.bench)).flatten(),
             technique: None,
             flags: EventFlags::default(),
+            attack: Default::default(),
         })
     }
 
