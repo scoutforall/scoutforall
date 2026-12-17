@@ -10,7 +10,7 @@ authors = ["Nicola @naighes Baldi <nic.baldi@gmail.com>"]
 homepage = "https://scout4all.com"
 repository = "https://github.com/scoutforall/scoutforall"
 license = "AGPL-3.0-only"
-rust-version = "1.99"
+rust-version = "1.100"
 
 [workspace.dependencies]
 scout4all-core = { path = "core" }
