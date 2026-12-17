@@ -679,6 +679,16 @@ private fun MatchFormContent(state: MatchFormState.Editing, model: MatchFormView
                 otherwise = form.date.orEmpty(),
                 error = error(MatchField.DATE),
             )
+            // the time it starts, the day stays: the calendar, the videos
+            // lined up by the time they say (TODO/021)
+            TimeField(
+                stringResource(R.string.tr_time),
+                date?.toLocalTime(),
+                onTime = { time ->
+                    val day = date?.toLocalDate() ?: clock.now().toLocalDate()
+                    time?.let { t -> model.change(MatchField.DATE) { it.copy(date = rfc3339(onDay(day, t))) } }
+                },
+            )
             CourtChoice(form) { home, neutral -> model.change(null) { it.copy(home = home, neutral = neutral) } }
             VenueChoice(state.teamId, form.venue, onVenue = { v -> model.change(null) { it.copy(venue = v) } })
             Section(R.string.competition_section)
