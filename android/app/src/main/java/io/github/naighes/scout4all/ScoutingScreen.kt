@@ -1447,7 +1447,7 @@ private fun Evals(evals: List<EvalChoice>, model: ScoutingViewModel) = Row(
 }
 
 /** The set or serve the evaluation saves, in a row, never to scroll for:
- * the code and the word for it, if any; the chosen one is filled. */
+ * the code and the word for it, if any and whole; the chosen one is filled. */
 @Composable
 private fun Techniques(techniques: List<TechniqueChoice>, model: ScoutingViewModel, modifier: Modifier = Modifier) = Row(
     modifier,
@@ -1471,8 +1471,20 @@ private fun Techniques(techniques: List<TechniqueChoice>, model: ScoutingViewMod
                         maxFontSize = MaterialTheme.typography.titleLarge.fontSize,
                     ),
                 )
+                // the word whole or not at all: on a narrow phone, among
+                // the eleven sets of a middle blocker, only the code (TalkBack
+                // still reads the name); the button keeps its height
                 t.shortName?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Clip)
+                    var fits by remember(it) { mutableStateOf(true) }
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        onTextLayout = { layout -> fits = !layout.hasVisualOverflow },
+                        modifier = Modifier.alpha(if (fits) 1f else 0f),
+                    )
                 }
             }
         }
