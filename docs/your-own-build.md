@@ -47,7 +47,7 @@ Or take them from the variables of your GitHub repository (see below), with
 the [GitHub CLI](https://cli.github.com/) signed in:
 
 ```sh
-scripts/pull-env.sh          # --force to replace an existing .env
+scripts/dev/pull-env.sh          # --force to replace an existing .env
 ```
 
 The script leaves `ANALYTICS_UPLOAD_URL` commented out: with it, what you
@@ -133,6 +133,6 @@ accumulated**.
   `SCOUT4ALL_DATA_DIR`), shared with the scout4all app on the same computer.
 - **Android**: the namespace of the code stays `io.github.naighes.scout4all`;
   the scripts for a phone (`android/push-data.sh`,
-  `scripts/install-android.sh`) use it as the application id.
+  `scripts/dev/install-android.sh`) use it as the application id.
 - **Play listing**: the texts and images in `android/fastlane/`.
 - **Website**: [`web/`](../web/) is ours, with our addresses.

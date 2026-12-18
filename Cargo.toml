@@ -7,10 +7,10 @@ resolver = "3"
 version = "1.6.1"
 edition = "2024"
 authors = ["Nicola @naighes Baldi <nic.baldi@gmail.com>"]
-homepage = "https://github.com/scoutforall/scoutforall"
+homepage = "https://scout4all.com"
 repository = "https://github.com/scoutforall/scoutforall"
 license = "AGPL-3.0-only"
-rust-version = "1.99"
+rust-version = "1.100"
 
 [workspace.dependencies]
 scout4all-core = { path = "core" }
@@ -23,7 +23,7 @@ futures = "0.3.31"
 regex = "1"
 # SQLite compiled into the binary (bundled): the same engine everywhere,
 # Windows static, Android, macOS; no SQLite of the system needed
-rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 reqwest = { version = "0.13", features = ["json", "cookies"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -37,6 +37,12 @@ typst-pdf = "0.15"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 zip = "9"
+
+[workspace.lints.rust]
+# the macOS linker says a big debug binary has more unwind information than
+# its compact table holds, and keeps it in the DWARF one (Rust 1.100 shows
+# what the linker says as a warning): nothing to act on
+linker_messages = "allow"
 
 [workspace.lints.clippy]
 type_complexity = "allow"

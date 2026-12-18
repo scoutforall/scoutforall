@@ -14,6 +14,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -25,7 +28,7 @@ import io.github.naighes.scout4all.core.Stage
 import io.github.naighes.scout4all.core.TeamListing
 import io.github.naighes.scout4all.core.PlayerForm
 import io.github.naighes.scout4all.core.RoleEnum
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -342,6 +345,28 @@ class MatchFormTest {
         rule.waitFor { saved.size == 1 }
         val date = java.time.OffsetDateTime.parse(formOf(saved.single()).date.orEmpty())
         assertEquals(day, date.atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDate())
+    }
+
+    /** The time of a match chosen in its form: the day stays, the time
+     * saved is the one picked (TODO/021, as on the desktop). */
+    @Test
+    fun theTimeOfTheMatchChosen() {
+        val day = java.time.LocalDate.of(2026, 3, 10)
+        rule.setContent {
+            Scout4AllTheme { MatchFormScreen(team, null, onBack = {}, onSaved = { _, m -> saved += m }, day = day) }
+        }
+        rule.waitForText(string(R.string.opponent))
+        rule.type(string(R.string.opponent), "Pisa")
+        rule.onAllNodesWithText(string(R.string.tr_time)).onFirst().performScrollTo().performClick()
+        rule.waitForText(string(R.string.ok))
+        // on the dial of the hours (noon of the tests, in the afternoon): 6
+        rule.onNode(hasContentDescription("6 o'clock") and hasAnyAncestor(isDialog())).performClick()
+        rule.onNodeWithText(string(R.string.ok)).performClick()
+        saveFromTheFields()
+        val date = java.time.OffsetDateTime.parse(formOf(saved.single()).date.orEmpty())
+            .atZoneSameInstant(java.time.ZoneId.systemDefault())
+        assertEquals(day, date.toLocalDate())
+        assertEquals(java.time.LocalTime.of(18, 0), date.toLocalTime())
     }
 
     /** A new match of another team A: its players on the score sheet,

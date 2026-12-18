@@ -42,6 +42,7 @@ mod tests {
                 target_player: None,
                 technique: None,
                 flags: Default::default(),
+                attack: Default::default(),
             };
             let theirs = EventEntry {
                 timestamp: crate::tests::clock::now(),
@@ -51,6 +52,7 @@ mod tests {
                 target_player: None,
                 technique: None,
                 flags: Default::default(),
+                attack: Default::default(),
             };
             let mut events = vec![];
             for (i, eval) in receptions.iter().enumerate() {

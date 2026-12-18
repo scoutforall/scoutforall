@@ -4,7 +4,7 @@
 //! the screens show its paragraphs `reflowed` to their width.
 //!
 //! The libraries the program is built with (Rust crates, Android libraries)
-//! come last, in one text written by `scripts/licenses.py`.
+//! come last, in one text written by `scripts/generate/licenses.py`.
 
 use crate::build_config::REPOSITORY_URL;
 use crate::localization::Labels;

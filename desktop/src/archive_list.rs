@@ -1358,7 +1358,7 @@ mod tests {
         core.clone()
             .video_review(team, m, MatchSide::A, None)
             .unwrap()
-            .add_files(files, 0)
+            .add_files(files, 0, None)
             .unwrap();
         ArchiveList::new(core)
     }

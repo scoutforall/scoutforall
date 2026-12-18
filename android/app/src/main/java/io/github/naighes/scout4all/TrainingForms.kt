@@ -728,9 +728,8 @@ private fun CopyActivity(teamId: String, onCopy: (ActivityDraft) -> Unit) {
                         }
                     }
                 },
-                headlineContent = { Text(hit.name) },
                 supportingContent = { Text("${hit.teamName} · ${momentText(hit.sessionStart)}") },
-            )
+            ) { Text(hit.name) }
         }
     }
 }

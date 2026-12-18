@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 use tokio::{
     fs::{
@@ -40,12 +41,20 @@ impl FsStore {
         }
     }
 
-    /// Beside the file, hidden: what's written goes there first.
+    /// Beside the file, hidden: what's written goes there first. One of
+    /// its own for each write (the process and a count): two writes of
+    /// the same file at once (two threads, two apps on the same folder)
+    /// would otherwise write the same one, and the first renamed would put
+    /// in place the second still being written.
     fn temp_path(path: &Path) -> Result<PathBuf, AppError> {
+        static WRITES: AtomicU64 = AtomicU64::new(0);
         match (path.parent(), path.file_name()) {
-            (Some(parent), Some(name)) => {
-                Ok(parent.join(format!(".{}.tmp", name.to_string_lossy())))
-            }
+            (Some(parent), Some(name)) => Ok(parent.join(format!(
+                ".{}.{}.{}.tmp",
+                name.to_string_lossy(),
+                std::process::id(),
+                WRITES.fetch_add(1, Ordering::Relaxed)
+            ))),
             _ => Err(AppError::IO(IOError::Msg(format!(
                 "no file name: {:?}",
                 path
@@ -114,17 +123,26 @@ impl Store for FsStore {
         // a new file beside, then in its place: a write stopped halfway (the
         // app killed, the battery out) leaves the old one, never half of it
         let temp = Self::temp_path(&path)?;
-        let mut file = File::create(&temp)
-            .await
-            .map_err(|e| AppError::IO(IOError::from(e)))?;
-        file.write_all(data)
-            .await
-            .map_err(|e| AppError::IO(IOError::from(e)))?;
-        Self::sync(&file).await?;
-        drop(file);
-        rename(&temp, &path)
-            .await
-            .map_err(|e| AppError::IO(IOError::from(e)))?;
+        let written = async {
+            let mut file = File::create(&temp)
+                .await
+                .map_err(|e| AppError::IO(IOError::from(e)))?;
+            file.write_all(data)
+                .await
+                .map_err(|e| AppError::IO(IOError::from(e)))?;
+            Self::sync(&file).await?;
+            drop(file);
+            rename(&temp, &path)
+                .await
+                .map_err(|e| AppError::IO(IOError::from(e)))
+        }
+        .await;
+        if written.is_err() {
+            // not left beside: each write has its own (a stopped app still
+            // may, hidden and never read)
+            let _ = remove_file(&temp).await;
+        }
+        written?;
         Self::sync_folder(&path).await
     }
 

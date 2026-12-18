@@ -13,6 +13,7 @@ use crate::{
     providers::set_writer::SetWriter,
     rally::{self, Touches},
     shapes::{
+        attack::{AttackDetails, AttackZoneEnum},
         court_zone::{
             CourtCell, CourtSide, CourtTarget, CourtZoneEnum, ServeStartEnum, TargetKind,
         },
@@ -20,10 +21,11 @@ use crate::{
         flags::{BlockersEnum, EventFlags, ReceptionSchemeEnum},
         r#match::MatchEntry,
         set::SetEntry,
-        snapshot::{EventEntry, Snapshot},
+        set_uses::{SetTypeCounts, SetTypeUses},
+        snapshot::{AttackZones, EventEntry, Snapshot},
         stats::Stats,
         team::TeamEntry,
-        technique::{ServeTypeEnum, TechniqueEnum},
+        technique::{ServeTypeEnum, SetTypeEnum, TechniqueEnum},
     },
 };
 use std::{fmt, sync::Arc};
@@ -133,6 +135,10 @@ struct Theirs {
     snapshot: Snapshot,
     /// the statistics of B in the sets before this one
     earlier_stats: Stats,
+    /// where B's attackers started from last in the sets before this one
+    earlier_zones: AttackZones,
+    /// the sets B used the most, before this set
+    set_type_uses: SetTypeUses,
     /// the sets of B before this one, from B's side
     earlier: Vec<SetEntry>,
     /// the inverted P1 of B, written on every touch of B saved
@@ -152,6 +158,10 @@ pub struct ScoutingSession {
     side: Side,
     /// the statistics of the sets before this one
     earlier_stats: Stats,
+    /// where the attackers started from last in the sets before this one
+    earlier_zones: AttackZones,
+    /// the sets A used the most, before this set
+    set_type_uses: SetTypeUses,
     step: ScoutingStep,
     event: Option<EventTypeEnum>,
     player: Option<Uuid>,
@@ -165,6 +175,9 @@ pub struct ScoutingSession {
     /// where our serve starts from, if the scout tells it along with the
     /// evaluation: at first where the server served from last in the match
     serve_start: Option<ServeStartEnum>,
+    /// the zone our attack starts from, if the scout chose one: otherwise
+    /// the one proposed (see `attack_zone`)
+    attack_zone: Option<AttackZoneEnum>,
     /// the inverted P1, written on every event saved
     inverted_p1: bool,
     /// how many receive their next serve, written on the reception or on
@@ -202,16 +215,21 @@ impl ScoutingSession {
         set_writer: Arc<dyn SetWriter + Send + Sync>,
         now: UtcNow,
     ) -> Self {
-        let earlier_stats = current_match
-            .sets
-            .iter()
-            .filter(|s| s.set_number < set.set_number)
-            .filter_map(|s| s.compute_snapshot(current_match.max_substitutions).ok())
-            .fold(Stats::new(), |mut stats, s| {
-                stats.merge(&s.stats);
-                stats
-            });
+        let (earlier_stats, earlier_zones) = of_earlier_sets(
+            current_match
+                .sets
+                .iter()
+                .filter(|s| s.set_number < set.set_number),
+            current_match.max_substitutions,
+        );
         let inverted_p1 = last_inverted_p1(&current_match, &set);
+        let set_type_uses = SetTypeUses::of_sets(
+            current_match
+                .sets
+                .iter()
+                .filter(|s| s.set_number < set.set_number),
+            current_match.team.gender,
+        );
         Self {
             current_match,
             set,
@@ -219,6 +237,8 @@ impl ScoutingSession {
             theirs: None,
             side: Side::A,
             earlier_stats,
+            earlier_zones,
+            set_type_uses,
             step: ScoutingStep::Event,
             event: None,
             player: None,
@@ -226,6 +246,7 @@ impl ScoutingSession {
             target: None,
             blockers: None,
             serve_start: None,
+            attack_zone: None,
             inverted_p1,
             reception: ReceptionSchemeEnum::default(),
             order: ChoiceOrder::EventFirst,
@@ -249,13 +270,16 @@ impl ScoutingSession {
             .rev()
             .find(|(side, _)| *side == Side::B)
             .is_some_and(|(_, e)| e.flags.inverted_p1());
+        let set_type_uses = SetTypeUses::of_sets(std::iter::empty(), team.gender);
         self.theirs = Some(Theirs {
+            set_type_uses,
             team,
             start_a: a,
             start_b: b,
             touches,
             snapshot: snapshot_b,
             earlier_stats: Stats::new(),
+            earlier_zones: AttackZones::default(),
             earlier: vec![],
             inverted_p1,
         });
@@ -273,14 +297,11 @@ impl ScoutingSession {
             .filter(|s| s.set_number < self.set.set_number)
             .cloned()
             .collect();
+        let (earlier_stats, earlier_zones) = of_earlier_sets(before.iter(), max_substitutions);
         let theirs = self.theirs.map(|theirs| Theirs {
-            earlier_stats: before
-                .iter()
-                .filter_map(|s| s.compute_snapshot(max_substitutions).ok())
-                .fold(Stats::new(), |mut stats, s| {
-                    stats.merge(&s.stats);
-                    stats
-                }),
+            earlier_stats,
+            earlier_zones,
+            set_type_uses: SetTypeUses::of_sets(before.iter(), theirs.team.gender),
             inverted_p1: match theirs.touches.iter().any(|(side, _)| *side == Side::B) {
                 true => theirs.inverted_p1,
                 false => earlier_inverted_p1(earlier, &theirs.start_b),
@@ -289,6 +310,16 @@ impl ScoutingSession {
             ..theirs
         });
         Self { theirs, ..self }
+    }
+
+    /// The sets each team used in its matches before this one: A's, and
+    /// B's scouting both sides (ignored scouting A alone).
+    pub fn with_set_types_before(mut self, a: SetTypeCounts, b: SetTypeCounts) -> Self {
+        self.set_type_uses = std::mem::take(&mut self.set_type_uses).with_before(a);
+        if let Some(theirs) = self.theirs.as_mut() {
+            theirs.set_type_uses = std::mem::take(&mut theirs.set_type_uses).with_before(b);
+        }
+        self
     }
 
     /// Whether both sides are scouted.
@@ -321,6 +352,15 @@ impl ScoutingSession {
             (Side::A, _) => Some(&self.snapshot),
             (Side::B, Some(theirs)) => Some(&theirs.snapshot),
             (Side::B, None) => None,
+        }
+    }
+
+    /// Where the attackers of `side` started from last in the sets before
+    /// this one.
+    fn earlier_zones_of(&self, side: Side) -> &AttackZones {
+        match (side, &self.theirs) {
+            (Side::B, Some(theirs)) => &theirs.earlier_zones,
+            _ => &self.earlier_zones,
         }
     }
 
@@ -552,6 +592,66 @@ impl ScoutingSession {
         )
     }
 
+    /// Whether the scout can tell where our attack starts from, along with
+    /// the evaluation: for an attacker on court but the libero.
+    pub fn attack_zone_applies(&self) -> bool {
+        self.step == ScoutingStep::Eval
+            && self.event == Some(EventTypeEnum::A)
+            && !self.attack_zones().is_empty()
+    }
+
+    /// The zones the attacker can start from (see
+    /// `Snapshot::attack_zones_of`).
+    pub fn attack_zones(&self) -> Vec<AttackZoneEnum> {
+        match (self.event, self.player) {
+            (Some(EventTypeEnum::A), Some(attacker)) => self.active().attack_zones_of(&attacker),
+            _ => vec![],
+        }
+    }
+
+    /// Where our attack starts from, saved with it: the zone the scout
+    /// chose, else the one proposed (see `Snapshot::proposed_attack_zone`).
+    pub fn attack_zone(&self) -> Option<AttackZoneEnum> {
+        let (Some(EventTypeEnum::A), Some(attacker)) = (self.event, self.player) else {
+            return None;
+        };
+        self.attack_zone
+            .filter(|z| self.attack_zones().contains(z))
+            .or_else(|| {
+                self.active().proposed_attack_zone(
+                    &attacker,
+                    self.inverted_p1_of(self.side),
+                    self.earlier_zones_of(self.side),
+                )
+            })
+    }
+
+    /// The scout goes to the next zone the attacker can start from (4, 3,
+    /// 2 in the front row, 7, 8, 9 behind, then the first again; the first
+    /// with none): the set stays if the zone has it, else the one proposed
+    /// for the zone.
+    pub fn next_attack_zone(&mut self) -> Result<(), ScoutingError> {
+        if !self.attack_zone_applies() {
+            return Err(ScoutingError::InvalidSelection);
+        }
+        let zones = self.attack_zones();
+        let next = match self
+            .attack_zone()
+            .and_then(|z| zones.iter().position(|x| *x == z))
+        {
+            Some(i) => zones[(i + 1) % zones.len()],
+            None => zones[0],
+        };
+        self.attack_zone = Some(next);
+        if !self
+            .technique
+            .is_some_and(|t| self.available_techniques().contains(&t))
+        {
+            self.technique = self.preselected_technique();
+        }
+        Ok(())
+    }
+
     /// The scout tells where our serve starts from, or takes it back
     /// (`None`): the evaluation saves it with the serve. Never required.
     pub fn choose_serve_start(
@@ -682,6 +782,7 @@ impl ScoutingSession {
             target_player: None,
             technique: None,
             flags: Default::default(),
+            attack: Default::default(),
         };
         let admitted = |eval| {
             rally::admits(
@@ -917,7 +1018,7 @@ impl ScoutingSession {
         match (self.event, self.player) {
             (Some(EventTypeEnum::A), Some(attacker)) => self
                 .active()
-                .available_set_types(&attacker)
+                .available_set_types(&attacker, self.attack_zone())
                 .into_iter()
                 .map(TechniqueEnum::Set)
                 .collect(),
@@ -940,14 +1041,52 @@ impl ScoutingSession {
             .chain(self.set.events.iter())
     }
 
+    /// Scouting both sides, the last touch when it's of the other side
+    /// than the one the scout is choosing for: their touch right before.
+    fn their_touch_before(&self) -> Option<&EventEntry> {
+        self.touches()
+            .last()
+            .filter(|(side, _)| *side != self.side)
+            .map(|(_, e)| e)
+    }
+
+    /// The techniques of `available_techniques` shown in a row of `slots`
+    /// (see `SetTypeUses::shown`): the sets the team uses the most and the
+    /// one chosen, where they don't all fit; the serves all.
+    pub fn shown_techniques(&self, slots: usize) -> Vec<TechniqueEnum> {
+        let available = self.available_techniques();
+        let sets: Vec<SetTypeEnum> = available
+            .iter()
+            .filter_map(|t| match t {
+                TechniqueEnum::Set(set) => Some(*set),
+                TechniqueEnum::Serve(_) => None,
+            })
+            .collect();
+        if sets.is_empty() {
+            return available;
+        }
+        let chosen = match self.technique() {
+            Some(TechniqueEnum::Set(set)) => Some(set),
+            _ => None,
+        };
+        let uses = match (self.side, &self.theirs) {
+            (Side::B, Some(theirs)) => &theirs.set_type_uses,
+            _ => &self.set_type_uses,
+        };
+        uses.shown(&sets, chosen, slots)
+            .into_iter()
+            .map(TechniqueEnum::Set)
+            .collect()
+    }
+
     /// The set or serve chosen before the scout picks one: the set told by
-    /// the attacker and the touch before, the last serve of the server in
+    /// the attacker and the touches before, the last serve of the server in
     /// the match.
     fn preselected_technique(&self) -> Option<TechniqueEnum> {
         match (self.event, self.player) {
             (Some(EventTypeEnum::A), Some(attacker)) => self
                 .active()
-                .preselected_set_type(&attacker)
+                .preselected_set_type(&attacker, self.attack_zone(), self.their_touch_before())
                 .map(TechniqueEnum::Set),
             (Some(EventTypeEnum::S), Some(server)) => Some(TechniqueEnum::Serve(
                 ServeTypeEnum::preselected(&server, self.match_events()),
@@ -1074,6 +1213,7 @@ impl ScoutingSession {
                     target_player: None,
                     technique: None,
                     flags: Default::default(),
+                    attack: Default::default(),
                 })
                 .await
             }
@@ -1112,6 +1252,7 @@ impl ScoutingSession {
                     target_player: None,
                     technique: None,
                     flags: Default::default(),
+                    attack: Default::default(),
                 })
                 .await
             }
@@ -1140,6 +1281,7 @@ impl ScoutingSession {
                     target_player: None,
                     technique: None,
                     flags: Default::default(),
+                    attack: Default::default(),
                 })
                 .await
             }
@@ -1167,6 +1309,7 @@ impl ScoutingSession {
                     target_player: Some(replacement),
                     technique: None,
                     flags: Default::default(),
+                    attack: Default::default(),
                 })
                 .await
             }
@@ -1212,6 +1355,11 @@ impl ScoutingSession {
                                 .filter(|b| self.available_blockers().contains(b)),
                         )
                         .with_serve_start(self.serve_start.filter(|_| self.serve_start_applies())),
+                    // where our attack started from
+                    attack: AttackDetails {
+                        start_zone: self.attack_zone().filter(|_| event == A),
+                        ..Default::default()
+                    },
                 })
                 .await
             }
@@ -1262,6 +1410,7 @@ impl ScoutingSession {
                 self.target = None;
                 self.blockers = None;
                 self.serve_start = None;
+                self.attack_zone = None;
                 self.step = Player;
                 Ok(())
             }
@@ -1281,6 +1430,7 @@ impl ScoutingSession {
         self.target = None;
         self.blockers = None;
         self.serve_start = None;
+        self.attack_zone = None;
         self.step = ScoutingStep::Event;
     }
 
@@ -1348,6 +1498,11 @@ impl ScoutingSession {
                 self.event = Some(removed.event_type);
                 self.player = Some(player);
                 self.step = ScoutingStep::Eval;
+                // where the removed attack started from, if saved
+                self.attack_zone = removed
+                    .attack
+                    .start_zone
+                    .filter(|z| self.attack_zones().contains(z));
                 // the set or serve of the removed event, if it was saved
                 self.technique = removed.technique.or_else(|| self.preselected_technique());
                 // and where it went, if told
@@ -1581,6 +1736,26 @@ fn last_inverted_p1(current_match: &MatchEntry, set: &SetEntry) -> bool {
 }
 
 /// The same from the sets `sets`, those before `set` counting.
+/// The statistics of the sets, and where their attackers started from
+/// last, the later sets over the earlier ones.
+fn of_earlier_sets<'a>(
+    sets: impl Iterator<Item = &'a SetEntry>,
+    max_substitutions: u8,
+) -> (Stats, AttackZones) {
+    let mut sets: Vec<&SetEntry> = sets.collect();
+    sets.sort_by_key(|s| s.set_number);
+    sets.into_iter()
+        .filter_map(|s| s.compute_snapshot(max_substitutions).ok())
+        .fold(
+            (Stats::new(), AttackZones::default()),
+            |(mut stats, mut zones), s| {
+                stats.merge(&s.stats);
+                zones.merge(&s.attack_zones);
+                (stats, zones)
+            },
+        )
+}
+
 fn earlier_inverted_p1(sets: &[SetEntry], set: &SetEntry) -> bool {
     let mut earlier: Vec<&SetEntry> = sets
         .iter()

@@ -16,6 +16,7 @@ use crate::{
     },
     rally::Incoherence,
     shapes::{
+        attack::{AttackDetails, AttackHitEnum, AttackZoneEnum, SetterCallEnum},
         court_zone::{CourtTarget, ServeStartEnum, SubzoneEnum, TargetKind},
         enums::{EvalEnum, EventTypeEnum, PhaseEnum, RoleEnum, TeamSideEnum},
         flags::{BlockersEnum, EventFlags},
@@ -110,6 +111,10 @@ pub(crate) type At = (usize, usize);
 pub enum Untranslatable {
     SubstitutionInRally,
     SetterChangeInRally,
+    /// A new setter not on the diagonal of the one before (the place of
+    /// the opposite): the libero follows the setter, so it would move,
+    /// even to the front row (TODO/004, §2, decision 6).
+    SetterChangeOffDiagonal,
     /// A touch of theirs keeping the ball after the point.
     TheirTouchAfterTheEnd,
     /// A touch of ours after the point.
@@ -603,13 +608,21 @@ impl SetTranslator<'_> {
                     lineup: false,
                 } if *side == self.us.side => {
                     let setter = self.player(*player, at)?;
-                    let current = self.snapshot.current_lineup.get_setter();
-                    match (current == Some(setter), rally.is_empty()) {
-                        (true, _) => {}
-                        (false, true) => self
+                    let lineup = &self.snapshot.current_lineup;
+                    let current = lineup.get_setter();
+                    let diagonal = lineup.get_setter_diagonal() == Some(setter);
+                    match (current == Some(setter), rally.is_empty(), diagonal) {
+                        (true, _, _) => {}
+                        (false, true, true) => self
                             .apply(EventTypeEnum::CS, Some(setter), None, None, None)
                             .map_err(|issue| (at, issue))?,
-                        (false, false) => {
+                        (false, true, false) => {
+                            return Err((
+                                at,
+                                Issue::Untranslatable(Untranslatable::SetterChangeOffDiagonal),
+                            ));
+                        }
+                        (false, false, _) => {
                             return Err((
                                 at,
                                 Issue::Untranslatable(Untranslatable::SetterChangeInRally),
@@ -688,9 +701,11 @@ impl SetTranslator<'_> {
             target_player,
             technique,
             EventFlags::default(),
+            AttackDetails::default(),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_flagged(
         &mut self,
         event_type: EventTypeEnum,
@@ -699,6 +714,7 @@ impl SetTranslator<'_> {
         target_player: Option<Uuid>,
         technique: Option<TechniqueEnum>,
         flags: EventFlags,
+        attack: AttackDetails,
     ) -> Result<(), Issue> {
         use EvalEnum::*;
         use EventTypeEnum::*;
@@ -747,6 +763,11 @@ impl SetTranslator<'_> {
             target_player,
             technique,
             flags: flags.with_inverted_p1(self.inverted_p1),
+            // only on an attack: our block of no attack told as one has none
+            attack: match event_type {
+                A => attack,
+                _ => AttackDetails::default(),
+            },
         };
         if let Some(refusal) = self.snapshot.refusal(&event) {
             return Err(Issue::Refused {
@@ -873,7 +894,16 @@ impl SetTranslator<'_> {
                     if *side == self.us.side =>
                 {
                     let sent = matches!(touch, Touch::Sent(_, _));
-                    self.our_touch(skill, sent, next)?;
+                    // the call on our set right before (the attack after it)
+                    let call = touches
+                        .get(..index)
+                        .unwrap_or_default()
+                        .iter()
+                        .rev()
+                        .find_map(|(_, t)| t.played())
+                        .filter(|(side, set)| *side == self.us.side && set.skill == Skill::Set)
+                        .and_then(|(_, set)| setter_call(set));
+                    self.our_touch(skill, sent, next, call)?;
                     last_cause = None;
                 }
                 (false, Touch::Skill(side, skill) | Touch::Sent(side, skill)) => {
@@ -1084,6 +1114,7 @@ impl SetTranslator<'_> {
         skill: &SkillCode,
         sent: bool,
         next: &[(&ScoutLine, Touch)],
+        call: Option<SetterCallEnum>,
     ) -> Result<(), Issue> {
         use EvalEnum::*;
         use EventTypeEnum::*;
@@ -1261,6 +1292,14 @@ impl SetTranslator<'_> {
                         .with_target(target)
                         .with_blockers(blockers)
                         .with_serve_start(serve_start),
+                    // our attack: where it started, the call, the hit
+                    match (event_type, kind, technique) {
+                        (A, Skill::Attack, Some(TechniqueEnum::Set(set))) => {
+                            attack_details(skill, call, Some(set))
+                        }
+                        (A, Skill::Attack, _) => attack_details(skill, call, None),
+                        _ => AttackDetails::default(),
+                    },
                 )
             }
             None => Ok(()),
@@ -1350,10 +1389,26 @@ fn eval(code: char) -> Result<EvalEnum, Issue> {
 
 /// The set of an attack, told by its combination (`X5`): its tempo and the
 /// zone it starts from, as `[3ATTACKCOMBINATION]` defines it, or those of
-/// the attack when the file doesn't define it. Every quick is in zone 3 or
-/// 4: the quick of the middle blockers is told by its code, the one
-/// DataVolley comes with. None when the attack doesn't tell it (the setter
-/// tipping, `O`; a quick of another code).
+/// the attack when the file doesn't define it (023 B, decisions 7, 10-14;
+/// the sources: the DataVolley Media handbook, openvolley's datavolley,
+/// the default tables of DataVolley):
+///
+/// - high (`H`): high, from everywhere;
+/// - super (`U`): super, from everywhere (behind, the zone tells pipe, 9
+///   or 7);
+/// - tense (`T`, "shoot"): the quick of the wings in 4 and 2, 8 from 9,
+///   the pipe from 8;
+/// - half (`M`): 5 in 4, 6 in 2, 9 in 3 from the right (`XT`, "half from
+///   position 4"), the pipe from 8;
+/// - the quick of the middle blockers (`Q`) by its code, the ones
+///   DataVolley comes with: `X1` 1, `X2` 2, `X7` 7, `XM` C, `XC` and `XD`
+///   CC, `XF` and `XS` (the seven behind) and the slides fast;
+/// - the slides (`N`): fast;
+/// - other (`O`): the setter dump `PP`, the second touch `P2`, the ball
+///   coming back `PR`; `V3`, "high set to 3", high.
+///
+/// None for the rest: the codes of a club, the combinations we have no
+/// set for (`X3`, the half of the opposite in 3; `X0`, `XG`, `XO`).
 pub(crate) fn set_type(
     attack: &SkillCode,
     combinations: &[AttackCombination],
@@ -1363,23 +1418,78 @@ pub(crate) fn set_type(
     let defined = code.and_then(|code| combinations.iter().find(|c| c.code == code));
     let tempo = defined.and_then(|c| c.tempo).unwrap_or(attack.skill_type);
     let zone = defined.and_then(|c| c.start_zone).or(attack.start_zone);
-    match (attack.skill, tempo, zone, code) {
-        (Skill::Attack, 'Q', _, Some("X1")) => Some(One),
-        (Skill::Attack, 'Q', _, Some("X2")) => Some(Two),
-        (Skill::Attack, 'Q', _, Some("X7")) => Some(Seven),
-        (Skill::Attack, 'Q', _, Some("XC")) => Some(C),
-        (Skill::Attack, 'Q', _, Some("XD")) => Some(DoubleC),
-        (Skill::Attack, 'Q', _, Some("XF" | "CB" | "CD" | "CF")) | (Skill::Attack, 'N', _, _) => {
-            Some(Fast)
-        }
-        (Skill::Attack, 'H', _, _) => Some(High),
-        (Skill::Attack, 'U', _, _) => Some(Super),
-        (Skill::Attack, 'T' | 'M', Some(8), _) => Some(Pipe),
-        (Skill::Attack, 'T', Some(4), _) => Some(Five),
-        (Skill::Attack, 'T', Some(2), _) => Some(Six),
-        (Skill::Attack, 'T', Some(9), _) => Some(Eight),
-        (Skill::Attack, 'M', _, _) => Some(Quick),
+    let side = defined.and_then(|c| c.side);
+    if attack.skill != Skill::Attack {
+        return None;
+    }
+    match (tempo, zone, code) {
+        ('Q', _, Some("X1")) => Some(One),
+        ('Q', _, Some("X2")) => Some(Two),
+        ('Q', _, Some("X7")) => Some(Seven),
+        ('Q', _, Some("XM")) => Some(C),
+        ('Q', _, Some("XC" | "XD")) => Some(DoubleC),
+        ('Q', _, Some("XF" | "XS" | "CB" | "CD" | "CF")) | ('N', _, _) => Some(Fast),
+        ('O', _, Some("PP")) => Some(SetterDump),
+        ('O', _, Some("P2")) => Some(SecondTouch),
+        ('O', _, Some("PR")) => Some(Overpass),
+        // "High set to 3": other (`O`) in the tables of DataVolley
+        ('O', _, Some("V3")) => Some(High),
+        ('H', _, _) => Some(High),
+        ('U', _, _) => Some(Super),
+        ('T' | 'M', Some(8), _) => Some(Pipe),
+        ('T', Some(4 | 2), _) => Some(Quick),
+        ('T', Some(9), _) => Some(Eight),
+        ('M', Some(4), _) => Some(Five),
+        ('M', Some(2), _) => Some(Six),
+        ('M', Some(3), _) if side == Some('R') => Some(Nine),
         _ => None,
+    }
+}
+
+/// The call of the setter on our set (`K1`), the quick it calls (023 B,
+/// decisions 5, 11, 12): the calls DataVolley comes with, `K1` 1, `KC` C,
+/// `KP` CC, `K7` 7, `K2` 2, `KM` B, `KE` no quick. None for the calls of a
+/// club.
+pub(crate) fn setter_call(set: &SkillCode) -> Option<SetterCallEnum> {
+    use SetTypeEnum::*;
+    let quick = match set.combination.as_deref()? {
+        "K1" => One,
+        "KC" => C,
+        "KP" => DoubleC,
+        "K7" => Seven,
+        "K2" => Two,
+        "KM" => B,
+        "KE" => return Some(SetterCallEnum::NoQuick),
+        _ => return None,
+    };
+    Some(SetterCallEnum::Quick(quick))
+}
+
+/// What our attack tells besides its set: the zone it started from (the
+/// attack's, not its combination's: 4, 3, 2, 7, 8, 9; none from 1, 5 or
+/// 6; 3 for a quick set of the middle blockers, wherever the file says,
+/// 023 C decision 8), the call on our set before it, the hit (`H` hard,
+/// `P` soft, `T` tip).
+pub(crate) fn attack_details(
+    attack: &SkillCode,
+    call: Option<SetterCallEnum>,
+    set: Option<SetTypeEnum>,
+) -> AttackDetails {
+    let quick = set.is_some_and(|s| s.of_middle_blockers());
+    AttackDetails {
+        start_zone: match quick {
+            true => Some(AttackZoneEnum::Three),
+            false => attack
+                .start_zone
+                .and_then(|zone| AttackZoneEnum::from_number(i64::from(zone)).ok()),
+        },
+        call,
+        hit: match attack.skill_subtype {
+            Some('H') => Some(AttackHitEnum::Hard),
+            Some('P') => Some(AttackHitEnum::Soft),
+            Some('T') => Some(AttackHitEnum::Tip),
+            _ => None,
+        },
     }
 }
 

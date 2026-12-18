@@ -13,7 +13,7 @@ const screens = import.meta.glob('../assets/screens/*/*.webp', { eager: true, im
 const screen = name => screens[`../assets/screens/${lang}/${name}.webp`] ?? screens[`../assets/screens/en/${name}.webp`]
 
 // the same screen of the Android app, lying over the desktop one, where the
-// phone has it (captures from scripts/generate_phone_screenshots.py)
+// phone has it (captures from scripts/media/generate_phone_screenshots.py)
 const phones = {
   scouting: 'phone-evaluation',
   statistics: 'phone-detail',

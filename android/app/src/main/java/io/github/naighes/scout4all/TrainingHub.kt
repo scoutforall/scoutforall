@@ -41,9 +41,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -217,7 +218,13 @@ internal fun TrainingScreen(
                         }
                     },
                 )
-                ScrollableTabRow(selectedTabIndex = part.ordinal, edgePadding = 8.dp) {
+                // the colors of the former ScrollableTabRow
+                SecondaryScrollableTabRow(
+                    selectedTabIndex = part.ordinal,
+                    containerColor = TabRowDefaults.primaryContainerColor,
+                    contentColor = TabRowDefaults.primaryContentColor,
+                    edgePadding = 8.dp,
+                ) {
                     Part.entries.forEach {
                         Tab(
                             selected = part == it,
@@ -783,7 +790,6 @@ private fun AttendanceTab(teamId: String, modifier: Modifier) {
                 items(r.players, key = { it.personId }) { p ->
                     ListItem(
                         overlineContent = p.number?.let { { Text("$it") } },
-                        headlineContent = { Text(p.name) },
                         supportingContent = {
                             Text(
                                 listOf(
@@ -801,7 +807,7 @@ private fun AttendanceTab(teamId: String, modifier: Modifier) {
                                 style = MaterialTheme.typography.titleSmall,
                             )
                         },
-                    )
+                    ) { Text(p.name) }
                 }
             }
         }
@@ -849,14 +855,13 @@ private fun HistoryTab(teamId: String, modifier: Modifier) {
                 items(season.programs, key = { "${season.teamId}/${it.program.id}" }) { p ->
                     ListItem(
                         overlineContent = { Text(stringResource(R.string.tr_program)) },
-                        headlineContent = { Text(p.program.title.ifBlank { p.program.window }) },
                         supportingContent = {
                             Column {
                                 if (p.program.title.isNotBlank()) Text(p.program.window)
                                 TotalsLines(p.totals)
                             }
                         },
-                    )
+                    ) { Text(p.program.title.ifBlank { p.program.window }) }
                 }
             }
         }

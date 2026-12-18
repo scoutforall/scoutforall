@@ -154,6 +154,11 @@ fn to_trash(path: &Path) -> Result<(), String> {
     std::fs::rename(path, trashed).map_err(|e| e.to_string())
 }
 
+// the crate of the Trash, left out of the tests on purpose: named, so cargo
+// doesn't take it for an unused dependency
+#[cfg(test)]
+use trash as _;
+
 /// The local disks have a Trash, created at the first use (asking the
 /// system for its folder says no on a disk just plugged in); a share of
 /// the network has none.

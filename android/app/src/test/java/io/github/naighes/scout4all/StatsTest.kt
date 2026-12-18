@@ -7,10 +7,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import io.github.naighes.scout4all.core.BlockersEnum
 import io.github.naighes.scout4all.core.EvalEnum
+import io.github.naighes.scout4all.core.SetTypeEnum
+import io.github.naighes.scout4all.core.TechniqueEnum
 import io.github.naighes.scout4all.core.ServeStartEnum
 import androidx.compose.ui.test.hasContentDescription
 import io.github.naighes.scout4all.core.EventTypeEnum
@@ -158,7 +160,8 @@ class ZoneAttacksLanguageTest(private val language: String, private val count: S
     fun theAttacksOfAZone() {
         val team = saveNationalTeam()
         val match = startFirstSet(team)
-        // their reception straight back, then Egonu's kill
+        // their reception straight back, then Egonu's kill on a high set
+        // (the ball coming back, proposed, is out of the distribution)
         serve(team, match, EvalEnum.OVER)
         core { c ->
             val egonu = c.team(team).players.first { it.name == "Paola Egonu" }.id
@@ -167,6 +170,7 @@ class ZoneAttacksLanguageTest(private val language: String, private val count: S
                 // coming over
                 s.choosePlayerFirst(egonu)
                 s.chooseEvent(EventTypeEnum.A)
+                s.chooseTechnique(TechniqueEnum.Set(SetTypeEnum.HIGH))
                 s.chooseEval(EvalEnum.PERFECT)
             }
         }
@@ -243,7 +247,7 @@ class TrendTest {
         assertEquals(7, where().size)
         assertEquals(List(7) { 0f }, where())
         rule.onAllNodes(across, useUnmergedTree = true)[6]
-            .performSemanticsAction(SemanticsActions.ScrollBy) { it(200f, 0f) }
+            .performSemanticsAction(SemanticsActions.ScrollBy) { val _ = it(200f, 0f) }
         rule.waitForIdle()
         val moved = where()
         assertTrue("$moved", moved.first() > 0f && moved.all { it == moved.first() })

@@ -1838,7 +1838,7 @@ mod tests {
                     None,
                 )
                 .unwrap()
-                .add_files(files, 0)
+                .add_files(files, 0, None)
                 .unwrap();
             id
         };

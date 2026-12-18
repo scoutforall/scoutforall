@@ -271,7 +271,6 @@ private fun MatchNotes(notes: String) = Column(Modifier.fillMaxWidth().padding(1
 
 @Composable
 private fun SetRow(set: SetScore, inProgress: Boolean, onClick: (() -> Unit)?) = ListItem(
-    headlineContent = { Text(stringResource(R.string.set_n, set.number.toInt())) },
     supportingContent = if (inProgress) {
         { Text(stringResource(R.string.in_progress), color = MaterialTheme.colorScheme.primary) }
     } else {
@@ -288,7 +287,7 @@ private fun SetRow(set: SetScore, inProgress: Boolean, onClick: (() -> Unit)?) =
         )
     },
     modifier = onClick?.let { Modifier.clickable(onClick = it) } ?: Modifier,
-)
+) { Text(stringResource(R.string.set_n, set.number.toInt())) }
 
 @Composable
 fun resultColor(over: Boolean, us: Int, them: Int) = when {

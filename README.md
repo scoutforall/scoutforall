@@ -67,7 +67,7 @@ The repository:
 | `mobile/` | the bindings of the core for the native apps, generated with [UniFFI](https://mozilla.github.io/uniffi-rs/) |
 | `android/` | the Android app, in Jetpack Compose: see [android/README.md](android/README.md) |
 | `web/` | the [website](https://scout4all.com/), built with [Astro](https://astro.build/) |
-| `bench/` | how long the app takes on large archives: see `scripts/bench.sh` |
+| `bench/` | how long the app takes on large archives: see `scripts/dev/bench.sh` |
 | `scripts/` | the tools of the project, below |
 
 ### scripts
@@ -76,14 +76,23 @@ Each one says at its top what it does, its options and what it needs.
 
 | script | what it does |
 | --- | --- |
-| `scripts/test.sh` | the tests as the CI runs them, in several time zones (UTC, Rome, Tokyo, Los Angeles), then those of the Android app; arguments go to `cargo nextest` and leave the Android ones out |
-| `scripts/test-android.sh` | the tests of the Android app alone; arguments go to Gradle |
-| `scripts/bench.sh` | the times of the reads, of the statistics and of the scouting on large archives made of real DataVolley matches (downloaded once into a cache); `generate DIR [TxM]` keeps such an archive to try the apps on it, `measure DIR` times the reads on a data folder, `scouting DIR` the scouting of the match in progress of such an archive, `reports DIR OUT` writes the statistics of every match to compare them (`diff -r`) before and after a change |
-| `scripts/clean-target.sh` | takes the stale build artifacts out of `target/`, which cargo never does and which grows into hundreds of GB: lists what would go and how much, `--apply` removes it, `--days N` sets what is stale (default 7 days), `--all` is `cargo clean`; the next build recompiles what was removed |
-| `scripts/release.sh` | releases the next version (`major`, `minor` or `patch`) from master: bump, commit, tag, push |
-| `scripts/generate_screenshots.py` | the screenshots (and the video) of the desktop app for the site, in every language |
-| `scripts/generate_phone_screenshots.py` | the screenshots of the Play listing, in every language, from the phone connected with USB debugging; with `--site` also the phone of the site (captures and a rally recorded) |
-| `scripts/country_names.py` | writes `core/src/shapes/country_names.rs`, the names of the countries in the languages of the app, from the CLDR data |
+| **`scripts/dev/`** | **working on the code** |
+| `test.sh` | the tests as the CI runs them, in several time zones (UTC, Rome, Tokyo, Los Angeles), then those of the Android app; arguments go to `cargo nextest` and leave the Android ones out |
+| `test-android.sh` | the tests of the Android app alone; arguments go to Gradle |
+| `install-android.sh` | builds the Android app (release, `--debug` for the debug one) and installs it on the phone connected over adb, keeping its data |
+| `pull-env.sh` | writes `.env` from the variables of the GitHub repository, for a local build with the values of the releases (see [docs/your-own-build.md](docs/your-own-build.md)) |
+| `bench.sh` | the times of the reads, of the statistics and of the scouting on large archives made of real DataVolley matches (downloaded once into a cache); `generate DIR [TxM]` keeps such an archive to try the apps on it, `measure DIR` times the reads on a data folder, `scouting DIR` the scouting of the match in progress of such an archive, `reports DIR OUT` writes the statistics of every match to compare them (`diff -r`) before and after a change |
+| `clean-target.sh` | takes the stale build artifacts out of `target/`, which cargo never does and which grows into hundreds of GB: lists what would go and how much, `--apply` removes it, `--days N` sets what is stale (default 7 days), `--all` is `cargo clean`; the next build recompiles what was removed |
+| **`scripts/release/`** | **releasing** |
+| `release.sh` | releases the next version (`major`, `minor` or `patch`) from master: bump, commit, tag, push |
+| **`scripts/generate/`** | **files of the sources written by a script** |
+| `licenses.py` | writes `core/licenses/libraries.txt`, the licenses of the libraries the apps are built with; `--check` (CI) fails when it is out of date |
+| `country_names.py` | writes `core/src/shapes/country_names.rs`, the names of the countries in the languages of the app, from the CLDR data |
+| **`scripts/media/`** | **images and videos of the site and of the Play listing** |
+| `generate_screenshots.py` | the screenshots (and the video) of the desktop app for the site, in every language |
+| `generate_phone_screenshots.py` | the screenshots of the Play listing, in every language, from the phone connected with USB debugging; with `--site` also the phone of the site (captures and a rally recorded) |
+| `generate_og_image.py` | the preview of the site on the social networks (`web/public/1200x630.jpg`), from the screenshots: run it after them |
+| `logo/` | the ball of the logo, drawn and put in every file that shows it: see its [README](scripts/media/logo/README.md) |
 
 ## contributing
 

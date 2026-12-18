@@ -1,5 +1,5 @@
 //! The screenshots of the app for the site, taken by the app itself
-//! (`scout4all-desktop --shots plan.json`, `scripts/generate_screenshots.py`):
+//! (`scout4all-desktop --shots plan.json`, `scripts/media/generate_screenshots.py`):
 //! the steps of the plan one after the other (a screen opened, keys, a wait,
 //! a capture of the window saved as PNG), then the app closes. The window
 //! is captured by the app, not by the system: no keys sent to other windows,

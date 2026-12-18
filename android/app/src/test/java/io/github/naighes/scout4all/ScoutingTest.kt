@@ -11,7 +11,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import io.github.naighes.scout4all.core.EvalEnum
@@ -331,6 +331,89 @@ class ScoutingTest {
         assertEquals("2 blockers", saved().events[0].blockers)
     }
 
+    /** Our attack: where it starts from, up in the bar in place of the
+     * reception (closed), "from 2" for the opposite in the front row in
+     * break; the attack said in the pill on the court, no title; each touch
+     * the next zone of the row, TalkBack reading it whole; saved with the
+     * attack and given back by the undo. Not there for the other events. */
+    @Test
+    fun theZoneOurAttackStartsFrom() {
+        show()
+        val zone = { z: String -> hasContentDescription("${string(R.string.attack_start_zone)} $z") and hasClickAction() }
+        val zones = { rule.onAllNodes(hasText("from ", substring = true) and hasClickAction()).fetchSemanticsNodes().size }
+        val reception = { rule.onAllNodes(hasText(string(R.string.reception_n, 3))).fetchSemanticsNodes().size }
+        // our serve: none, the reception there
+        assertEquals(0, zones())
+        assertEquals(1, reception())
+        touch("+")
+        // Paola Egonu, opposite, in the front row
+        touch("18")
+        touch("attack")
+        rule.waitFor { rule.onAllNodes(zone("2")).fetchSemanticsNodes().size == 1 }
+        rule.onNode(hasText("from 2") and hasClickAction()).assertExists()
+        // in place of the reception, in the bar above the score
+        assertEquals(0, reception())
+        val score = rule.onNode(hasText("Cortona", substring = true)).fetchSemanticsNode().boundsInRoot
+        assertTrue(rule.onNode(zone("2")).fetchSemanticsNode().boundsInRoot.bottom <= score.top)
+        // the attack in the pill on the court, no title
+        rule.onNode(hasText("ATTACK · 18 Paola Egonu", substring = true)).assertExists()
+        assertTrue(rule.onAllNodes(hasText("attack · ", substring = true)).fetchSemanticsNodes().isEmpty())
+        rule.onNode(zone("2")).performClick()
+        rule.waitFor { rule.onAllNodes(zone("4")).fetchSemanticsNodes().size == 1 }
+        rule.onNode(zone("4")).performClick()
+        rule.waitFor { rule.onAllNodes(zone("3")).fetchSemanticsNodes().size == 1 }
+        rule.onNode(zone("3")).performClick()
+        rule.waitFor { rule.onAllNodes(zone("2")).fetchSemanticsNodes().size == 1 }
+        rule.onNode(zone("2")).performClick()
+        rule.waitFor { rule.onAllNodes(zone("4")).fetchSemanticsNodes().size == 1 }
+        touch("+")
+        rule.waitFor { saved().events.size == 2 }
+        assertEquals(EventTypeEnum.A, saved().events[0].event)
+        assertEquals(0, zones())
+        // the undo gives it back
+        undo()
+        rule.waitFor { rule.onAllNodes(zone("4")).fetchSemanticsNodes().size == 1 }
+    }
+
+    /** The eleven sets of a middle blocker (023, decision 16): where they
+     * don't all fit, the ones the team uses the most and "…" for the
+     * others, read as such; one chosen from there goes in the row, in
+     * place of the least used, and is saved with the attack; the next
+     * attack, the row as it was. */
+    @Test
+    fun theSetsOfAMiddleBlockerNotInTheRow() {
+        show()
+        val inRow = { code: String -> rule.onAllNodes(hasContentDescription(code) and hasClickAction()).fetchSemanticsNodes().size }
+        val others = hasContentDescription(string(R.string.other_sets)) and hasClickAction()
+        val attack = { event: Boolean ->
+            // Sarah Fahr, middle blocker, in the front row
+            touch("17")
+            // after our dig, the attack is the only event she can make
+            if (event) touch("attack")
+            rule.waitForText("hole")
+        }
+        touch("+")
+        attack(true)
+        // a new women's team: 1, 2, CC, 7, F, as many as fit
+        assertEquals(1, inRow("1"))
+        assertEquals(0, inRow("B"))
+        rule.onNode(others).performClick()
+        rule.onNode(hasText("B") and hasClickAction()).performClick()
+        rule.waitFor { inRow("B") == 1 }
+        touch("+")
+        rule.waitFor { saved().events.size == 2 }
+        assertEquals(EventTypeEnum.A, saved().events[0].event)
+        assertEquals("B", saved().events[0].technique)
+        // the dig of Ekaterina Antropova, behind, and the middle blocker
+        // again: B not in the row in this set
+        touch("9")
+        touch("defense")
+        touch("+")
+        attack(false)
+        assertEquals(0, inRow("B"))
+        rule.onNode(others).assertExists()
+    }
+
     /** From the changes of the lineup, the libero for a player touched on
      * court: saved with the player; in their place after a rally. */
     @Test
@@ -393,7 +476,7 @@ class ScoutingTest {
 
     @Test
     fun theSetThatWinsTheMatchSaysSo() {
-        lastSet({ ourAce(it) }) { touch("#") }
+        lastSet({ val _ = ourAce(it) }) { touch("#") }
         rule.waitForText(string(R.string.match_won))
         rule.waitForText(string(R.string.sets_score, 3, 0))
         rule.waitForText(List(3) { string(R.string.score_to, 25, 0) }.joinToString(", "))
@@ -404,7 +487,7 @@ class ScoutingTest {
 
     @Test
     fun theSetThatLosesTheMatchSaysSoAndCanBeUndone() {
-        lastSet({ theirPoint(it) }) { touch(string(R.string.their_point)) }
+        lastSet({ val _ = theirPoint(it) }) { touch(string(R.string.their_point)) }
         rule.waitForText(string(R.string.match_lost))
         rule.waitForText(string(R.string.sets_score, 0, 3))
         rule.shot("match-lost")

@@ -862,4 +862,8 @@
     <string name="include_contacts">Dołącz kontakty (e-mail, telefon, miejsce urodzenia)</string>
     <string name="include_matches">Dołącz mecze</string>
     <string name="include_matches_note">Archiwum zawiera mecze wraz z danymi drużyn przeciwnych i twoim scoutingiem na ich temat.</string>
+    <string name="attack_start_zone">Strefa wyjścia ataku</string>
+    <string name="attack_start_zone_from">z %1$s</string>
+    <!-- the button of the sets not in the row, read by TalkBack -->
+    <string name="other_sets">Inne wystawy</string>
 </resources>

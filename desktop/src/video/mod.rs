@@ -49,6 +49,7 @@ use {
             VideoProfile,
         },
         video_copy::{Content, CopyError},
+        video_start::{self, ByteSource, FileSource, Window},
     },
     scout4all_keys::{BACK_KEY, KeyCombination, key},
     scout4all_mobile::{
@@ -1704,9 +1705,22 @@ impl VideoScreen {
         let offset = *self.the_match.date.offset();
         let archive = self.core.archive_folder();
         let there = self.files();
-        let new: Vec<(VideoFile, bool)> = paths
-            .iter()
-            .map(|path| {
+        // in the order of their starts, or of what else they say (TODO/021)
+        let starts = paths.iter().map(|path| {
+            let start = video_start::start_of(
+                path,
+                offset,
+                FileSource::open(path)
+                    .as_ref()
+                    .map(|f| f as &dyn ByteSource),
+                self.the_match.date,
+                &Window::default(),
+            );
+            (path, start)
+        });
+        let new: Vec<(VideoFile, bool)> = video_start::in_order(starts.collect())
+            .into_iter()
+            .map(|(path, start)| {
                 let stored = video::stored_path(archive, path);
                 // the ones there already skipped, the archive's not copied
                 let copy = self.copy_added
@@ -1719,7 +1733,7 @@ impl VideoScreen {
                         .filter(|_| copy)
                         .map(|n| n.to_string_lossy().into_owned()),
                     path: stored,
-                    start: video::start_from_name(path, offset),
+                    start: start.saved(),
                     size: path.metadata().ok().map(|m| m.len()),
                     ..Default::default()
                 };
@@ -3939,6 +3953,53 @@ pub(crate) mod screen_tests {
         );
     }
 
+    /// Files without the time in their names, chosen at once: the start of
+    /// the one saying it with its time zone near the match (an hour and a
+    /// half after its start, midnight of the day of the fixture in the zone
+    /// of the machine), the other by its time only in order (TODO/021).
+    #[test]
+    fn the_start_from_what_the_files_say() {
+        const MAC: &[u8] =
+            include_bytes!("../../../core/src/tests/fixtures/video/mac_quicktime.mov");
+        const ANDROID: &[u8] =
+            include_bytes!("../../../core/src/tests/fixtures/video/android_xiaomi.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let (core, team, m) = imported(&dir);
+        let at = MAC
+            .windows(24)
+            .position(|w| w == b"2026-12-17T12:03:55+0100")
+            .unwrap();
+        let start = chrono::DateTime::parse_from_rfc3339(
+            &core.match_details(team.clone(), m.clone()).unwrap().date,
+        )
+        .unwrap()
+            + chrono::TimeDelta::minutes(90);
+        let said = start.format("%Y-%m-%dT%H:%M:%S%z").to_string();
+        assert_eq!(said.len(), 24, "{said}");
+        let near = [&MAC[..at], said.as_bytes(), &MAC[at + 24..]].concat();
+        let (mac, android) = (
+            dir.path().join("Movie Recording.mov"),
+            dir.path().join("GX010001.mp4"),
+        );
+        std::fs::write(&mac, near).unwrap();
+        std::fs::write(&android, ANDROID).unwrap();
+        let mut screen =
+            VideoScreen::new(core, dir.path().to_path_buf(), team, m, MatchSide::A).unwrap();
+        screen.update(Message::Chosen(vec![android, mac]));
+        let files: Vec<(String, Option<String>)> = screen
+            .files()
+            .into_iter()
+            .map(|f| (f.path, f.start.map(|s| s.to_rfc3339())))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("Movie Recording.mov".into(), Some(start.to_rfc3339())),
+                ("GX010001.mp4".into(), None),
+            ]
+        );
+    }
+
     /// Files added at once in the order of their starts, then moved and
     /// taken out: saved each time.
     #[test]
@@ -4337,7 +4398,7 @@ pub(crate) mod screen_tests {
         assert!(whole.sequence && !whole.is_clips());
     }
 
-    /// The real match (TODO/001, files in ~/Downloads): the attacks from 4
+    /// The real match (Cortona, the DVW and the two videos in ~/Downloads): the attacks from 4
     /// of the outside hitter with the most, their time in the video, to
     /// look at the frames with ffmpeg. `cargo test -p scout4all-desktop --
     /// --ignored real_clips --nocapture`

@@ -1,3 +1,4 @@
+use crate::shapes::attack::{AttackDetails, AttackZoneEnum};
 use crate::{
     constants::{
         DEFAULT_SET_PARTIALS, DEFAULT_SET_TARGET_SCORE, TIE_BREAK_SET_PARTIALS,
@@ -25,6 +26,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt::{self, Display, Formatter};
 use uuid::Uuid;
 
@@ -38,12 +40,17 @@ pub struct EventEntry {
     pub target_player: Option<Uuid>,
     pub technique: Option<TechniqueEnum>,
     pub flags: EventFlags,
+    /// what an attack tells besides its set (zone, call, hit), each told
+    /// or not; nothing for every other event
+    pub attack: AttackDetails,
 }
 
 /// An event as it's saved, one row of the events file. The technique and
 /// the flags are the last columns: the older versions, up to v0.4.3 and up
 /// to v0.10.1, don't write them and skip them when reading, as long as
-/// every row has them (v0.5.0 and later skip them anyway).
+/// every row has them (v0.5.0 and later skip them anyway). The details of
+/// an attack aren't in these files: what the statistics upload sends (the
+/// API and its readers count the columns) stays as it was.
 #[derive(Serialize, Deserialize)]
 struct EventRecord {
     timestamp: DateTime<Utc>,
@@ -74,6 +81,7 @@ impl TryFrom<EventRecord> for EventEntry {
             target_player: record.target_player,
             technique,
             flags,
+            attack: Default::default(),
         })
     }
 }
@@ -96,8 +104,14 @@ impl Display for EventEntry {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "event={:?} player={:?} eval={:?} target={:?} technique={:?} flags={:?}",
-            self.event_type, self.player, self.eval, self.target_player, self.technique, self.flags
+            "event={:?} player={:?} eval={:?} target={:?} technique={:?} flags={:?} attack={:?}",
+            self.event_type,
+            self.player,
+            self.eval,
+            self.target_player,
+            self.technique,
+            self.flags,
+            self.attack
         )
     }
 }
@@ -140,6 +154,36 @@ pub struct Snapshot {
     /// evaluation (to find the events behind a statistic, e.g. to see them
     /// in the video)
     pub last_key: Option<EventKey>,
+    /// the zone each attacker started from last, by rotation and phase,
+    /// in the set (023 C)
+    pub attack_zones: AttackZones,
+}
+
+/// What the zone an attacker started from is remembered by (023 C,
+/// decisions 1, 2, 6): the player, the rotation (of the setter, the same
+/// from a set to another), the phase and, in rotation 0 in side out, the P1
+/// inverted or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AttackZoneKey {
+    player: Uuid,
+    rotation: u8,
+    phase: PhaseEnum,
+    inverted_p1: Option<bool>,
+}
+
+/// The zones the attackers started from last (see [`AttackZoneKey`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AttackZones(HashMap<AttackZoneKey, AttackZoneEnum>);
+
+impl AttackZones {
+    /// The zones of `later` over these: of a set after them.
+    pub fn merge(&mut self, later: &AttackZones) {
+        self.0.extend(later.0.iter().map(|(k, v)| (*k, *v)));
+    }
+
+    fn get(&self, key: &AttackZoneKey) -> Option<AttackZoneEnum> {
+        self.0.get(key).copied()
+    }
 }
 
 // snapshot should be SetSnapshot, and it should guarantees set invariants
@@ -184,6 +228,7 @@ impl Snapshot {
             ball_ours: false,
             rally: Situation::default(),
             last_key: None,
+            attack_zones: AttackZones::default(),
         };
         // the events available before the first serve: also the ones after a
         // substitution, setter or libero change opening the set
@@ -414,30 +459,103 @@ impl Snapshot {
         }
     }
 
-    /// The sets the attacker can receive, told by their role and row (see
-    /// [`SetTypeEnum::available`]): none for a player not on court.
-    pub fn available_set_types(&self, attacker: &Uuid) -> Vec<SetTypeEnum> {
+    /// The sets the attacker can receive starting from `zone`, told by
+    /// their role and row (see [`SetTypeEnum::available_from`]): none for a
+    /// player not on court.
+    pub fn available_set_types(
+        &self,
+        attacker: &Uuid,
+        zone: Option<AttackZoneEnum>,
+    ) -> Vec<SetTypeEnum> {
         self.current_lineup
             .get_role(attacker)
             .map(|role| {
-                SetTypeEnum::available(role, self.current_lineup.is_back_row_player(attacker))
+                SetTypeEnum::available_from(
+                    role,
+                    self.current_lineup.is_back_row_player(attacker),
+                    zone,
+                )
             })
             .unwrap_or_default()
     }
 
+    /// The zones the attacker can start from, in their row (see
+    /// [`AttackZoneEnum::of_row`]): none for a player not on court or the
+    /// libero.
+    pub fn attack_zones_of(&self, attacker: &Uuid) -> Vec<AttackZoneEnum> {
+        match self.current_lineup.get_role(attacker) {
+            Ok(RoleEnum::Libero) | Err(_) => vec![],
+            Ok(_) => {
+                AttackZoneEnum::of_row(self.current_lineup.is_back_row_player(attacker)).to_vec()
+            }
+        }
+    }
+
+    /// What the zone of an attack of `player` now is remembered by.
+    fn attack_zone_key(&self, player: Uuid, inverted_p1: bool) -> Option<AttackZoneKey> {
+        let rotation = self.current_lineup.get_current_rotation().ok()?;
+        let phase = self.current_lineup.get_current_phase();
+        Some(AttackZoneKey {
+            player,
+            rotation,
+            phase,
+            inverted_p1: (rotation == 0 && phase == PhaseEnum::SideOut).then_some(inverted_p1),
+        })
+    }
+
+    /// The zone proposed for an attack of `attacker` before the scout
+    /// chooses one (023 C, decisions 1, 2, 3, 6, 8, 9): the middle blockers
+    /// and the setter from 3 in the front row (none behind); the outside
+    /// and opposite hitters from where they started last in the match in
+    /// this rotation and phase (with the same P1 in rotation 0 in side
+    /// out), in this set or in `earlier`, the ones before; else from the
+    /// zone their role and row tell (see `get_attack_zone`). Always one of
+    /// [`Snapshot::attack_zones_of`], or none.
+    pub fn proposed_attack_zone(
+        &self,
+        attacker: &Uuid,
+        inverted_p1: bool,
+        earlier: &AttackZones,
+    ) -> Option<AttackZoneEnum> {
+        use RoleEnum::*;
+        let legal = self.attack_zones_of(attacker);
+        let zone = match self.current_lineup.get_role(attacker).ok()? {
+            Libero => None,
+            Setter | MiddleBlocker => Some(AttackZoneEnum::Three),
+            OutsideHitter | OppositeHitter => self
+                .attack_zone_key(*attacker, inverted_p1)
+                .and_then(|key| self.attack_zones.get(&key).or_else(|| earlier.get(&key)))
+                .filter(|z| legal.contains(z))
+                .or_else(|| {
+                    self.get_attack_zone(attacker, inverted_p1)
+                        .and_then(AttackZoneEnum::of_zone)
+                }),
+        };
+        zone.filter(|z| legal.contains(z))
+    }
+
     /// The set chosen for the attacker before the scout picks one, told by
-    /// their role and row and by the touch before (see
-    /// [`SetTypeEnum::preselected`]).
-    pub fn preselected_set_type(&self, attacker: &Uuid) -> Option<SetTypeEnum> {
+    /// their role and row, the zone they start from, by our touch before
+    /// and by theirs right before it, scouting both sides (see
+    /// [`SetTypeEnum::preselected_from`]).
+    pub fn preselected_set_type(
+        &self,
+        attacker: &Uuid,
+        zone: Option<AttackZoneEnum>,
+        theirs: Option<&EventEntry>,
+    ) -> Option<SetTypeEnum> {
         let previous = self.last_event.as_ref().map(|e| (e.event_type, e.eval));
+        let theirs = theirs.map(|e| (e.event_type, e.eval));
         self.current_lineup
             .get_role(attacker)
             .ok()
             .and_then(|role| {
-                SetTypeEnum::preselected(
+                SetTypeEnum::preselected_from(
                     role,
                     self.current_lineup.is_back_row_player(attacker),
+                    zone,
                     previous,
+                    theirs,
                 )
             })
     }
@@ -608,13 +726,24 @@ impl Snapshot {
         use EventTypeEnum::*;
         let phase = self.current_lineup.get_current_phase();
         let rotation = self.current_lineup.get_current_rotation()?;
-        // the zone of an attack comes from the role of the attacker
+        // the zone of an attack: the one saved with it, else the one the
+        // role of the attacker tells (the attacks saved before 0012)
         let zone = match event.event_type {
-            A => event
-                .player
-                .and_then(|p| self.get_attack_zone(&p, event.flags.inverted_p1())),
+            A => event.attack.start_zone.map(|z| z.zone()).or_else(|| {
+                event
+                    .player
+                    .and_then(|p| self.get_attack_zone(&p, event.flags.inverted_p1()))
+            }),
             _ => None,
         };
+        // the zone told, remembered for the next attack of the player in
+        // this rotation and phase
+        if let (A, Some(player), Some(start)) =
+            (event.event_type, event.player, event.attack.start_zone)
+            && let Some(key) = self.attack_zone_key(player, event.flags.inverted_p1())
+        {
+            self.attack_zones.0.insert(key, start);
+        }
         // every event of the rally: an action missing its evaluation can't
         // be scored, and the substitutions and libero and setter changes
         // aren't part of the rally; the player only of the events asking

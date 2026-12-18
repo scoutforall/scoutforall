@@ -35,8 +35,8 @@ use {
         shirt::{self, Pick},
     },
     scout4all_mobile::{
-        BlockersChoice, DetailFilter, EvalChoice, EventChoice, LiveStats, MobileError, Scouting,
-        ScoutingState, ServeStartChoice, StatsScope, TechniqueChoice,
+        AttackZoneShown, BlockersChoice, DetailFilter, EvalChoice, EventChoice, LiveStats,
+        MobileError, Scouting, ScoutingState, ServeStartChoice, StatsScope, TechniqueChoice,
     },
     std::sync::Arc,
     tokio::runtime::Runtime,
@@ -63,6 +63,8 @@ pub enum Message {
     Eval(EvalEnum),
     Technique(TechniqueEnum),
     Blockers(Option<BlockersEnum>),
+    /// the next zone our attack can start from
+    NextAttackZone,
     Court(Touch),
     Undo,
     Scope(bool),
@@ -94,6 +96,8 @@ struct Snapshot {
     replacements: Vec<PlayerChoice>,
     evals: Vec<EvalChoice>,
     techniques: Vec<TechniqueChoice>,
+    /// along with the evaluation of our attack, the zone it starts from
+    attack_zone: Option<AttackZoneShown>,
     blockers: Vec<BlockersChoice>,
     target: Vec<Vec<scout4all_mobile::CourtCellChoice>>,
     target_ours: bool,
@@ -308,6 +312,11 @@ impl ScoutingScreen {
                 self.show(r);
                 Outcome::Stay
             }
+            Message::NextAttackZone => {
+                let r = mobile(self.scouting.next_attack_zone().map(|_| Progress::Choosing));
+                self.show(r);
+                Outcome::Stay
+            }
             Message::Court(Touch::Player(id)) => {
                 let r = mobile(self.scouting.choose_player(id));
                 self.show(r);
@@ -390,6 +399,11 @@ impl ScoutingScreen {
                 let told = self.core(told);
                 self.show(told);
             }
+            ScoutingOptionEnum::AttackZone => {
+                let told = self.with(|s, _| s.next_attack_zone().map(|_| Progress::Choosing));
+                let told = self.core(told);
+                self.show(told);
+            }
         }
     }
 
@@ -437,7 +451,12 @@ impl ScoutingScreen {
     }
 
     fn event_key(&mut self, ck: KeyCombination) {
-        let option = self.keys.option_keybindings.action_for(&ck).copied();
+        let option = self
+            .keys
+            .option_keybindings
+            .action_for(&ck)
+            .copied()
+            .filter(|o| !o.along_with_eval());
         let event = self.event_of_key(&ck);
         match (option, event) {
             (Some(option), _) => self.option(option),
@@ -617,6 +636,13 @@ impl ScoutingScreen {
             .copied()
             .filter(|e| self.snapshot.evals.iter().any(|c| c.value == *e));
         let technique = self.technique_for(&ck);
+        let zone_key = self.keys.option_keybindings.action_for(&ck)
+            == Some(&ScoutingOptionEnum::AttackZone)
+            && self.snapshot.attack_zone.is_some();
+        if zone_key {
+            self.option(ScoutingOptionEnum::AttackZone);
+            return;
+        }
         if let Some(r) = self.start_key(ck, direction, chosen) {
             let r = self.core(r);
             self.show(r);
@@ -760,6 +786,7 @@ fn read(scouting: &Scouting, match_scope: bool, view: StatsView, filter: DetailF
         replacements,
         evals: scouting.available_evals(),
         techniques: scouting.available_techniques(),
+        attack_zone: scouting.attack_zone(),
         blockers: scouting.available_blockers(),
         target: scouting.target_court(),
         target_ours: scouting.target_ours(),
@@ -1232,6 +1259,22 @@ impl ScoutingScreen {
                 // scrolling, even for a middle and its many attacks
                 if !snap.techniques.is_empty() {
                     list = group(list, s.techniques);
+                    // the zone our attack starts from, above its sets: one
+                    // key goes through the zones, the sets follow it
+                    if let Some(zone) = &snap.attack_zone {
+                        let number = zone.zone.map_or("–".to_string(), |z| z.to_string());
+                        let key = self
+                            .keys
+                            .option_keybindings
+                            .key_for(&ScoutingOptionEnum::AttackZone)
+                            .map(|k| keymap::label(&k, s));
+                        list = list.push(half(
+                            key,
+                            s.attack_zone_at.replacen("{}", &number, 1),
+                            false,
+                            Message::NextAttackZone,
+                        ));
+                    }
                     list = list.push(two_by_two(
                         snap.techniques
                             .iter()
@@ -2549,6 +2592,62 @@ pub(crate) mod tests {
         screen.key(key!(f));
         screen.key(key!('0'));
         assert_eq!(last_shirt(&screen), Some(None));
+    }
+
+    /// The zone our attack starts from (023 C): shown along with the
+    /// evaluation of our attack only, "Zona 4"; its key goes through the
+    /// zones of the row and the sets follow; with no meaning elsewhere.
+    #[test]
+    fn the_key_goes_through_the_zones_of_our_attack() {
+        let s = strings(LanguageEnum::It);
+        let dir = tempfile::tempdir().unwrap();
+        let core =
+            Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "it".into()).unwrap();
+        let team = team_with_two_matches(&core);
+        let arezzo = match_against(&core, &team, "Arezzo");
+        let scouting = core
+            .scouting_in_order(&team, &arezzo, ChoiceOrder::EventFirst)
+            .unwrap();
+        let mut screen = ScoutingScreen::new(scouting, ScoutingKeys::default(), team, arezzo);
+        let zone =
+            |screen: &ScoutingScreen| screen.snapshot.attack_zone.clone().and_then(|z| z.zone);
+        // our serve: no zone, the key does nothing
+        screen.key(key!(s));
+        assert_eq!(screen.snapshot.attack_zone, None);
+        screen.key(key!(z));
+        assert_eq!(screen.snapshot.attack_zone, None);
+        assert_eq!(screen.notice, None);
+        screen.scouting.choose_eval(EvalEnum::Error).unwrap();
+        screen.scouting.choose_event(EventTypeEnum::P).unwrap();
+        let receiver = screen.scouting.player_choices()[0].id.clone();
+        screen.scouting.choose_player(receiver).unwrap();
+        screen.scouting.choose_eval(EvalEnum::Positive).unwrap();
+        screen.scouting.choose_event(EventTypeEnum::A).unwrap();
+        // the first on court: the zones of their row, none proposed for the
+        // setter behind (the key starts from 7)
+        let attacker = screen.scouting.player_choices()[0].id.clone();
+        screen.scouting.choose_player(attacker).unwrap();
+        screen.refresh();
+        assert!(screen.snapshot.attack_zone.is_some());
+        let first = zone(&screen);
+        let row = match first {
+            Some(2..=4) => [4, 3, 2],
+            _ => [7, 8, 9],
+        };
+        let at = first.map_or(2, |f| row.iter().position(|z| *z == f).unwrap());
+        let mut went = vec![];
+        for _ in 0..3 {
+            screen.key(key!(z));
+            went.push(zone(&screen));
+            // a set of the zone chosen
+            assert!(screen.snapshot.techniques.iter().any(|t| t.chosen));
+        }
+        assert_eq!(
+            went,
+            (1..=3).map(|i| Some(row[(at + i) % 3])).collect::<Vec<_>>()
+        );
+        assert_eq!(s.attack_zone_at.replacen("{}", "4", 1), "Zona 4");
+        assert_eq!(screen.notice, None);
     }
 
     /// Where our serve starts from, from the keyboard: down from the row

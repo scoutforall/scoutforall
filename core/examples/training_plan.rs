@@ -1,5 +1,5 @@
-//! An example training plan for the screenshots (`scripts/generate_screenshots.py`,
-//! `scripts/generate_phone_screenshots.py`): written through the core into
+//! An example training plan for the screenshots (`scripts/media/generate_screenshots.py`,
+//! `scripts/media/generate_phone_screenshots.py`): written through the core into
 //! the database of a data folder already migrated, for its team, around
 //! the day given (the week the calendar opens on).
 //!

@@ -7,9 +7,9 @@ use crate::{
         adapters::{MatchRows, SetRows, TeamRows},
         sql::{Sql, technique_from_db},
     },
-    errors::AppError,
+    errors::{AppError, IOError},
     providers::sqlite::{sqlite, summary::forget_team},
-    shapes::{enums::EventTypeEnum, snapshot::EventEntry, team::TeamEntry},
+    shapes::{attack::AttackDetails, enums::EventTypeEnum, snapshot::EventEntry, team::TeamEntry},
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
@@ -473,10 +473,11 @@ pub(crate) fn events(
     match_id: Uuid,
     set_number: u8,
 ) -> Result<Vec<Event>, AppError> {
-    let rows: Vec<(Event, Option<String>)> = tx
+    type Columns = (Option<String>, Option<i64>, Option<String>, Option<String>);
+    let rows: Vec<(Event, Columns)> = tx
         .prepare(
             "SELECT id, seq, side, timestamp, event_type, player, eval, target_player,
-                    technique, flags, deleted
+                    technique, flags, deleted, attack_start_zone, setter_call, attack_hit
              FROM events WHERE match_id = ?1 AND set_number = ?2 AND deleted = 0
              ORDER BY seq",
         )
@@ -499,21 +500,30 @@ pub(crate) fn events(
                                 target_player: some_id(r, 7)?,
                                 technique: None,
                                 flags: r.get(9)?,
+                                attack: Default::default(),
                             },
                             deleted: r.get(10)?,
                         },
-                        r.get(8)?,
+                        (r.get(8)?, r.get(11)?, r.get(12)?, r.get(13)?),
                     ))
                 })?
                 .collect::<Result<_, _>>()
         })
         .map_err(sqlite)?;
     rows.into_iter()
-        .map(|(event, technique)| {
-            let technique = technique_from_db(event.entry.event_type, technique.as_deref())?;
+        .map(|(event, (technique, start_zone, call, hit))| {
+            let event_type = event.entry.event_type;
+            let technique = technique_from_db(event_type, technique.as_deref())?;
+            let attack = AttackDetails::from_columns(
+                event_type,
+                start_zone,
+                call.as_deref(),
+                hit.as_deref(),
+            )?;
             Ok(Event {
                 entry: EventEntry {
                     technique,
+                    attack,
                     ..event.entry
                 },
                 ..event
@@ -647,10 +657,12 @@ pub(crate) fn next_seq(tx: &Transaction, match_id: Uuid, set_number: u8) -> Resu
 
 pub(crate) fn insert_event(tx: &Transaction, event: &Event) -> Result<(), AppError> {
     let e = &event.entry;
+    let (start_zone, call, hit) = attack_columns(e)?;
     tx.execute(
         "INSERT INTO events (id, match_id, set_number, seq, side, timestamp, event_type,
-             player, eval, target_player, technique, flags, deleted)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             player, eval, target_player, technique, flags, deleted,
+             attack_start_zone, setter_call, attack_hit)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             Sql(event.id),
             Sql(event.match_id),
@@ -664,7 +676,10 @@ pub(crate) fn insert_event(tx: &Transaction, event: &Event) -> Result<(), AppErr
             e.target_player.map(Sql),
             e.technique,
             e.flags,
-            event.deleted
+            event.deleted,
+            start_zone,
+            call,
+            hit
         ],
     )
     .map(|_| ())
@@ -679,9 +694,11 @@ pub(crate) fn update_event(
     side: Side,
     e: &EventEntry,
 ) -> Result<(), AppError> {
+    let (start_zone, call, hit) = attack_columns(e)?;
     tx.execute(
         "UPDATE events SET timestamp = ?2, event_type = ?3, player = ?4, eval = ?5,
-             target_player = ?6, technique = ?7, flags = ?8, side = ?9
+             target_player = ?6, technique = ?7, flags = ?8, side = ?9,
+             attack_start_zone = ?10, setter_call = ?11, attack_hit = ?12
          WHERE id = ?1",
         params![
             Sql(id),
@@ -692,11 +709,28 @@ pub(crate) fn update_event(
             e.target_player.map(Sql),
             e.technique,
             e.flags,
-            side
+            side,
+            start_zone,
+            call,
+            hit
         ],
     )
     .map(|_| ())
     .map_err(sqlite)
+}
+
+/// The details of the attack as their columns, refused on another event:
+/// what's written is read back.
+fn attack_columns(
+    e: &EventEntry,
+) -> Result<(Option<u8>, Option<String>, Option<String>), AppError> {
+    match e.attack.fits(e.event_type) {
+        true => Ok(e.attack.columns()),
+        false => Err(AppError::IO(IOError::Msg(format!(
+            "attack details on event {}",
+            e.event_type
+        )))),
+    }
 }
 
 pub(crate) fn remove_event(tx: &Transaction, id: Uuid) -> Result<(), AppError> {

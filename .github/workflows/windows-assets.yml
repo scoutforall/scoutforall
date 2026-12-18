@@ -43,7 +43,7 @@ jobs:
       ARCHIVE: scout4all-${{ matrix.target }}
       BINARY_ASSET: scout4all-${{ matrix.target }}.exe
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: check the version and the release
@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: python .github/scripts/check-windows-dlls.py "${SOURCE}"
       - name: attest
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ env.SOURCE }}
           subject-name: "${{ env.ARCHIVE }}-${{ env.VERSION }}"

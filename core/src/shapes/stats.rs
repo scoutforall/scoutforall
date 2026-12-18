@@ -1099,6 +1099,17 @@ impl Stats {
         })
     }
 
+    /// The attacks of the distribution: those with a set, the attacks with
+    /// no set (023 G) aren't set by anyone. Their kills and errors count in
+    /// the attacks and the counter-attacks all the same.
+    fn set_attacks<'a>(
+        &'a self,
+        filter: &'a StatsFilter,
+    ) -> impl Iterator<Item = (&'a AttackKey, u32)> {
+        self.attacks(filter)
+            .filter(|(k, _)| !k.set_type.is_some_and(|t| t.without_set()))
+    }
+
     /// The attacks built by us on our reception (`counter_attack` false) or
     /// in counter-attack (see `AttackKey::is_counter_attack`), or `None` when
     /// there are none. Only the attacks with a zone are counted: see
@@ -1114,16 +1125,16 @@ impl Stats {
         )
     }
 
-    /// The attacks built by us from this zone: all of them, or only the
-    /// ones on our reception (`counter_attack` false) or in counter-attack;
-    /// `None` when there are none.
+    /// The attacks set by us to this zone (the distribution): all of them,
+    /// or only the ones on our reception (`counter_attack` false) or in
+    /// counter-attack; `None` when there are none.
     pub fn zone_attacks(
         &self,
         zone: ZoneEnum,
         counter_attack: Option<bool>,
         filter: &StatsFilter,
     ) -> Option<AttackSummary> {
-        Self::summarize(self.attacks(filter).filter(|(k, _)| {
+        Self::summarize(self.set_attacks(filter).filter(|(k, _)| {
             k.zone == zone && counter_attack.is_none_or(|c| k.is_counter_attack() == c)
         }))
     }
@@ -1168,10 +1179,11 @@ impl Stats {
 
     /// The distribution of the attacks: the share of the attacks set to
     /// this zone, and the share of those that were kills. `None` when no
-    /// attack was set to the zone.
+    /// attack was set to the zone. Only the attacks with a set
+    /// (`set_attacks`).
     pub fn zone_distribution(&self, zone: ZoneEnum, filter: &StatsFilter) -> Option<(f64, f64)> {
         let (total, in_zone, kills) =
-            self.attacks(filter)
+            self.set_attacks(filter)
                 .fold((0, 0, 0), |(total, in_zone, kills), (k, v)| {
                     let here = if k.zone == zone { v } else { 0 };
                     let kill = if k.eval == EvalEnum::Perfect { here } else { 0 };

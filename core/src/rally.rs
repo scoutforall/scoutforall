@@ -113,6 +113,7 @@ fn told(event_type: EventTypeEnum, timestamp: DateTime<Utc>) -> EventEntry {
         target_player: None,
         technique: None,
         flags: EventFlags::default(),
+        attack: Default::default(),
     }
 }
 

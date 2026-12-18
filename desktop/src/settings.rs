@@ -117,6 +117,7 @@ pub fn name(shortcut: Shortcut, labels: &Labels, s: &Strings) -> String {
         Shortcut::Set(t) => t.with_desc(labels).1,
         Shortcut::Serve(t) => t.with_desc(labels).1,
         Shortcut::Option(ScoutingOptionEnum::InvertedP1) => s.inverted_p1.to_string(),
+        Shortcut::Option(ScoutingOptionEnum::AttackZone) => s.attack_zone.to_string(),
         Shortcut::Option(ScoutingOptionEnum::Reception) => s.reception.to_string(),
     }
 }

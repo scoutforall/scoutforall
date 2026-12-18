@@ -5,7 +5,7 @@
 //! as many teams and matches as asked: the numbers can be compared from one
 //! change to the next. An archive is a data folder with its database, the
 //! rows of the imported matches copied with new ids (`copy`).
-//! `scripts/bench.sh` downloads the files.
+//! `scripts/dev/bench.sh` downloads the files.
 //!
 //! ```text
 //! scout4all-bench DVW                  the archives 1x300 and 10x100 and a

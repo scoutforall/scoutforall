@@ -97,6 +97,7 @@ use scout4all_core::{
         r#match::{MatchEntry, MatchSummary, PlayedMatch},
         player::{DominantHand, PlayerEntry},
         set::SetEntry,
+        set_uses::SetTypeCounts,
         snapshot::{EventEntry, Formation},
         stats::{
             AttackSummary, DigsEnum, EvalSet, EventKey, EventPick, Metric, RoleSet, SetTypeSet,
@@ -256,6 +257,9 @@ pub enum SetTypeEnum {
     Quick,
     Pipe,
     Eight,
+    SetterDump,
+    SecondTouch,
+    Overpass,
 }
 
 #[uniffi::remote(Enum)]
@@ -1676,6 +1680,15 @@ pub struct TechniqueChoice {
     pub chosen: bool,
 }
 
+/// The sets or serves to save with the evaluation as a row shows them:
+/// those in the row, and the others behind a button of it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TechniquesRow {
+    pub shown: Vec<TechniqueChoice>,
+    /// none where they all fit
+    pub more: Vec<TechniqueChoice>,
+}
+
 /// How many blocked, to tell along with the evaluation of our attack or
 /// of our block.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -1696,6 +1709,15 @@ pub struct ServeStartChoice {
     pub label: String,
     /// what the evaluation saves now, told or remembered for the server
     pub chosen: bool,
+}
+
+/// Where our attack starts from, to tell along with its evaluation (023
+/// C): a key or a button goes through the zones of the attacker's row.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AttackZoneShown {
+    /// 4, 3, 2 in the front row, 7, 8, 9 behind; none when none is
+    /// proposed (the setter behind) until the scout chooses one
+    pub zone: Option<u8>,
 }
 
 /// A cell of the court (a subzone of DataVolley), or a whole zone at the
@@ -2581,6 +2603,14 @@ impl Scouting {
             .collect()
     }
 
+    /// The rows of the sets or serves, one for each number of buttons the
+    /// screen has room for, from one to one for each (see `techniques_in`):
+    /// the one of `n` buttons at `n - 1`; empty with no sets or serves.
+    pub fn technique_rows(&self) -> Vec<TechniquesRow> {
+        let all = self.session().available_techniques().len();
+        (1..=all).map(|slots| self.techniques_in(slots)).collect()
+    }
+
     /// How many blocked, to tell along with the evaluation: against our
     /// attack (none too) and on our block; empty for the other events.
     pub fn available_blockers(&self) -> Vec<BlockersChoice> {
@@ -2613,6 +2643,24 @@ impl Scouting {
                 .collect(),
             false => vec![],
         }
+    }
+
+    /// Where our attack starts from: along with the evaluation of our
+    /// attack, the zone chosen or proposed (see
+    /// `ScoutingSession::attack_zone`); none for the other events and the
+    /// libero.
+    pub fn attack_zone(&self) -> Option<AttackZoneShown> {
+        let session = self.session();
+        session.attack_zone_applies().then(|| AttackZoneShown {
+            zone: session.attack_zone().map(|z| z.number()),
+        })
+    }
+
+    /// The scout goes to the next zone our attack can start from: the sets
+    /// follow it. Saved with the evaluation.
+    pub fn next_attack_zone(&self) -> Result<(), MobileError> {
+        let next = self.session().next_attack_zone();
+        self.scouted(next)
     }
 
     /// The scout touches a zone our serve starts from: told, or taken back
@@ -3522,6 +3570,21 @@ fn series_name(series: Series, labels: &Labels) -> String {
 }
 
 impl Scouting {
+    /// The sets or serves of `available_techniques` shown in a row of
+    /// `slots` buttons, and the others, behind one of them (see
+    /// `ScoutingSession::shown_techniques`): the sets the team uses the
+    /// most and the one chosen.
+    fn techniques_in(&self, slots: usize) -> TechniquesRow {
+        let session = self.session();
+        let shown = session.shown_techniques(slots);
+        let (shown, more) = session
+            .available_techniques()
+            .into_iter()
+            .map(|t| technique_choice(t, session.technique() == Some(t), self.labels))
+            .partition(|t| shown.contains(&t.value));
+        TechniquesRow { shown, more }
+    }
+
     /// The session, even if a call panicked while holding it: each choice
     /// leaves it whole.
     fn session(&self) -> MutexGuard<'_, ScoutingSession> {
@@ -3671,12 +3734,14 @@ impl Scout4All {
         let failed = |e: set_start::SetStartError| MobileError::Failed {
             reason: e.message(labels),
         };
+        let before_a = self.match_reader.set_types_before(m.team.id, match_id)?;
         match self.set_reader.read_touches(&m, set.set_number)? {
-            None => {
-                set_start::resume(m, set, self.set_writer.clone(), self.utc_now()).map_err(failed)
-            }
+            None => set_start::resume(m, set, self.set_writer.clone(), self.utc_now())
+                .map(|session| session.with_set_types_before(before_a, SetTypeCounts::new()))
+                .map_err(failed),
             Some(touches) => {
                 let b = self.read_match_of(team_id, match_id, MatchSide::B)?;
+                let before_b = self.match_reader.set_types_before(b.team.id, match_id)?;
                 set_start::resume_both(
                     m,
                     set,
@@ -3685,7 +3750,11 @@ impl Scout4All {
                     self.set_writer.clone(),
                     self.utc_now(),
                 )
-                .map(|session| session.with_earlier_of_b(&b.sets))
+                .map(|session| {
+                    session
+                        .with_earlier_of_b(&b.sets)
+                        .with_set_types_before(before_a, before_b)
+                })
                 .map_err(failed)
             }
         }
@@ -7440,6 +7509,69 @@ pub(crate) mod tests {
         assert_eq!(listed_in_app(&again), expected);
     }
 
+    /// The data folder each released version leaves (the database fixtures
+    /// of the core, `core/src/tests/fixtures/db`) opens in the app as on an
+    /// update: no notice, every team and match readable, the home, the
+    /// details and the statistics of every match, of both sides when
+    /// scouted on both (TODO/024).
+    #[test]
+    fn the_data_of_every_released_version_opens_on_an_update() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/src/tests/fixtures/db");
+        let mut versions: Vec<_> = std::fs::read_dir(&fixtures)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with('v'))
+            .collect();
+        versions.sort();
+        assert!(versions.len() >= 7, "{versions:?}");
+        for version in versions {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::copy(
+                fixtures.join(&version).join("data").join(layout::DATABASE),
+                dir.path().join(layout::DATABASE),
+            )
+            .unwrap();
+            let app = Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "it".into())
+                .unwrap_or_else(|e| panic!("{version}: {e:?}"));
+            assert_eq!(app.startup_notice(), None, "{version}");
+            app.home().unwrap_or_else(|e| panic!("{version}: {e:?}"));
+            let mut matches = 0;
+            for team in app.teams().unwrap() {
+                let TeamListing::Team { id: team, .. } = team else {
+                    panic!("{version}: {team:?}");
+                };
+                app.team(team.clone()).unwrap();
+                for m in app.matches(team.clone()).unwrap() {
+                    let MatchListing::Match { id, scouted_by, .. } = m else {
+                        panic!("{version}: {m:?}");
+                    };
+                    if scouted_by.is_some() {
+                        continue;
+                    }
+                    let details = app
+                        .match_details(team.clone(), id.clone())
+                        .unwrap_or_else(|e| panic!("{version} {id}: {e:?}"));
+                    let sides = match details.both_sides {
+                        true => vec![MatchSide::A, MatchSide::B],
+                        false => vec![MatchSide::A],
+                    };
+                    for side in sides {
+                        app.match_stats(
+                            team.clone(),
+                            id.clone(),
+                            side,
+                            StatsScope::Match,
+                            DetailFilter::default(),
+                        )
+                        .unwrap_or_else(|e| panic!("{version} {id} {side:?}: {e:?}"));
+                    }
+                    matches += 1;
+                }
+            }
+            assert!(matches >= 6, "{version}: {matches} matches");
+        }
+    }
+
     /// A database saved by a newer version isn't opened: the app says to
     /// update it, the database stays as it is.
     #[test]
@@ -10964,6 +11096,278 @@ pub(crate) mod tests {
         assert_eq!((z9.count, z9.share), (1.0, 100.0));
     }
 
+    /// The codes of a row of sets or serves: those shown, the chosen one
+    /// marked with `*`, and those behind its button.
+    fn row_codes(row: &TechniquesRow) -> (Vec<String>, Vec<String>) {
+        let codes = |choices: &[TechniqueChoice]| -> Vec<String> {
+            choices
+                .iter()
+                .map(|t| match t.chosen {
+                    true => format!("{}*", t.code),
+                    false => t.code.clone(),
+                })
+                .collect()
+        };
+        (codes(&row.shown), codes(&row.more))
+    }
+
+    fn strings(codes: &[&str]) -> Vec<String> {
+        codes.iter().map(|c| c.to_string()).collect()
+    }
+
+    /// A match of `team` on `date`, its first set scouted: `times` we
+    /// serve, dig, and the middle blocker in 3 scores with the set `code`.
+    fn middle_attacks_in(app: &Scout4All, team: &str, date: &str, code: &str, times: usize) {
+        let m = app
+            .save_match(team.into(), None, match_form("Siena", date, "8"))
+            .unwrap();
+        let scouting = started_set(app, team, &m);
+        let ids: Vec<String> = app
+            .team(team.into())
+            .unwrap()
+            .players
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        for _ in 0..times {
+            // our serve, preselected as the rally starts
+            scouting.choose_eval(EvalEnum::Positive).unwrap();
+            scouting.choose_event(EventTypeEnum::D).unwrap();
+            scouting.choose_player(ids[6].clone()).unwrap();
+            scouting.choose_eval(EvalEnum::Positive).unwrap();
+            scouting.choose_event(EventTypeEnum::A).unwrap();
+            scouting.choose_player(ids[2].clone()).unwrap();
+            let set = scouting
+                .available_techniques()
+                .into_iter()
+                .find(|t| t.code == code)
+                .unwrap();
+            scouting.choose_technique(set.value).unwrap();
+            // the point: we serve again
+            scouting.choose_eval(EvalEnum::Perfect).unwrap();
+        }
+    }
+
+    /// The sets of a middle blocker in a row of six (023, combinations
+    /// decision 16), for a women's team that used B in a match before: B
+    /// and the women's default, in the usual order; the one chosen always
+    /// shown, in place of the least used; all where they fit; the serves
+    /// all.
+    #[test]
+    fn the_sets_shown_in_a_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "en");
+        let (team, m) = match_with_a_set(&app);
+        middle_attacks_in(&app, &team, "2026-10-17T18:00:00+02:00", "B", 3);
+        // a match after this one doesn't count
+        middle_attacks_in(&app, &team, "2026-10-31T18:00:00+02:00", "4", 9);
+        let scouting = started_set(&app, &team, &m);
+        let ids: Vec<String> = app
+            .team(team.clone())
+            .unwrap()
+            .players
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        // the serves: all, however few the buttons
+        let serves = row_codes(&scouting.techniques_in(1));
+        assert_eq!(serves, (strings(&["F*", "S"]), vec![]));
+        assert_eq!(scouting.technique_rows().len(), 2);
+        assert!(
+            scouting
+                .technique_rows()
+                .iter()
+                .all(|row| row.more.is_empty())
+        );
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        scouting.choose_event(EventTypeEnum::D).unwrap();
+        scouting.choose_player(ids[6].clone()).unwrap();
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        scouting.choose_event(EventTypeEnum::A).unwrap();
+        scouting.choose_player(ids[2].clone()).unwrap();
+        assert_eq!(
+            row_codes(&scouting.techniques_in(6)),
+            (
+                strings(&["1*", "2", "CC", "B", "7"]),
+                strings(&["3", "4", "C", "F", "P2", "PR"])
+            )
+        );
+        let all = scouting.techniques_in(11);
+        assert_eq!(all.shown, scouting.available_techniques());
+        assert!(all.more.is_empty());
+        // the row of each number of buttons, as the app asks
+        let rows = scouting.technique_rows();
+        assert_eq!(rows.len(), 11);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(*row, scouting.techniques_in(i + 1), "{}", i + 1);
+            assert_eq!(row.shown.len() + row.more.len(), 11);
+        }
+        assert_eq!(rows[5].shown.len(), 5);
+        // the fast chosen from the others: in place of the 7
+        let fast = scouting.techniques_in(6).more[3].value;
+        scouting.choose_technique(fast).unwrap();
+        assert_eq!(
+            row_codes(&scouting.techniques_in(6)),
+            (
+                strings(&["1", "2", "CC", "B", "F*"]),
+                strings(&["3", "4", "C", "7", "P2", "PR"])
+            )
+        );
+    }
+
+    /// Scouting both sides, each team's row by its own matches before: we
+    /// used B, they used 4.
+    #[test]
+    fn the_sets_shown_of_each_side() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "en");
+        let (team, m) = set_started_on_both_sides(&app);
+        let other = app
+            .teams()
+            .unwrap()
+            .into_iter()
+            .find_map(|t| match t {
+                TeamListing::Team { id, name, .. } if name == "Livorno" => Some(id),
+                _ => None,
+            })
+            .unwrap();
+        middle_attacks_in(&app, &team, "2026-10-17T18:00:00+02:00", "B", 3);
+        middle_attacks_in(&app, &other, "2026-10-10T18:00:00+02:00", "4", 2);
+        let scouting = app.scouting(team.clone(), m).unwrap();
+        let ids = |t: &str| -> Vec<String> {
+            app.team(t.into())
+                .unwrap()
+                .players
+                .into_iter()
+                .map(|p| p.id)
+                .collect()
+        };
+        let (ours, theirs) = (ids(&team), ids(&other));
+        // our serve, their reception and their middle blocker in 3
+        scouting.choose_eval(EvalEnum::Negative).unwrap();
+        scouting.choose_event(EventTypeEnum::P).unwrap();
+        scouting.choose_player(theirs[6].clone()).unwrap();
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        scouting.choose_event(EventTypeEnum::A).unwrap();
+        scouting.choose_player(theirs[2].clone()).unwrap();
+        assert_eq!(
+            row_codes(&scouting.techniques_in(6)).0,
+            strings(&["1*", "2", "4", "CC", "7"])
+        );
+        // dug by us: our dig and our middle blocker
+        scouting.choose_eval(EvalEnum::Negative).unwrap();
+        scouting.choose_event(EventTypeEnum::D).unwrap();
+        scouting.choose_player(ours[6].clone()).unwrap();
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        scouting.choose_event(EventTypeEnum::A).unwrap();
+        scouting.choose_player(ours[2].clone()).unwrap();
+        assert_eq!(
+            row_codes(&scouting.techniques_in(6)).0,
+            strings(&["1*", "2", "CC", "B", "7"])
+        );
+    }
+
+    /// Where our attack starts from (023 C), the roles told by the places
+    /// around the setter: outside hitter 1 in position 2 from 2 (the
+    /// canonical P1 in side out), outside hitter 2 in 5 from 8, the setter
+    /// behind none until the scout chooses one; the key going through the
+    /// zones of the row; saved with the attack and given back by the undo;
+    /// none for the other events.
+    #[test]
+    fn the_zone_our_attack_starts_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let app =
+            Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "en".into()).unwrap();
+        let (team, m) = match_with_a_set(&app);
+        let scouting = started_set(&app, &team, &m);
+        let ids: Vec<String> = app
+            .team(team.clone())
+            .unwrap()
+            .players
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        let zone = |s: &Scouting| s.attack_zone().map(|z| z.zone);
+        let cycled = |s: &Scouting, times: usize| {
+            (0..times)
+                .map(|_| {
+                    s.next_attack_zone().unwrap();
+                    zone(s)
+                })
+                .collect::<Vec<_>>()
+        };
+        let dig = |s: &Scouting| {
+            s.choose_event(EventTypeEnum::D).unwrap();
+            s.choose_player(ids[6].clone()).unwrap();
+            s.choose_eval(EvalEnum::Positive).unwrap();
+        };
+        // our serve: no zone, no key
+        assert_eq!(zone(&scouting), None);
+        assert!(scouting.next_attack_zone().is_err());
+        scouting.choose_eval(EvalEnum::Error).unwrap();
+        scouting.choose_event(EventTypeEnum::P).unwrap();
+        scouting.choose_player(ids[6].clone()).unwrap();
+        assert_eq!(zone(&scouting), None);
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        // in position 2: from 2, then 4, 3, 2, 4
+        scouting.choose_event(EventTypeEnum::A).unwrap();
+        scouting.choose_player(ids[1].clone()).unwrap();
+        assert_eq!(zone(&scouting), Some(Some(2)));
+        assert_eq!(
+            cycled(&scouting, 4),
+            vec![Some(Some(4)), Some(Some(3)), Some(Some(2)), Some(Some(4))]
+        );
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        // the undo gives it back
+        scouting.undo().unwrap();
+        assert_eq!(zone(&scouting), Some(Some(4)));
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        // in position 5: from 8, then 9, 7, 8
+        dig(&scouting);
+        scouting.choose_event(EventTypeEnum::A).unwrap();
+        scouting.choose_player(ids[4].clone()).unwrap();
+        assert_eq!(zone(&scouting), Some(Some(8)));
+        assert_eq!(
+            cycled(&scouting, 3),
+            vec![Some(Some(9)), Some(Some(7)), Some(Some(8))]
+        );
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        // the setter in position 1: none, then 7, 8, 9, 7
+        dig(&scouting);
+        scouting.choose_event(EventTypeEnum::A).unwrap();
+        scouting.choose_player(ids[0].clone()).unwrap();
+        assert_eq!(zone(&scouting), Some(None));
+        assert_eq!(
+            cycled(&scouting, 4),
+            vec![Some(Some(7)), Some(Some(8)), Some(Some(9)), Some(Some(7))]
+        );
+        scouting.choose_eval(EvalEnum::Exclamative).unwrap();
+        // saved with the attacks, nothing with the other events
+        let db = rusqlite::Connection::open(dir.path().join("scout4all.db")).unwrap();
+        let mut statement = db
+            .prepare(
+                "SELECT event_type, attack_start_zone FROM events WHERE deleted = 0 ORDER BY seq",
+            )
+            .unwrap();
+        let saved: Vec<(String, Option<i64>)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            saved,
+            vec![
+                ("S".into(), None),
+                ("P".into(), None),
+                ("A".into(), Some(4)),
+                ("D".into(), None),
+                ("A".into(), Some(8)),
+                ("D".into(), None),
+                ("A".into(), Some(7)),
+            ]
+        );
+    }
+
     /// Where our serve starts from: the five zones from the left as our
     /// server sees them, along with the evaluation of our serve only;
     /// remembered for the server; the serves by zone they started from,
@@ -12408,6 +12812,71 @@ pub(crate) mod tests {
         let (one, both) = (report(DvwOpponent::Name), report(DvwOpponent::NewTeam));
         assert!(one.starts_with(b"%PDF") && both.starts_with(b"%PDF"));
         assert!(both.len() > one.len());
+    }
+
+    /// The details of an attack imported (023 B, C, D) saved in the
+    /// database: the start zone, the call on the set before it, the hit;
+    /// nothing on the other events.
+    #[test]
+    fn the_details_of_the_attacks_imported_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "en");
+        let text = String::from_utf8(THREE_SETS.to_vec()).unwrap();
+        let tail = ";;;;;;;;1;1;1;;;;1;2;3;4;5;6;11;12;13;14;15;16;";
+        let attack = format!("*02AH#{tail}\n");
+        assert!(text.contains(&attack));
+        let file = text.replacen(
+            &attack,
+            &format!("*01EQ+K1F{tail}\n*02AT#X5~45~P{tail}\n"),
+            1,
+        );
+        let choice = DvwChoice {
+            opponent: DvwOpponent::NewTeam,
+            ..dvw_choice(DvwSide::Home, None)
+        };
+        app.import_dvw(file.into_bytes(), choice).unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("scout4all.db")).unwrap();
+        let mut statement = db
+            .prepare(
+                "SELECT side, event_type, technique, attack_start_zone, setter_call, attack_hit
+                 FROM events
+                 WHERE attack_start_zone IS NOT NULL OR setter_call IS NOT NULL
+                    OR attack_hit IS NOT NULL",
+            )
+            .unwrap();
+        type Row = (
+            String,
+            String,
+            Option<String>,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+        );
+        let rows: Vec<Row> = statement
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![(
+                "a".to_string(),
+                "A".to_string(),
+                Some("Q".to_string()),
+                Some(4),
+                Some("1".to_string()),
+                Some("P".to_string())
+            )]
+        );
     }
 
     /// The report shows the logos of the match: ours and the one of an

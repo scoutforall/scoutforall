@@ -240,7 +240,7 @@ private fun CourtColumn(
             val ballX by animateDpAsState(
                 when (holder) {
                     null -> maxWidth / 2
-                    else -> holder.first + width / 2 + if (ball?.ours == true) token / 2 else 0.dp
+                    else -> holder.first + width / 2 + if (ball.ours) token / 2 else 0.dp
                 },
                 tween(450), label = "ball x",
             )

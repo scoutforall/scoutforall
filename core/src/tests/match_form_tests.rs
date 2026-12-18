@@ -91,6 +91,7 @@ mod tests {
             target_player: Some(Uuid::new_v4()),
             technique: None,
             flags: Default::default(),
+            attack: Default::default(),
         }
     }
 

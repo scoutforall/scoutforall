@@ -114,6 +114,7 @@ mod tests {
             target_player,
             technique: None,
             flags: Default::default(),
+            attack: Default::default(),
         }
     }
 

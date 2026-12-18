@@ -205,25 +205,49 @@ mod tests {
     }
 
     /// The attack combinations of the files, as DataVolley comes with them
-    /// (code, zone, side, tempo, description).
+    /// in Italian (code, zone, side, tempo, description; the descriptions
+    /// as in `meta.R` of openvolley's datavolley, MIT).
     const COMBINATIONS: &str = "[3ATTACKCOMBINATION]
-X1;3;R;Q;Veloce davanti;;;;;
 X2;2;L;Q;Veloce dietro;;;;;
-X7;4;R;Q;Sette davanti;;;;;
-XC;3;R;Q;Veloce spostata;;;;;
-XD;3;R;Q;Doppia C;;;;;
+X1;3;R;Q;Veloce davanti;;;;;
 XM;3;C;Q;Veloce in punto 3;;;;;
-CF;2;L;Q;Fast lontano dal palleggiatore;;;;;
+XG;3;R;Q;7-1 Gun;;;;;
+XC;3;R;Q;Veloce spostata;;;;;
+XD;3;R;Q;DoppiaC;;;;;
+X7;4;R;Q;Sette Davanti;;;;;
+XS;2;L;Q;Sette Dietro;;;;;
+XO;2;L;Q;Veloce Dietro Opp.;;;;;
+XF;2;L;Q;Fast Opposto;;;;;
+PP;3;L;O;Pallonetto Alzatore;;;;;
+X9;4;R;M;Mezza davanti dopo 7;;;;;
+XT;3;R;M;Mezza da posto 4;;;;;
+X3;3;L;M;Mezza da posto 2;;;;;
+X4;2;L;M;Mezza dietro C.A.;;;;;
+XQ;2;L;M;Mezza Dietro C.D.;;;;;
+XB;8;C;M;Pipe spostata 6-1;;;;;
+XP;8;C;M;Pipe;;;;;
+XR;8;C;M;Pipe spostata 6-5;;;;;
 X5;4;R;T;Spinta in posto 4;;;;;
+X0;7;C;T;Spinta in posto 5;;;;;
 X6;2;L;T;Spinta in posto 2;;;;;
 X8;9;C;T;Spinta in posto 1;;;;;
-X0;7;C;T;Spinta in posto 5;;;;;
-XP;8;C;M;Pipe;;;;;
-XT;3;R;M;Mezza da posto 4;;;;;
+CD;2;L;Q;Fast vicino al palleggiatore;;;;;
+CB;2;L;Q;Fast spostata dal palleggiatore;;;;;
+CF;2;L;Q;Fast lontano dal palleggiatore;;;;;
 C5;4;R;U;Super in posto 4;;;;;
+C0;7;C;U;Super in posto 5;;;;;
+C6;2;L;U;Super in posto 2;;;;;
+C8;9;C;U;Super in posto 1;;;;;
 V5;4;R;H;Alta in posto 4;;;;;
-VP;8;C;H;Pipe alta;;;;;
-PP;3;L;O;Pallonetto alzatore;;;;;";
+V0;7;C;H;Alta in posto 5;;;;;
+V6;2;L;H;Alta in posto 2;;;;;
+V8;9;C;H;Alta in posto 1;;;;;
+VB;8;C;H;Pipe Alta spostata 6-1;;;;;
+VP;8;C;H;Pipe Alta;;;;;
+VR;8;C;H;Pipe Alta spostata 6-5;;;;;
+V3;3;C;O;Alta in posto 3;;;;;
+P2;3;C;O;Secondo tocco di la;;;;;
+PR;3;C;O;Rigore;;;;;";
 
     /// The line in the file (from 1) of the line `index` of the scout.
     fn line_of(file: &File, index: usize) -> usize {
@@ -662,6 +686,37 @@ PP;3;L;O;Pallonetto alzatore;;;;;";
         }
     }
 
+    /// A new setter on the diagonal of the one before, the place of the
+    /// opposite (the double change): the change of setter.
+    #[test]
+    fn a_setter_change_on_the_diagonal() {
+        let mut file = File::new();
+        file.their_serve_error();
+        file.line("*P04");
+        file.ace();
+        let events = translated(&file.finished()).expect("expected the set");
+        assert!(events.contains(&(CS, Some(4))), "{events:?}");
+    }
+
+    /// A new setter off the diagonal of the one before: the libero follows
+    /// the setter and would move, so refused (TODO/004, §2, decision 6).
+    #[test]
+    fn a_setter_change_off_the_diagonal_is_refused() {
+        for setter in [2, 3, 5, 6] {
+            let mut file = File::new();
+            file.their_serve_error();
+            file.line(&format!("*P{setter:02}"));
+            file.ace();
+            assert_eq!(
+                translated(&file.finished()),
+                Err(Issue::Untranslatable(
+                    Untranslatable::SetterChangeOffDiagonal
+                )),
+                "setter {setter}"
+            );
+        }
+    }
+
     /// Their attack blocked (`/`) with our point by nobody (`$$&`), as
     /// files scouted without blocks write it: the block is optional
     /// (TODO/001, §4), their attack blocked is their error (`OE`), as the
@@ -858,36 +913,90 @@ PP;3;L;O;Pallonetto alzatore;;;;;";
         );
     }
 
-    /// The set of each attack of ours, from its combination as the file
-    /// defines it (the quick of the middle blockers by its code), or from
-    /// the tempo and zone of the attack when the file doesn't define it;
-    /// none for the setter tipping, a quick of another code, an attack
-    /// telling nothing.
+    /// The set of our attacks (023 B, decisions 7, 10-14): every
+    /// combination DataVolley comes with in Italian by its code, the
+    /// quick of the middle blockers by its code; the others by their tempo
+    /// and zone, the ones of the table or, not defined, the attack's.
     #[test]
     fn the_set_of_our_attacks() {
         use SetTypeEnum::*;
         let attacks = [
+            // the quick of the middle blockers
             ("*03AQ#X1~35", Some(One)),
             ("*03AQ#X2~25", Some(Two)),
             ("*03AQ#X7~45", Some(Seven)),
-            ("*03AQ#XC~35", Some(C)),
+            ("*03AQ#XM~35", Some(C)),
+            ("*03AQ#XC~35", Some(DoubleC)),
             ("*03AQ#XD~35", Some(DoubleC)),
-            ("*03AQ#XM~35", None),
+            ("*03AQ#XF~25", Some(Fast)),
+            ("*03AQ#XS~25", Some(Fast)),
+            ("*03AQ#CD~25", Some(Fast)),
+            ("*03AQ#CB~25", Some(Fast)),
             ("*03AQ#CF~25", Some(Fast)),
-            ("*02AT#X5~45", Some(Five)),
-            ("*04AT#X6~25", Some(Six)),
+            ("*03AQ#XG~35", None),
+            ("*03AQ#XO~25", None),
+            // half: 5 in 4, 9 in 3 from the right, 6 in 2, the pipe
+            ("*02AM#X9~45", Some(Five)),
+            ("*02AM#XT~35", Some(Nine)),
+            ("*04AM#X3~35", None),
+            ("*04AM#X4~25", Some(Six)),
+            ("*04AM#XQ~25", Some(Six)),
+            ("*02AM#XB~85", Some(Pipe)),
+            ("*02AM#XP~85", Some(Pipe)),
+            ("*02AM#XR~85", Some(Pipe)),
+            // tense: the quick of the wings, 8 from 9
+            ("*02AT#X5~45", Some(Quick)),
+            ("*04AT#X6~25", Some(Quick)),
             ("*04AT#X8~95", Some(Eight)),
             ("*02AT#X0~75", None),
-            ("*02AM#XP~85", Some(Pipe)),
-            ("*02AM#XT~35", Some(Quick)),
+            // super, from everywhere
             ("*02AU#C5~45", Some(Super)),
+            ("*04AU#C6~25", Some(Super)),
+            ("*04AU#C8~95", Some(Super)),
+            ("*02AU#C0~75", Some(Super)),
+            // high, from everywhere
             ("*02AH#V5~45", Some(High)),
+            ("*04AH#V6~25", Some(High)),
+            ("*04AH#V8~95", Some(High)),
+            ("*02AH#V0~75", Some(High)),
+            ("*02AH#VB~85", Some(High)),
             ("*02AH#VP~85", Some(High)),
-            ("*01AO#PP~35", None),
+            ("*02AH#VR~85", Some(High)),
+            ("*02AO#V3~35", Some(High)),
+            // the attacks with no set
+            ("*01AO#PP~35", Some(SetterDump)),
+            ("*02AO#P2~35", Some(SecondTouch)),
+            ("*02AO#PR~35", Some(Overpass)),
             // not defined: the tempo and zone of the attack
-            ("*02AT#ZZ~45", Some(Five)),
-            ("*02AH#~~~45", Some(High)),
+            ("*02AH#ZZ~45", Some(High)),
+            ("*02AH#~~~95", Some(High)),
+            ("*02AU#ZZ~45", Some(Super)),
+            ("*02AU#ZZ~85", Some(Super)),
+            ("*02AT#ZZ~45", Some(Quick)),
+            ("*04AT#ZZ~25", Some(Quick)),
+            ("*04AT#ZZ~95", Some(Eight)),
+            ("*02AT#ZZ~85", Some(Pipe)),
+            ("*02AT#ZZ~35", None),
+            ("*02AT#ZZ~75", None),
+            ("*02AM#ZZ~45", Some(Five)),
+            ("*04AM#ZZ~25", Some(Six)),
+            ("*02AM#ZZ~85", Some(Pipe)),
+            // in 3 the side of the table tells: not defined, none
+            ("*02AM#ZZ~35", None),
+            ("*02AM#ZZ~75", None),
+            ("*02AM#ZZ~95", None),
+            ("*03AN#ZZ~25", Some(Fast)),
+            ("*03AN#~~~35", Some(Fast)),
+            // a quick or another attack with a code not of DataVolley
+            ("*03AQ#ZZ~35", None),
+            ("*03AQ#~~~35", None),
+            ("*01AO#ZZ~35", None),
+            ("*01AO#", None),
+            // the tempo of the table, not the attack's
+            ("*02AH#X5~45", Some(Quick)),
+            // nothing told
             ("*02AT#", None),
+            ("*02AM#", None),
         ];
         for (attack, expected) in attacks {
             let mut file = File::new();
@@ -899,6 +1008,215 @@ PP;3;L;O;Pallonetto alzatore;;;;;";
                 .and_then(|e| e.technique);
             assert_eq!(technique, expected.map(TechniqueEnum::Set), "{attack}");
         }
+    }
+
+    /// The setter call on our set right before our attack, on the attack
+    /// (023 B, decisions 3, 5, 11, 12): the calls DataVolley comes with;
+    /// none for a call of a club, a set telling none, an attack with no
+    /// set of ours right before it.
+    #[test]
+    fn the_call_of_our_setter_on_the_attack() {
+        use crate::shapes::attack::SetterCallEnum::{self, NoQuick, Quick};
+        use SetTypeEnum::*;
+        let quick = |set: SetTypeEnum| Some(Quick(set));
+        let rallies: Vec<(Vec<&str>, Option<SetterCallEnum>)> = vec![
+            (
+                vec!["a11SM+", "*07RM+", "*01EQ+K1F", "*03AQ#X1~35"],
+                quick(One),
+            ),
+            (
+                vec!["a11SM+", "*07RM+", "*01EQ+KCF", "*03AQ#XM~35"],
+                quick(C),
+            ),
+            (
+                vec!["a11SM+", "*07RM+", "*01EQ+KPF", "*03AQ#XC~35"],
+                quick(DoubleC),
+            ),
+            (
+                vec!["a11SM+", "*07RM+", "*01EQ+K7F", "*03AQ#X7~45"],
+                quick(Seven),
+            ),
+            (
+                vec!["a11SM+", "*07RM+", "*01EQ+K2B", "*03AQ#X2~25"],
+                quick(Two),
+            ),
+            (
+                vec!["a11SM+", "*07RM+", "*01EQ+KMB", "*03AQ#XS~25"],
+                quick(B),
+            ),
+            (
+                vec!["a11SM+", "*07RM+", "*01EH+KEF", "*02AH#V5~45"],
+                Some(NoQuick),
+            ),
+            // the call told, another set attacked: the call stays
+            (
+                vec!["a11SM+", "*07RM+", "*01EQ+K1F", "*02AT#X5~45"],
+                quick(One),
+            ),
+            // the calls of a club, a set telling none
+            (vec!["a11SM+", "*07RM+", "*01EQ+KFF", "*02AT#X5~45"], None),
+            (vec!["a11SM+", "*07RM+", "*01EQ+KKF", "*02AT#X5~45"], None),
+            (vec!["a11SM+", "*07RM+", "*01EQ+KOF", "*02AT#X5~45"], None),
+            (vec!["a11SM+", "*07RM+", "*01EQ+", "*02AT#X5~45"], None),
+            // no set of ours right before
+            (vec!["a11SM+", "*07RM+", "*02AT#X5~45"], None),
+        ];
+        for (touches, expected) in rallies {
+            let mut file = File::new();
+            file.rally(&touches, true);
+            let (events, _) = translated_events(&file.finished()).expect("expected the set");
+            let attack = events
+                .iter()
+                .find(|e| e.event_type == A)
+                .expect("an attack");
+            assert_eq!(attack.attack.call, expected, "{touches:?}");
+        }
+        // the call of the first attack of the rally, not of the second one
+        let mut file = File::new();
+        file.rally(
+            &[
+                "a11SM+",
+                "*07RM+",
+                "*01EQ+K1F",
+                "*03AQ!X1~35",
+                "a12BQ!",
+                "*05DH+",
+                "*02AH#V5~45",
+            ],
+            true,
+        );
+        let (events, _) = translated_events(&file.finished()).expect("expected the set");
+        let calls: Vec<_> = events
+            .iter()
+            .filter(|e| e.event_type == A)
+            .map(|e| e.attack.call)
+            .collect();
+        assert_eq!(calls, vec![quick(One), None]);
+    }
+
+    /// Where our attack started from and how it was hit (023 C, D): the
+    /// zone of the attack, not of its combination (4, 3, 2, 7, 8, 9; none
+    /// from 1, 5, 6 or not told), the hit `H` hard, `P` soft, `T` tip
+    /// (none for another letter or not told).
+    #[test]
+    fn the_start_zone_and_the_hit_of_our_attacks() {
+        use crate::shapes::attack::{AttackHitEnum, AttackZoneEnum};
+        let attacks = [
+            (
+                "*02AT#X5~45~H",
+                Some(AttackZoneEnum::Four),
+                Some(AttackHitEnum::Hard),
+            ),
+            (
+                "*03AQ#X1~35~P",
+                Some(AttackZoneEnum::Three),
+                Some(AttackHitEnum::Soft),
+            ),
+            (
+                "*04AT#X6~25~T",
+                Some(AttackZoneEnum::Two),
+                Some(AttackHitEnum::Tip),
+            ),
+            ("*02AH#V0~75", Some(AttackZoneEnum::Seven), None),
+            (
+                "*02AM#XP~85~H2",
+                Some(AttackZoneEnum::Eight),
+                Some(AttackHitEnum::Hard),
+            ),
+            (
+                "*04AT#X8~95AT",
+                Some(AttackZoneEnum::Nine),
+                Some(AttackHitEnum::Tip),
+            ),
+            // the zone of the attack, not the one of its combination
+            (
+                "*02AT#X5~35~H",
+                Some(AttackZoneEnum::Three),
+                Some(AttackHitEnum::Hard),
+            ),
+            // zones an attack doesn't start from, not told
+            ("*02AH#V5~15~H", None, Some(AttackHitEnum::Hard)),
+            ("*02AH#V5~55", None, None),
+            ("*02AH#V5~65", None, None),
+            ("*02AH#V5", None, None),
+            ("*02AH#", None, None),
+            // a hit DataVolley doesn't tell
+            ("*02AH#V5~45~X", Some(AttackZoneEnum::Four), None),
+            // the quick sets of the middle blockers: from 3, wherever the
+            // file says (023 C, decision 8)
+            (
+                "*03AQ#X7~45~H",
+                Some(AttackZoneEnum::Three),
+                Some(AttackHitEnum::Hard),
+            ),
+            (
+                "*03AQ#X2~25~P",
+                Some(AttackZoneEnum::Three),
+                Some(AttackHitEnum::Soft),
+            ),
+            ("*03AQ#XC~25", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#XD~45", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#XM~45", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#XF~25", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#XS~25", Some(AttackZoneEnum::Three), None),
+            ("*03AN#~~~25", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#X1", Some(AttackZoneEnum::Three), None),
+            // a quick of the wings: the zone of the file
+            ("*02AT#X9~25", Some(AttackZoneEnum::Two), None),
+        ];
+        for (attack, zone, hit) in attacks {
+            let mut file = File::new();
+            file.rally(&["a11SM+", "*07RM+", attack], true);
+            let (events, _) = translated_events(&file.finished()).expect("expected the set");
+            let event = events
+                .iter()
+                .find(|e| e.event_type == A)
+                .expect("the attack");
+            assert_eq!(
+                (event.attack.start_zone, event.attack.hit),
+                (zone, hit),
+                "{attack}"
+            );
+        }
+    }
+
+    /// Only our attacks tell the details: our reception, set, block and
+    /// dig none, whatever their line says; our block of no attack told as
+    /// an attack none either.
+    #[test]
+    fn only_our_attacks_have_details() {
+        let mut file = File::new();
+        file.rally(
+            &[
+                "a11SM+~~~16~H",
+                "*07RM+~~~16~H",
+                "*01EQ+K1F",
+                "*03AQ!X1~35~H",
+                "a12BQ!",
+                "*05DH+~~~47~H",
+                "*02AH#V5~45~T",
+            ],
+            true,
+        );
+        let (events, _) = translated_events(&file.finished()).expect("expected the set");
+        assert!(events.iter().any(|e| e.event_type == D));
+        for event in events.iter().filter(|e| e.event_type != A) {
+            assert!(event.attack.is_empty(), "{event:?}");
+        }
+        let attacks: Vec<_> = events.iter().filter(|e| e.event_type == A).collect();
+        assert_eq!(attacks.len(), 2);
+        assert!(attacks.iter().all(|e| !e.attack.is_empty()));
+        // our block of their reception coming over, told as our attack
+        let mut file = File::new();
+        file.their_serve_error();
+        let serve = format!("{}SM/", file.server());
+        file.rally(&[&serve, "a11RM/", "*03BH#~~~~3~H"], true);
+        let (events, _) = translated_events(&file.finished()).expect("expected the set");
+        let told = events
+            .iter()
+            .find(|e| e.event_type == A)
+            .expect("the block told as an attack");
+        assert!(told.attack.is_empty(), "{told:?}");
     }
 
     /// Our digs with where we dug their attack: the cell (from 4 to 1C),

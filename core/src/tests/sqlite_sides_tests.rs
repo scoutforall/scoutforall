@@ -179,6 +179,7 @@ mod tests {
                                 target_player: None,
                                 technique: None,
                                 flags: EventFlags::default(),
+                                attack: Default::default(),
                             },
                             deleted: false,
                         },
@@ -347,6 +348,7 @@ mod tests {
             target_player: None,
             technique: None,
             flags: EventFlags::default(),
+            attack: Default::default(),
         };
         p.set_writer.append_event(&m, 1, &attack).await.unwrap();
         assert_eq!(
@@ -462,6 +464,7 @@ mod tests {
             target_player: None,
             technique: None,
             flags: EventFlags::default(),
+            attack: Default::default(),
         };
         p.set_writer.append_event(&m, 1, &serve).await.unwrap();
         assert_eq!(
@@ -661,6 +664,7 @@ mod tests {
                 target_player: None,
                 technique: None,
                 flags: EventFlags::default(),
+                attack: Default::default(),
             },
         )
     }
@@ -939,10 +943,106 @@ mod tests {
             .player_choices()
             .iter()
             .map(|c| c.id)
-            .find(|id| !theirs.available_set_types(id).is_empty())
+            .find(|id| !theirs.available_set_types(id, None).is_empty())
             .unwrap();
         session.choose_player(attacker).await.unwrap();
         assert!(!session.available_techniques().is_empty());
+    }
+
+    /// Scouting both sides, their dig `/` sends the ball back: our next
+    /// attack is proposed as the ball coming back (023 G), whoever attacks;
+    /// after a dig of ours it isn't.
+    #[tokio::test]
+    async fn after_their_dig_back_the_ball_coming_back_is_proposed() {
+        use crate::shapes::technique::{SetTypeEnum, TechniqueEnum};
+        let p = Sqlite::new();
+        let (_, team_b, m, start_a, start_b) = on_both_sides(&p).await;
+        let side = |s: &SetEntry| crate::set_start::SideInput {
+            positions: s.initial_positions,
+            setter: s.setter,
+            libero: s.libero,
+            fallback_libero: None,
+        };
+        let input = crate::set_start::SetStartInput {
+            set_number: 1,
+            serving_team: TeamSideEnum::Us,
+            positions: start_a.initial_positions,
+            setter: start_a.setter,
+            libero: start_a.libero,
+            fallback_libero: None,
+            opponent: Some(side(&start_b)),
+        };
+        let writer: std::sync::Arc<dyn SetWriter + Send + Sync> =
+            std::sync::Arc::new(crate::providers::sqlite::sets::SqliteSetWriter::new(
+                p.db.clone(),
+                crate::localization::Language::default(),
+            ));
+        let mut session = crate::set_start::start(
+            m.clone(),
+            input,
+            writer,
+            Some(team_b.clone()),
+            crate::tests::clock::utc_now(),
+        )
+        .await
+        .unwrap();
+        let first_player =
+            |session: &crate::scouting::ScoutingSession| session.player_choices()[0].id;
+        // the attackers of A with a set to choose, the setter included
+        let attackers = |session: &crate::scouting::ScoutingSession| -> Vec<Uuid> {
+            let ours = session.snapshot_of(Side::A).unwrap();
+            session
+                .player_choices()
+                .iter()
+                .map(|c| c.id)
+                .filter(|id| !ours.available_set_types(id, None).is_empty())
+                .collect()
+        };
+        session.choose_event_of(Side::A, S).await.unwrap();
+        session.choose_eval(Positive).await.unwrap();
+        session.choose_event_of(Side::B, P).await.unwrap();
+        let receiver = first_player(&session);
+        session.choose_player(receiver).await.unwrap();
+        session.choose_eval(Negative).await.unwrap();
+        session.choose_event_of(Side::B, A).await.unwrap();
+        let attacker = first_player(&session);
+        session.choose_player(attacker).await.unwrap();
+        session.choose_eval(Negative).await.unwrap();
+        session.choose_event_of(Side::A, D).await.unwrap();
+        let digger = first_player(&session);
+        session.choose_player(digger).await.unwrap();
+        session.choose_eval(Positive).await.unwrap();
+        // after our dig: a set, not the ball coming back
+        session.choose_event_of(Side::A, A).await.unwrap();
+        let hitters = attackers(&session);
+        assert!(hitters.len() >= 4, "{hitters:?}");
+        session.choose_player(hitters[0]).await.unwrap();
+        assert_ne!(
+            session.technique(),
+            Some(TechniqueEnum::Set(SetTypeEnum::Overpass))
+        );
+        session.choose_eval(Positive).await.unwrap();
+        // their dig comes straight back
+        session.choose_event_of(Side::B, D).await.unwrap();
+        let digger = first_player(&session);
+        session.choose_player(digger).await.unwrap();
+        session.choose_eval(Over).await.unwrap();
+        session.choose_event_of(Side::A, A).await.unwrap();
+        let hitters = attackers(&session);
+        assert!(hitters.len() >= 4, "{hitters:?}");
+        for hitter in hitters {
+            session.choose_player(hitter).await.unwrap();
+            assert_eq!(
+                session.technique(),
+                Some(TechniqueEnum::Set(SetTypeEnum::Overpass)),
+                "{hitter}"
+            );
+            // back to the choice of the attacker
+            session.undo().await.unwrap();
+            if session.step() == crate::scouting::ScoutingStep::Event {
+                session.choose_event_of(Side::A, A).await.unwrap();
+            }
+        }
     }
 
     /// B serving, its point lost without a cause (`PL`): A scores and
@@ -1556,6 +1656,7 @@ mod tests {
                 target_player: target.then_some(bench),
                 technique: None,
                 flags: EventFlags::default(),
+                attack: Default::default(),
             },
             deleted,
         };

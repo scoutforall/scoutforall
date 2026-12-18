@@ -8,7 +8,7 @@ use std::{
 };
 
 /// Where the time of the tests starts: noon (UTC) of Thursday 26 November
-/// 2026, the same day in every zone the tests run in (`scripts/test.sh`).
+/// 2026, the same day in every zone the tests run in (`scripts/dev/test.sh`).
 pub(crate) fn start() -> DateTime<Utc> {
     NaiveDate::from_ymd_opt(2026, 11, 26)
         .and_then(|day| day.and_hms_opt(12, 0, 0))

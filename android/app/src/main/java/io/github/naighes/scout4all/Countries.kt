@@ -148,13 +148,12 @@ fun CountryDialog(
                                 .clickable { onPick(country) }
                                 .semantics { selected = chosen },
                             leadingContent = { Text(flag(country.value), Modifier.semantics { contentDescription = "" }) },
-                            headlineContent = { Text(country.name) },
                             trailingContent = if (chosen) {
                                 { Icon(Icons.Filled.Check, contentDescription = null) }
                             } else {
                                 null
                             },
-                        )
+                        ) { Text(country.name) }
                     }
                 }
             }

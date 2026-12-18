@@ -25,13 +25,14 @@ mod tests {
         },
         rally::project,
         shapes::{
+            attack::{AttackDetails, AttackHitEnum, AttackZoneEnum, SetterCallEnum},
             enums::{EventTypeEnum, LanguageEnum, RoleEnum, TeamSideEnum},
             r#match::MatchEntry,
             player::PlayerEntry,
             set::SetEntry,
             snapshot::EventEntry,
             team::TeamEntry,
-            technique::{ServeTypeEnum, TechniqueEnum},
+            technique::{ServeTypeEnum, SetTypeEnum, TechniqueEnum},
         },
         storage::{fs::FsStore, layout},
         tests::{
@@ -106,13 +107,24 @@ mod tests {
         .unwrap()
     }
 
-    /// The touches of the fuzz, the serves with their type.
+    /// The touches of the fuzz, the serves with their type, the attacks
+    /// with their start zone, call and hit.
     fn typed(touches: Vec<(Side, EventEntry)>) -> Vec<(Side, EventEntry)> {
         touches
             .into_iter()
             .map(|(side, mut e)| {
-                if e.event_type == EventTypeEnum::S {
-                    e.technique = Some(TechniqueEnum::Serve(ServeTypeEnum::ALL[0]));
+                match e.event_type {
+                    EventTypeEnum::S => {
+                        e.technique = Some(TechniqueEnum::Serve(ServeTypeEnum::ALL[0]));
+                    }
+                    EventTypeEnum::A => {
+                        e.attack = AttackDetails {
+                            start_zone: Some(AttackZoneEnum::Four),
+                            call: Some(SetterCallEnum::Quick(SetTypeEnum::DoubleC)),
+                            hit: Some(AttackHitEnum::Tip),
+                        };
+                    }
+                    _ => {}
                 }
                 (side, e)
             })

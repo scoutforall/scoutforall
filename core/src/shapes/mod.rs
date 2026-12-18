@@ -1,3 +1,4 @@
+pub mod attack;
 pub mod country;
 mod country_names;
 pub mod court_zone;
@@ -9,6 +10,7 @@ pub mod r#match;
 pub mod player;
 pub mod refusal;
 pub mod set;
+pub mod set_uses;
 pub mod snapshot;
 pub mod stats;
 pub mod team;

@@ -17,7 +17,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.core.view.ViewCompat
@@ -33,7 +33,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /** The captures of the phone for the site, beyond the ones of the Play
- * listing (`scripts/generate_phone_screenshots.py --site`): each test on the
+ * listing (`scripts/media/generate_phone_screenshots.py --site`): each test on the
  * data the script pushed for it, the screens reached by what they read.
  *
  * - [training]: the example matches with their training plan, the month of

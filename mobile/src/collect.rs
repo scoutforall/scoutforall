@@ -302,7 +302,7 @@ mod tests {
         app.clone()
             .video_review(team.into(), m.into(), MatchSide::A, None)
             .unwrap()
-            .add_files(files, 0)
+            .add_files(files, 0, None)
             .unwrap();
     }
 

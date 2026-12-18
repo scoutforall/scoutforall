@@ -15,15 +15,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: install, build and upload site
-        uses: withastro/action@v3
+        uses: withastro/action@v6
         env:
           # reads the latest release (web/src/lib/release.js)
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           path: ./web
-          node-version: 22
+          node-version: 26
           package-manager: npm
   deploy:
     needs: build
@@ -34,4 +34,4 @@ jobs:
     steps:
       - name: deploy to github pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

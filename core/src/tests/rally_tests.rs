@@ -43,6 +43,7 @@ mod tests {
                 target_player: None,
                 technique: None,
                 flags: EventFlags::default(),
+                attack: Default::default(),
             },
         )
     }

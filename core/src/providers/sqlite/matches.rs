@@ -28,11 +28,14 @@ use crate::{
         },
     },
     shapes::{
+        enums::EventTypeEnum,
         listed::{Listed, Unreadable},
         r#match::{
             MatchEntry, MatchSource, MatchStatus, MatchSummary, PlayedMatch, ScoutedSummary,
         },
+        set_uses::SetTypeCounts,
         team::TeamEntry,
+        technique::TechniqueEnum,
     },
 };
 use async_trait::async_trait;
@@ -394,6 +397,60 @@ impl SqliteMatchReader {
             .filter_map(Result::ok)
             .chain(as_b)
             .collect())
+    }
+
+    /// How many times `team` attacked with each set in its matches started
+    /// before `match_id` (see `SetTypeUses`): as A, and as B where both
+    /// sides are scouted; the removed matches, sets and events left out,
+    /// and a set of a later version.
+    pub fn set_types_before(&self, team: Uuid, match_id: &str) -> Result<SetTypeCounts, AppError> {
+        self.db.read(|tx| {
+            let Some(start) = tx
+                .query_row("SELECT start FROM matches WHERE id = ?1", [match_id], |r| {
+                    r.get::<_, Sql<DateTime<FixedOffset>>>(0)
+                })
+                .optional()
+                .map_err(sqlite)?
+            else {
+                return Ok(SetTypeCounts::new());
+            };
+            let rows: Vec<(DateTime<FixedOffset>, String, u32)> = tx
+                .prepare(
+                    "SELECT m.start, e.technique, COUNT(*)
+                     FROM matches m JOIN events e ON e.match_id = m.id
+                     JOIN sets s ON s.match_id = e.match_id AND s.number = e.set_number
+                     WHERE m.deleted = 0 AND m.id <> ?2 AND s.deleted = 0 AND e.deleted = 0
+                       AND e.event_type = ?3 AND e.technique IS NOT NULL
+                       AND ((m.team_a = ?1 AND e.side = 'a')
+                            OR (m.team_b = ?1 AND m.scouting = 'both' AND e.side = 'b'))
+                     GROUP BY m.id, e.technique",
+                )
+                .and_then(|mut statement| {
+                    statement
+                        .query_map(params![Sql(team), match_id, EventTypeEnum::A], |r| {
+                            Ok((
+                                r.get::<_, Sql<DateTime<FixedOffset>>>(0)?.0,
+                                r.get(1)?,
+                                r.get(2)?,
+                            ))
+                        })?
+                        .collect::<Result<_, _>>()
+                })
+                .map_err(sqlite)?;
+            Ok(rows
+                .into_iter()
+                .filter(|(at, ..)| *at < start.0)
+                .filter_map(|(_, code, count)| {
+                    match TechniqueEnum::parse(EventTypeEnum::A, &code) {
+                        Ok(TechniqueEnum::Set(set)) => Some((set, count)),
+                        _ => None,
+                    }
+                })
+                .fold(SetTypeCounts::new(), |mut counts, (set, count)| {
+                    *counts.entry(set).or_default() += count;
+                    counts
+                }))
+        })
     }
 
     /// The match in which `team` is B, as B sees it: team A, and whether

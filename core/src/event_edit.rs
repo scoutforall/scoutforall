@@ -4,6 +4,7 @@
 //! did (see `SetEntry::with_event`).
 use crate::errors::{AppError, MatchError};
 use crate::localization::Labels;
+use crate::shapes::attack::AttackDetails;
 use crate::shapes::enums::{EvalEnum, EventTypeEnum};
 use crate::shapes::set::SetEntry;
 use crate::shapes::snapshot::{EventEntry, Snapshot};
@@ -123,7 +124,7 @@ impl Draft {
         let techniques: Vec<TechniqueEnum> = match (event_type, self.event.player) {
             (EventTypeEnum::A, Some(attacker)) => self
                 .before
-                .available_set_types(&attacker)
+                .available_set_types(&attacker, self.event.attack.start_zone)
                 .into_iter()
                 .map(TechniqueEnum::Set)
                 .collect(),
@@ -140,7 +141,7 @@ impl Draft {
 
     /// The event as `event_type` with `eval`: the technique kept when the
     /// type allows it; where a serve went and started from, if it stays a
-    /// serve.
+    /// serve; the details of an attack, if it stays an attack.
     pub(crate) fn retyped(&self, event_type: EventTypeEnum, eval: Option<EvalEnum>) -> EventEntry {
         let techniques = self.techniques_of(event_type);
         let serving = event_type == EventTypeEnum::S;
@@ -154,6 +155,9 @@ impl Draft {
             .flags
             .with_target(event.flags.target().filter(|_| serving))
             .with_serve_start(event.flags.serve_start().filter(|_| serving));
+        if !event.attack.fits(event_type) {
+            event.attack = AttackDetails::default();
+        }
         event
     }
 

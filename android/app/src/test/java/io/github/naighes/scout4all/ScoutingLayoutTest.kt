@@ -2,7 +2,7 @@ package io.github.naighes.scout4all
 
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -107,6 +107,40 @@ class ScoutingLayoutTest(private val screen: Size) {
         touch("8")
         rule.waitForText("hole")
         assertFits("theAttackEvaluation")
+    }
+
+    /** Our attack by a wing: where it starts from on the line of the
+     * title, the sets and how many blocked over the evaluations, all
+     * without a scroll. */
+    @Test
+    fun theWingAttackEvaluation() {
+        scout()
+        touch("+")
+        // Paola Egonu, opposite, in the front row
+        touch("18")
+        touch("attack")
+        rule.waitForText("hole")
+        assertFits("theWingAttackEvaluation")
+    }
+
+    /** Our attack by a middle blocker: eleven sets, as many as fit at
+     * 48dp, the others behind "…" (023, decision 16); and the menu of
+     * those. */
+    @Test
+    fun theMiddleAttackEvaluation() {
+        scout()
+        touch("+")
+        // Sarah Fahr, middle blocker, in the front row
+        touch("17")
+        touch("attack")
+        rule.waitForText("hole")
+        assertFits("theMiddleAttackEvaluation")
+        // where they don't all fit
+        if (rule.onAllNodes(hasText("…") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
+            touch("…")
+            rule.waitForText("P2", substring = true)
+            rule.shot("scouting-theMiddleAttackSets-$screen")
+        }
     }
 
     /** Our block: the zones at the net, how many blocked. */

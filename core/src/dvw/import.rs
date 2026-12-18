@@ -1075,6 +1075,7 @@ fn untranslatable(what: &Untranslatable, labels: &Labels) -> String {
     match what {
         SubstitutionInRally => labels.dvw_substitution_in_rally.to_string(),
         SetterChangeInRally => labels.dvw_setter_change_in_rally.to_string(),
+        SetterChangeOffDiagonal => labels.dvw_setter_change_off_diagonal.to_string(),
         TheirTouchAfterTheEnd => labels.dvw_their_touch_after_end.to_string(),
         OurTouchAfterTheEnd => labels.dvw_our_touch_after_end.to_string(),
         PointWithoutCause => labels.dvw_point_without_cause.to_string(),
