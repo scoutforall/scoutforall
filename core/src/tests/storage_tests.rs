@@ -119,6 +119,15 @@ mod tests {
         blobs_and_folders(&MemoryStore::new()).await;
     }
 
+    /// The hidden files of writes left in `folder`.
+    fn temps(folder: &std::path::Path) -> Vec<String> {
+        std::fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with('.') && name.ends_with(".tmp"))
+            .collect()
+    }
+
     /// A write goes to a hidden file first, then in place of the old one:
     /// stopped halfway, the old one is still there, whole; what's left of
     /// it is never data.
@@ -126,25 +135,86 @@ mod tests {
     async fn a_write_stopped_halfway_leaves_the_old_file() {
         let dir = TempDir::new().unwrap();
         let store = FsStore::new(dir.path());
+        let folder = dir.path().join("a");
         store.write("a/b.json", b"old").await.unwrap();
-        assert!(!dir.path().join("a/.b.json.tmp").exists());
-        // a write stopped halfway: the new file never took the place of
-        // the old one
-        std::fs::write(dir.path().join("a/.b.json.tmp"), b"ne").unwrap();
-        std::fs::write(dir.path().join("a/.DS_Store"), b"").unwrap();
+        assert_eq!(temps(&folder), Vec::<String>::new());
+        // writes stopped halfway (the first name: of the versions up to
+        // 1.6): the new file never took the place of the old one
+        std::fs::write(folder.join(".b.json.tmp"), b"ne").unwrap();
+        std::fs::write(folder.join(".b.json.1.0.tmp"), b"ne").unwrap();
+        std::fs::write(folder.join(".DS_Store"), b"").unwrap();
         assert_eq!(store.read("a/b.json").await.unwrap(), Some(b"old".to_vec()));
         assert_eq!(
             store.list("a").await.unwrap(),
             vec![StoreEntry::Blob("b.json".into())]
         );
-        // the next write goes over it
+        // the next write goes on all the same
         store.write("a/b.json", b"new").await.unwrap();
         assert_eq!(store.read("a/b.json").await.unwrap(), Some(b"new".to_vec()));
-        assert!(!dir.path().join("a/.b.json.tmp").exists());
-        // the new file can't be written: the old one stays
-        std::fs::create_dir(dir.path().join("a/.b.json.tmp")).unwrap();
-        assert!(store.write("a/b.json", b"newer").await.is_err());
-        assert_eq!(store.read("a/b.json").await.unwrap(), Some(b"new".to_vec()));
+        assert_eq!(temps(&folder).len(), 2);
+        // the new file can't be written: the old one stays, nothing beside
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for name in temps(&folder) {
+                std::fs::remove_file(folder.join(name)).unwrap();
+            }
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let refused = store.write("a/b.json", b"newer").await;
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(refused.is_err());
+            assert_eq!(store.read("a/b.json").await.unwrap(), Some(b"new".to_vec()));
+            assert_eq!(temps(&folder), Vec::<String>::new());
+        }
+    }
+
+    /// Writes of the same file at once (threads, or two apps on the same
+    /// folder): who reads finds one of them whole, never half of one, and
+    /// none leaves its hidden file. On Unix: Windows may refuse to replace
+    /// a file being read (the write fails, the old file stays whole).
+    #[cfg(unix)]
+    #[test]
+    fn writes_at_once_are_read_whole() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().to_path_buf();
+        let contents: Vec<Vec<u8>> = (0..4u8).map(|n| vec![b'a' + n; 256 * 1024]).collect();
+        let runtime = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        };
+        runtime()
+            .block_on(FsStore::new(&root).write("config.json", &contents[0]))
+            .unwrap();
+        let writers: Vec<_> = contents
+            .iter()
+            .cloned()
+            .map(|content| {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    let store = FsStore::new(&root);
+                    let runtime = runtime();
+                    for _ in 0..40 {
+                        runtime
+                            .block_on(store.write("config.json", &content))
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        let store = FsStore::new(&root);
+        let reader = runtime();
+        while writers.iter().any(|w| !w.is_finished()) {
+            let read = reader.block_on(store.read("config.json")).unwrap().unwrap();
+            assert!(
+                contents.contains(&read),
+                "half a file: {} bytes",
+                read.len()
+            );
+        }
+        writers.into_iter().for_each(|w| w.join().unwrap());
+        assert_eq!(temps(&root), Vec::<String>::new());
     }
 
     /// A key can't reach out of the folder of the data.
