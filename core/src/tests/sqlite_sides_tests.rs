@@ -943,7 +943,7 @@ mod tests {
             .player_choices()
             .iter()
             .map(|c| c.id)
-            .find(|id| !theirs.available_set_types(id).is_empty())
+            .find(|id| !theirs.available_set_types(id, None).is_empty())
             .unwrap();
         session.choose_player(attacker).await.unwrap();
         assert!(!session.available_techniques().is_empty());
@@ -995,7 +995,7 @@ mod tests {
                 .player_choices()
                 .iter()
                 .map(|c| c.id)
-                .filter(|id| !ours.available_set_types(id).is_empty())
+                .filter(|id| !ours.available_set_types(id, None).is_empty())
                 .collect()
         };
         session.choose_event_of(Side::A, S).await.unwrap();

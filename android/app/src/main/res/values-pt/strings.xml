@@ -841,4 +841,6 @@
     <string name="include_contacts">Incluir contatos (email, telefone, local de nascimento)</string>
     <string name="include_matches">Incluir partidas</string>
     <string name="include_matches_note">O arquivo inclui as partidas, com os dados das equipes adversárias e o seu scout sobre elas.</string>
+    <string name="attack_start_zone">Zona de partida do ataque</string>
+    <string name="attack_start_zone_from">de %1$s</string>
 </resources>

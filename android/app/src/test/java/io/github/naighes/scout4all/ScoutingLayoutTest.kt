@@ -109,6 +109,20 @@ class ScoutingLayoutTest(private val screen: Size) {
         assertFits("theAttackEvaluation")
     }
 
+    /** Our attack by a wing: where it starts from on the line of the
+     * title, the sets and how many blocked over the evaluations, all
+     * without a scroll. */
+    @Test
+    fun theWingAttackEvaluation() {
+        scout()
+        touch("+")
+        // Paola Egonu, opposite, in the front row
+        touch("18")
+        touch("attack")
+        rule.waitForText("hole")
+        assertFits("theWingAttackEvaluation")
+    }
+
     /** Our block: the zones at the net, how many blocked. */
     @Test
     fun theBlockEvaluation() {

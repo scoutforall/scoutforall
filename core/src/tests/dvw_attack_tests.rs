@@ -228,7 +228,7 @@ mod tests {
         if let Some(call) = told {
             *checked.calls.entry(call).or_default() += 1;
         }
-        let zone = expected_zone(code);
+        let zone = expected_zone(code, set);
         assert_eq!(
             event.attack.start_zone.map(|z| z.number()),
             zone,
@@ -287,8 +287,9 @@ mod tests {
                     if let Some(set) = told {
                         *checked.sets.entry(set).or_default() += 1;
                     }
-                    let details = attack_details(skill, None);
-                    let zone = expected_zone(code);
+                    let set_told = set_type(skill, &file.attack_combinations);
+                    let details = attack_details(skill, None, set_told);
+                    let zone = expected_zone(code, set);
                     assert_eq!(
                         details.start_zone.map(|z| z.number()),
                         zone,
@@ -315,8 +316,15 @@ mod tests {
         checked
     }
 
-    /// The zone an attack starts from, by the line: 4, 3, 2, 7, 8, 9.
-    fn expected_zone(code: &str) -> Option<u8> {
+    /// The zone an attack starts from, by the line: 4, 3, 2, 7, 8, 9; 3
+    /// for a quick set of the middle blockers (023 C, decision 8).
+    fn expected_zone(code: &str, set: Option<&str>) -> Option<u8> {
+        if matches!(
+            set,
+            Some("1" | "2" | "3" | "4" | "C" | "CC" | "B" | "7" | "F")
+        ) {
+            return Some(3);
+        }
         at(code, 9)
             .and_then(|z| z.to_digit(10))
             .and_then(|z| u8::try_from(z).ok())

@@ -2,6 +2,7 @@ use crate::{
     errors::{AppError, IOError},
     localization::Labels,
     shapes::{
+        attack::AttackZoneEnum,
         enums::{EvalEnum, EventTypeEnum, RoleEnum, WithDesc},
         snapshot::EventEntry,
     },
@@ -98,75 +99,126 @@ impl SetTypeEnum {
             SetTypeEnum::SetterDump | SetTypeEnum::SecondTouch | SetTypeEnum::Overpass
         )
     }
-
     /// The sets an attacker can receive, told by their role and row, then
-    /// the attacks with no set: the setter has only their second touch and
-    /// the ball coming back, the others another's second touch and the
-    /// ball coming back, the libero none.
+    /// the attacks with no set (see [`SetTypeEnum::available_from`], the
+    /// wings from the zone their role and row tell).
     pub fn available(role: RoleEnum, back_row: bool) -> Vec<SetTypeEnum> {
+        Self::available_from(role, back_row, None)
+    }
+
+    /// The sets an attacker can receive starting from `zone` (none: the
+    /// zone their role and row tell, see [`wing_zone`]), then the attacks
+    /// with no set:
+    ///
+    /// - the middle blockers their quick sets, from wherever (023 C,
+    ///   decision 4);
+    /// - the outside and opposite hitters the sets of the zone (023 C,
+    ///   decision 7): 4 high, 5, super, 9, quick; 3 high, 9; 2 high, 6,
+    ///   super, quick; 8 high, super, pipe; 9 high, super, 8; 7 high,
+    ///   super;
+    /// - then another's second touch and the ball coming back; the setter
+    ///   only their second touch and the ball coming back, the libero none.
+    pub fn available_from(
+        role: RoleEnum,
+        back_row: bool,
+        zone: Option<AttackZoneEnum>,
+    ) -> Vec<SetTypeEnum> {
+        use AttackZoneEnum as Z;
         use RoleEnum::*;
         use SetTypeEnum::*;
         let without_set = [SecondTouch, Overpass];
-        let sets: &[SetTypeEnum] = match (role, back_row) {
-            (MiddleBlocker, _) => &[One, Two, Three, Four, C, DoubleC, B, Seven, Fast],
-            (OutsideHitter, false) => &[High, Five, Super, Nine, Quick],
-            (OppositeHitter, false) => &[High, Six, Super, Quick],
-            // behind, the start zone tells pipe, 9 or 7 (023 B, decision 13)
-            (OutsideHitter, true) => &[High, Super, Pipe],
-            (OppositeHitter, true) => &[High, Super, Eight],
-            (Setter, _) => return vec![SetterDump, Overpass],
-            (Libero, _) => return vec![],
+        let sets: &[SetTypeEnum] = match role {
+            MiddleBlocker => &[One, Two, Three, Four, C, DoubleC, B, Seven, Fast],
+            Setter => return vec![SetterDump, Overpass],
+            Libero => return vec![],
+            OutsideHitter | OppositeHitter => match wing_zone(role, back_row, zone) {
+                Z::Four => &[High, Five, Super, Nine, Quick],
+                Z::Three => &[High, Nine],
+                Z::Two => &[High, Six, Super, Quick],
+                Z::Eight => &[High, Super, Pipe],
+                Z::Nine => &[High, Super, Eight],
+                Z::Seven => &[High, Super],
+            },
         };
         sets.iter().copied().chain(without_set).collect()
     }
 
     /// The set chosen before the scout picks one, told by the role and row
-    /// of the attacker, by our touch before the attack (event and
-    /// evaluation, `None` for an event without one) and, scouting both
-    /// sides, by theirs right before it:
-    ///
-    /// - the ball coming back, after their reception (our serve `/`) or
-    ///   their dig `/`: the ball coming back (PR) for everyone;
-    /// - the setter: their second touch (PP);
-    /// - middle blockers: 1;
-    /// - back row: pipe (0) for the outside hitters, 8 for the opposite;
-    /// - front row, after a reception or a dig `#`: super; `+`: 5 for the
-    ///   outside hitters, 6 for the opposite; `-` or `!`: high;
-    /// - front row, after their freeball (`OF`), an attack of ours `+` or
-    ///   `!` or a block `+`: super;
-    /// - front row, after anything else: high.
+    /// of the attacker (see [`SetTypeEnum::preselected_from`]).
     pub fn preselected(
         role: RoleEnum,
         back_row: bool,
         previous: Option<(EventTypeEnum, Option<EvalEnum>)>,
         theirs: Option<(EventTypeEnum, Option<EvalEnum>)>,
     ) -> Option<SetTypeEnum> {
+        Self::preselected_from(role, back_row, None, previous, theirs)
+    }
+
+    /// The set chosen before the scout picks one, told by the role and row
+    /// of the attacker, the zone they start from (none: the one their role
+    /// and row tell), by our touch before the attack (event and
+    /// evaluation, `None` for an event without one) and, scouting both
+    /// sides, by theirs right before it; always one of
+    /// [`SetTypeEnum::available_from`]:
+    ///
+    /// - the ball coming back, after their reception (our serve `/`) or
+    ///   their dig `/`: the ball coming back (PR) for everyone;
+    /// - the setter: their second touch (PP);
+    /// - middle blockers: 1;
+    /// - the wings behind: the pipe (0) from 8, 8 from 9, high from 7;
+    /// - the wings in front, after a reception or a dig `#`: super (high
+    ///   in 3); `+`: 5 in 4, 6 in 2, 9 in 3; `-` or `!`: high;
+    /// - the wings in front, after their freeball (`OF`), an attack of ours
+    ///   `+` or `!` or a block `+`: super (high in 3);
+    /// - the wings in front, after anything else: high.
+    pub fn preselected_from(
+        role: RoleEnum,
+        back_row: bool,
+        zone: Option<AttackZoneEnum>,
+        previous: Option<(EventTypeEnum, Option<EvalEnum>)>,
+        theirs: Option<(EventTypeEnum, Option<EvalEnum>)>,
+    ) -> Option<SetTypeEnum> {
+        use AttackZoneEnum as Z;
         use EvalEnum::*;
         use EventTypeEnum::*;
         use RoleEnum::*;
         let came_back = matches!(previous, Some((S, Some(Over))))
             || matches!(theirs, Some((P | D, Some(Over))));
-        match (role, back_row, previous) {
-            (Libero, _, _) => None,
-            _ if came_back => Some(SetTypeEnum::Overpass),
-            (Setter, _, _) => Some(SetTypeEnum::SetterDump),
-            (MiddleBlocker, _, _) => Some(SetTypeEnum::One),
-            (OutsideHitter, true, _) => Some(SetTypeEnum::Pipe),
-            (OppositeHitter, true, _) => Some(SetTypeEnum::Eight),
-            (OutsideHitter, false, Some((P | D, Some(Positive)))) => Some(SetTypeEnum::Five),
-            (OppositeHitter, false, Some((P | D, Some(Positive)))) => Some(SetTypeEnum::Six),
-            (
-                OutsideHitter | OppositeHitter,
-                false,
-                Some(
-                    (P | D, Some(Perfect))
+        let zone = wing_zone(role, back_row, zone);
+        let pushed = matches!(
+            previous,
+            Some(
+                (P | D, Some(Perfect))
                     | (OF, _)
                     | (A, Some(Positive | Exclamative))
-                    | (B, Some(Positive)),
-                ),
-            ) => Some(SetTypeEnum::Super),
-            (OutsideHitter | OppositeHitter, false, _) => Some(SetTypeEnum::High),
-        }
+                    | (B, Some(Positive))
+            )
+        );
+        let good = matches!(previous, Some((P | D, Some(Positive))));
+        let set = match (role, zone) {
+            (Libero, _) => return None,
+            _ if came_back => SetTypeEnum::Overpass,
+            (Setter, _) => SetTypeEnum::SetterDump,
+            (MiddleBlocker, _) => SetTypeEnum::One,
+            (_, Z::Eight) => SetTypeEnum::Pipe,
+            (_, Z::Nine) => SetTypeEnum::Eight,
+            (_, Z::Seven) => SetTypeEnum::High,
+            (_, Z::Four) if good => SetTypeEnum::Five,
+            (_, Z::Two) if good => SetTypeEnum::Six,
+            (_, Z::Three) if good => SetTypeEnum::Nine,
+            (_, Z::Four | Z::Two) if pushed => SetTypeEnum::Super,
+            _ => SetTypeEnum::High,
+        };
+        Some(set)
+    }
+
+    /// A quick set of the middle blockers: 1, 2, 3, 4, C, CC, B, 7, F.
+    pub fn of_middle_blockers(&self) -> bool {
+        use SetTypeEnum::*;
+        matches!(
+            self,
+            One | Two | Three | Four | C | DoubleC | B | Seven | Fast
+        )
     }
 
     /// The name of the sets called by a word, e.g. "high" for A.
@@ -184,6 +236,18 @@ impl SetTypeEnum {
             One | Two | Three | Four | C | DoubleC | B | Seven | Five | Six | Nine | Eight => None,
         }
     }
+}
+
+/// The zone a wing starts from: the one told, or the one their role and
+/// row tell (the outside hitter from 4, or 8 behind; the opposite from 2,
+/// or 9 behind).
+fn wing_zone(role: RoleEnum, back_row: bool, zone: Option<AttackZoneEnum>) -> AttackZoneEnum {
+    zone.unwrap_or(match (role, back_row) {
+        (RoleEnum::OppositeHitter, false) => AttackZoneEnum::Two,
+        (RoleEnum::OppositeHitter, true) => AttackZoneEnum::Nine,
+        (_, true) => AttackZoneEnum::Eight,
+        (_, false) => AttackZoneEnum::Four,
+    })
 }
 
 impl fmt::Display for SetTypeEnum {

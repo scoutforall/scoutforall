@@ -1111,6 +1111,27 @@ PR;3;C;O;Rigore;;;;;";
             ("*02AH#", None, None),
             // a hit DataVolley doesn't tell
             ("*02AH#V5~45~X", Some(AttackZoneEnum::Four), None),
+            // the quick sets of the middle blockers: from 3, wherever the
+            // file says (023 C, decision 8)
+            (
+                "*03AQ#X7~45~H",
+                Some(AttackZoneEnum::Three),
+                Some(AttackHitEnum::Hard),
+            ),
+            (
+                "*03AQ#X2~25~P",
+                Some(AttackZoneEnum::Three),
+                Some(AttackHitEnum::Soft),
+            ),
+            ("*03AQ#XC~25", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#XD~45", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#XM~45", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#XF~25", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#XS~25", Some(AttackZoneEnum::Three), None),
+            ("*03AN#~~~25", Some(AttackZoneEnum::Three), None),
+            ("*03AQ#X1", Some(AttackZoneEnum::Three), None),
+            // a quick of the wings: the zone of the file
+            ("*02AT#X9~25", Some(AttackZoneEnum::Two), None),
         ];
         for (attack, zone, hit) in attacks {
             let mut file = File::new();

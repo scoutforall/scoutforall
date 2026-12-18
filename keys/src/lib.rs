@@ -308,21 +308,29 @@ where
     }
 }
 
-/// What the scout tells while choosing the event, besides the event: the
-/// inverted P1, a state kept until changed; how many receive their next
-/// serve.
+/// What the scout tells besides the event and the evaluation: while
+/// choosing the event, the inverted P1, a state kept until changed, and how
+/// many receive their next serve; along with the evaluation of our attack,
+/// the zone it starts from (023 C).
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScoutingOptionEnum {
     InvertedP1,
     Reception,
+    AttackZone,
 }
 
 impl ScoutingOptionEnum {
-    pub const ALL: [ScoutingOptionEnum; 2] = [
+    pub const ALL: [ScoutingOptionEnum; 3] = [
         ScoutingOptionEnum::InvertedP1,
         ScoutingOptionEnum::Reception,
+        ScoutingOptionEnum::AttackZone,
     ];
+
+    /// Told along with the evaluation, not while choosing the event.
+    pub fn along_with_eval(self) -> bool {
+        self == ScoutingOptionEnum::AttackZone
+    }
 }
 
 /// How the digits choose a player while scouting: by the shirt number
@@ -364,7 +372,8 @@ impl ScoutingKeys {
     /// hand-edited files. Sets and serves are chosen along with the
     /// evaluation: they lose the keys of the evaluations, and don't get the
     /// default ones taken by an evaluation (it could be bound to a letter
-    /// before sets existed).
+    /// before sets existed). An option missing gets its default key if free
+    /// (see `options`).
     pub fn normalized(self) -> ScoutingKeys {
         let eval_keybindings = self
             .eval_keybindings
@@ -372,21 +381,29 @@ impl ScoutingKeys {
             .one_key_each(&KeyBindings::default());
         let taken = |ck: &KeyCombination| eval_keybindings.action_for(ck).is_some();
         let reserved = |ck: &KeyCombination| is_reserved_key(ck) || taken(ck);
+        let scouting_keybindings = self
+            .scouting_keybindings
+            .without_fixed_keys()
+            .one_key_each(&KeyBindings::default());
+        let set_type_keybindings = self
+            .set_type_keybindings
+            .without_keys(reserved)
+            .one_key_each(&KeyBindings::default().without_keys(taken));
+        let serve_type_keybindings = self
+            .serve_type_keybindings
+            .without_keys(reserved)
+            .one_key_each(&KeyBindings::default().without_keys(taken));
+        let option_keybindings = options(self.option_keybindings, &scouting_keybindings, |ck| {
+            taken(ck)
+                || set_type_keybindings.action_for(ck).is_some()
+                || serve_type_keybindings.action_for(ck).is_some()
+        });
         ScoutingKeys {
-            scouting_keybindings: self
-                .scouting_keybindings
-                .without_fixed_keys()
-                .one_key_each(&KeyBindings::default()),
-            set_type_keybindings: self
-                .set_type_keybindings
-                .without_keys(reserved)
-                .one_key_each(&KeyBindings::default().without_keys(taken)),
-            serve_type_keybindings: self
-                .serve_type_keybindings
-                .without_keys(reserved)
-                .one_key_each(&KeyBindings::default().without_keys(taken)),
+            scouting_keybindings,
+            set_type_keybindings,
+            serve_type_keybindings,
+            option_keybindings,
             eval_keybindings,
-            option_keybindings: self.option_keybindings,
             player_keys: self.player_keys,
         }
     }
@@ -407,6 +424,29 @@ impl ScoutingKeys {
             }
         }
     }
+}
+
+/// The options with one key each, none of the fixed ones: an option missing
+/// (from an older version) gets its default key, if no other option has it
+/// and no shortcut active at the same time (the events for those told while
+/// choosing the event, `along_with_eval` for the others).
+fn options(
+    bindings: KeyBindings<ScoutingOptionEnum>,
+    events: &KeyBindings<EventTypeEnum>,
+    along_with_eval: impl Fn(&KeyCombination) -> bool,
+) -> KeyBindings<ScoutingOptionEnum> {
+    let mut defaults = KeyBindings::<ScoutingOptionEnum>::empty();
+    for option in ScoutingOptionEnum::ALL {
+        let default = KeyBindings::<ScoutingOptionEnum>::default().key_for(&option);
+        let free = |ck: &KeyCombination| match option.along_with_eval() {
+            true => !along_with_eval(ck),
+            false => events.action_for(ck).is_none(),
+        };
+        if let Some(ck) = default.filter(free) {
+            defaults.assign(option, ck);
+        }
+    }
+    bindings.without_fixed_keys().one_key_each(&defaults)
 }
 
 /// A shortcut of the scouting, of any kind.
@@ -440,7 +480,7 @@ pub fn conflict<T: ScoutingShortcut>(
         .action_for(ck)
         .filter(|other| **other != action)
         .map(|other| other.shortcut())
-        .or_else(|| T::rival(keys, ck));
+        .or_else(|| action.rival(keys, ck));
     match (T::is_reserved(ck), other) {
         (true, _) => Some(Conflict::Reserved),
         (false, other) => other.map(Conflict::Taken),
@@ -462,9 +502,22 @@ pub trait ScoutingShortcut: Copy + Eq + std::hash::Hash + Send + Sync + 'static 
 
     /// The shortcut of another kind bound to the key and active at the same
     /// time, if any (e.g. an evaluation and a set): the key can't be shared.
-    fn rival(_keys: &ScoutingKeys, _ck: &KeyCombination) -> Option<Shortcut> {
+    fn rival(self, _keys: &ScoutingKeys, _ck: &KeyCombination) -> Option<Shortcut> {
         None
     }
+}
+
+/// The option bound to the key, if any, of those told along with the
+/// evaluation or of those told while choosing the event.
+fn option_bound_to(
+    keys: &ScoutingKeys,
+    ck: &KeyCombination,
+    along_with_eval: bool,
+) -> Option<Shortcut> {
+    keys.option_keybindings
+        .action_for(ck)
+        .filter(|o| o.along_with_eval() == along_with_eval)
+        .map(|o| o.shortcut())
 }
 
 /// The shortcut bound to the key, if any.
@@ -488,9 +541,9 @@ impl ScoutingShortcut for EventTypeEnum {
     fn shortcut(self) -> Shortcut {
         Shortcut::Event(self)
     }
-    /// the options are told while choosing the event
-    fn rival(keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
-        bound_to(&keys.option_keybindings, ck)
+    /// the options told while choosing the event
+    fn rival(self, keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
+        option_bound_to(keys, ck, false)
     }
 }
 
@@ -507,8 +560,15 @@ impl ScoutingShortcut for ScoutingOptionEnum {
     fn shortcut(self) -> Shortcut {
         Shortcut::Option(self)
     }
-    fn rival(keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
-        bound_to(&keys.scouting_keybindings, ck)
+    /// the events, or the evaluations and sets and serves for an option
+    /// told along with the evaluation
+    fn rival(self, keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
+        match self.along_with_eval() {
+            false => bound_to(&keys.scouting_keybindings, ck),
+            true => bound_to(&keys.eval_keybindings, ck)
+                .or_else(|| bound_to(&keys.set_type_keybindings, ck))
+                .or_else(|| bound_to(&keys.serve_type_keybindings, ck)),
+        }
     }
 }
 
@@ -525,10 +585,12 @@ impl ScoutingShortcut for EvalEnum {
     fn shortcut(self) -> Shortcut {
         Shortcut::Eval(self)
     }
-    /// the sets and serves are chosen along with the evaluation
-    fn rival(keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
+    /// the sets and serves, and the options, are chosen along with the
+    /// evaluation
+    fn rival(self, keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
         bound_to(&keys.set_type_keybindings, ck)
             .or_else(|| bound_to(&keys.serve_type_keybindings, ck))
+            .or_else(|| option_bound_to(keys, ck, true))
     }
 }
 
@@ -548,8 +610,8 @@ impl ScoutingShortcut for SetTypeEnum {
     fn is_reserved(ck: &KeyCombination) -> bool {
         is_reserved_key(ck)
     }
-    fn rival(keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
-        bound_to(&keys.eval_keybindings, ck)
+    fn rival(self, keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
+        bound_to(&keys.eval_keybindings, ck).or_else(|| option_bound_to(keys, ck, true))
     }
 }
 
@@ -569,8 +631,8 @@ impl ScoutingShortcut for ServeTypeEnum {
     fn is_reserved(ck: &KeyCombination) -> bool {
         is_reserved_key(ck)
     }
-    fn rival(keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
-        bound_to(&keys.eval_keybindings, ck)
+    fn rival(self, keys: &ScoutingKeys, ck: &KeyCombination) -> Option<Shortcut> {
+        bound_to(&keys.eval_keybindings, ck).or_else(|| option_bound_to(keys, ck, true))
     }
 }
 
@@ -606,6 +668,7 @@ impl Default for KeyBindings<ScoutingOptionEnum> {
         };
         bindings.set(ScoutingOptionEnum::InvertedP1, key!(i));
         bindings.set(ScoutingOptionEnum::Reception, key!(c));
+        bindings.set(ScoutingOptionEnum::AttackZone, key!(z));
         bindings
     }
 }
@@ -846,11 +909,104 @@ fn test_assigned_and_conflicts() {
     // a digit for a set, not for an event
     assert!(keys.assigned(SetTypeEnum::High, key!('7')).is_err());
     assert_eq!(
-        keys.assigned(SetTypeEnum::High, key!(z))
+        keys.assigned(SetTypeEnum::High, key!(j))
             .ok()
             .and_then(|k| k.set_type_keybindings.key_for(&SetTypeEnum::High)),
-        Some(key!(z))
+        Some(key!(j))
+    );
+    // the zone of the attack is told along with the evaluation: not with
+    // a set, a serve or an evaluation; with an event, yes
+    let zone = Some(Conflict::Taken(Shortcut::Option(
+        ScoutingOptionEnum::AttackZone,
+    )));
+    assert_eq!(keys.assigned(SetTypeEnum::High, key!(z)).err(), zone);
+    assert_eq!(keys.assigned(ServeTypeEnum::Float, key!(z)).err(), zone);
+    assert_eq!(keys.assigned(EvalEnum::Perfect, key!(z)).err(), zone);
+    assert!(keys.assigned(EventTypeEnum::A, key!(z)).is_ok());
+    // and the other way round
+    assert_eq!(
+        keys.assigned(ScoutingOptionEnum::AttackZone, key!(p)).err(),
+        Some(Conflict::Taken(Shortcut::Set(SetTypeEnum::SetterDump)))
+    );
+    assert_eq!(
+        keys.assigned(ScoutingOptionEnum::AttackZone, key!('#'))
+            .err(),
+        Some(Conflict::Taken(Shortcut::Eval(EvalEnum::Perfect)))
+    );
+    assert_eq!(
+        keys.assigned(ScoutingOptionEnum::AttackZone, key!(a)).err(),
+        Some(Conflict::Taken(Shortcut::Set(SetTypeEnum::High)))
+    );
+    assert!(
+        keys.assigned(ScoutingOptionEnum::AttackZone, key!(j))
+            .is_ok()
+    );
+    // the options of the event: an event, not a set
+    assert_eq!(
+        keys.assigned(ScoutingOptionEnum::InvertedP1, key!(a)).err(),
+        Some(Conflict::Taken(Shortcut::Event(EventTypeEnum::A)))
+    );
+    assert!(
+        keys.assigned(ScoutingOptionEnum::InvertedP1, key!(t))
+            .is_ok()
+    );
+    // another option, whenever
+    assert_eq!(
+        keys.assigned(ScoutingOptionEnum::AttackZone, key!(i)).err(),
+        Some(Conflict::Taken(Shortcut::Option(
+            ScoutingOptionEnum::InvertedP1
+        )))
     );
     // its own key again
     assert!(keys.assigned(EventTypeEnum::A, key!(a)).is_ok());
+}
+
+/// A config of an older version, with no key for the zone of the attack:
+/// it gets `z`, unless a set, a serve or an evaluation has it; the other
+/// options keep theirs.
+#[test]
+fn test_normalized_options_of_an_older_version() {
+    let with_options = |inverted: KeyCombination| {
+        let mut options = KeyBindings::<ScoutingOptionEnum>::empty();
+        options.assign(ScoutingOptionEnum::InvertedP1, inverted);
+        options.assign(ScoutingOptionEnum::Reception, key!(c));
+        ScoutingKeys {
+            option_keybindings: options,
+            ..Default::default()
+        }
+    };
+    let keys = with_options(key!(o)).normalized();
+    let option = |k: &ScoutingKeys, o| k.option_keybindings.key_for(&o);
+    assert_eq!(option(&keys, ScoutingOptionEnum::AttackZone), Some(key!(z)));
+    assert_eq!(option(&keys, ScoutingOptionEnum::InvertedP1), Some(key!(o)));
+    assert_eq!(option(&keys, ScoutingOptionEnum::Reception), Some(key!(c)));
+    // `z` taken by a set: no key
+    let mut taken = with_options(key!(o));
+    taken
+        .set_type_keybindings
+        .assign(SetTypeEnum::High, key!(z));
+    let taken = taken.normalized();
+    assert_eq!(option(&taken, ScoutingOptionEnum::AttackZone), None);
+    assert_eq!(
+        taken.set_type_keybindings.key_for(&SetTypeEnum::High),
+        Some(key!(z))
+    );
+    // by an event: no matter, never at the same time
+    let mut event = with_options(key!(o));
+    event.scouting_keybindings.assign(EventTypeEnum::A, key!(z));
+    let event = event.normalized();
+    assert_eq!(
+        option(&event, ScoutingOptionEnum::AttackZone),
+        Some(key!(z))
+    );
+    // by another option: no key
+    let mut other = with_options(key!(z));
+    other = other.normalized();
+    assert_eq!(option(&other, ScoutingOptionEnum::AttackZone), None);
+    // the defaults, all three
+    let defaults = ScoutingKeys::default().normalized();
+    assert_eq!(
+        ScoutingOptionEnum::ALL.map(|o| option(&defaults, o)),
+        [Some(key!(i)), Some(key!(c)), Some(key!(z))]
+    );
 }

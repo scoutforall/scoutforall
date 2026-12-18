@@ -1436,4 +1436,189 @@ mod tests {
             .collect();
         assert_eq!(sets, vec![(1, 1), (2, 1)]);
     }
+
+    /// Our attack (023 C): the zone proposed by the role and row, the key
+    /// going through the zones of the row and changing the set when the
+    /// zone hasn't it, the zone saved with the attack and given back by the
+    /// undo, then proposed again in the same rotation and phase.
+    #[tokio::test]
+    async fn the_zone_of_our_attack() {
+        use crate::shapes::attack::AttackZoneEnum as Z;
+        use crate::shapes::technique::SetTypeEnum::*;
+        let set = |s: &Scouting| match s.session.technique() {
+            Some(TechniqueEnum::Set(set)) => Some(set),
+            _ => None,
+        };
+        let mut s = scouting().await;
+        s.session.choose_event(S).await.unwrap();
+        // not an attack: no zone
+        assert!(!s.session.attack_zone_applies());
+        assert_eq!(s.session.attack_zone(), None);
+        assert_eq!(
+            s.session.next_attack_zone(),
+            Err(ScoutingError::InvalidSelection)
+        );
+        s.session.choose_eval(EvalEnum::Error).await.unwrap();
+        s.session.choose_event(P).await.unwrap();
+        s.session.choose_player(s.players[6]).await.unwrap();
+        s.session.choose_eval(EvalEnum::Positive).await.unwrap();
+        // outside hitter 1, in 2 in rotation 0 in side out: from 2 with
+        // the canonical P1, 6 after a reception +
+        s.session.choose_event(A).await.unwrap();
+        s.session.choose_player(s.players[1]).await.unwrap();
+        assert!(!s.session.inverted_p1());
+        assert!(s.session.attack_zone_applies());
+        assert_eq!(s.session.attack_zones(), vec![Z::Four, Z::Three, Z::Two]);
+        assert_eq!(s.session.attack_zone(), Some(Z::Two));
+        assert_eq!(set(&s), Some(Six));
+        // the key: 4, 3, 2, the set changing with the zone
+        let mut went = vec![];
+        for _ in 0..3 {
+            s.session.next_attack_zone().unwrap();
+            went.push((s.session.attack_zone(), set(&s)));
+        }
+        assert_eq!(
+            went,
+            vec![
+                (Some(Z::Four), Some(Five)),
+                (Some(Z::Three), Some(Nine)),
+                (Some(Z::Two), Some(Six)),
+            ]
+        );
+        // a set every zone has: it stays
+        s.session
+            .choose_technique(TechniqueEnum::Set(High))
+            .unwrap();
+        s.session.next_attack_zone().unwrap();
+        assert_eq!(
+            (s.session.attack_zone(), set(&s)),
+            (Some(Z::Four), Some(High))
+        );
+        s.session.next_attack_zone().unwrap();
+        assert_eq!(
+            (s.session.attack_zone(), set(&s)),
+            (Some(Z::Three), Some(High))
+        );
+        // super, not in 3: the one proposed in 3
+        s.session.next_attack_zone().unwrap();
+        s.session
+            .choose_technique(TechniqueEnum::Set(Super))
+            .unwrap();
+        s.session.next_attack_zone().unwrap();
+        assert_eq!(
+            (s.session.attack_zone(), set(&s)),
+            (Some(Z::Four), Some(Super))
+        );
+        s.session.next_attack_zone().unwrap();
+        assert_eq!(
+            (s.session.attack_zone(), set(&s)),
+            (Some(Z::Three), Some(Nine))
+        );
+        s.session.next_attack_zone().unwrap();
+        s.session.next_attack_zone().unwrap();
+        s.session
+            .choose_technique(TechniqueEnum::Set(High))
+            .unwrap();
+        assert_eq!(
+            (s.session.attack_zone(), set(&s)),
+            (Some(Z::Four), Some(High))
+        );
+        s.session.choose_eval(EvalEnum::Positive).await.unwrap();
+        let saved = saved_events(&s).await;
+        let attack = saved.last().unwrap();
+        assert_eq!(
+            (
+                attack.event_type,
+                attack.attack.start_zone,
+                attack.technique
+            ),
+            (A, Some(Z::Four), Some(TechniqueEnum::Set(High)))
+        );
+        // the other events: no zone
+        assert!(
+            saved[..saved.len() - 1]
+                .iter()
+                .all(|e| e.attack.start_zone.is_none())
+        );
+        // the undo gives it back
+        s.session.undo().await.unwrap();
+        assert_eq!(s.session.attack_zone(), Some(Z::Four));
+        s.session.choose_eval(EvalEnum::Positive).await.unwrap();
+        // their attack back, our dig +: from 4 again, 5
+        s.session.choose_event(D).await.unwrap();
+        s.session.choose_player(s.players[6]).await.unwrap();
+        s.session.choose_eval(EvalEnum::Positive).await.unwrap();
+        s.session.choose_event(A).await.unwrap();
+        s.session.choose_player(s.players[1]).await.unwrap();
+        assert_eq!(
+            (s.session.attack_zone(), set(&s)),
+            (Some(Z::Four), Some(Five))
+        );
+        s.session.choose_eval(EvalEnum::Positive).await.unwrap();
+        s.session.choose_event(D).await.unwrap();
+        s.session.choose_player(s.players[6]).await.unwrap();
+        s.session.choose_eval(EvalEnum::Positive).await.unwrap();
+        // the middle blocker: from 3 with 1, the key too
+        s.session.choose_event(A).await.unwrap();
+        s.session.choose_player(s.players[2]).await.unwrap();
+        assert_eq!(
+            (s.session.attack_zone(), set(&s)),
+            (Some(Z::Three), Some(One))
+        );
+        s.session.next_attack_zone().unwrap();
+        assert_eq!(
+            (s.session.attack_zone(), set(&s)),
+            (Some(Z::Two), Some(One))
+        );
+        s.session.choose_eval(EvalEnum::Perfect).await.unwrap();
+        let attack = saved_events(&s).await.pop().unwrap();
+        assert_eq!(attack.attack.start_zone, Some(Z::Two));
+    }
+
+    /// The zone told in a set is proposed in the next one, in the same
+    /// rotation and phase (023 C, decision 2).
+    #[tokio::test]
+    async fn the_zone_told_is_remembered_in_the_next_set() {
+        use crate::shapes::attack::AttackZoneEnum as Z;
+        let side_out = async |session: &mut ScoutingSession, players: &[Uuid]| {
+            session.choose_event(S).await.unwrap();
+            session.choose_eval(EvalEnum::Error).await.unwrap();
+            session.choose_event(P).await.unwrap();
+            session.choose_player(players[6]).await.unwrap();
+            session.choose_eval(EvalEnum::Positive).await.unwrap();
+            session.choose_event(A).await.unwrap();
+            session.choose_player(players[1]).await.unwrap();
+        };
+        let mut s = scouting().await;
+        side_out(&mut s.session, &s.players).await;
+        assert_eq!(s.session.attack_zone(), Some(Z::Two));
+        s.session.next_attack_zone().unwrap();
+        s.session.next_attack_zone().unwrap();
+        assert_eq!(s.session.attack_zone(), Some(Z::Three));
+        s.session.choose_eval(EvalEnum::Exclamative).await.unwrap();
+        let mut m = s.session.current_match().clone();
+        m.sets.push(s.session.set().clone());
+        let set_writer = Arc::new(SqliteSetWriter::new(s.db.clone(), Language::default()));
+        let set = set_writer
+            .create(
+                &m,
+                2,
+                TeamSideEnum::Us,
+                s.players[..6].try_into().unwrap(),
+                s.players[6],
+                None,
+                s.players[0],
+                vec![],
+            )
+            .await
+            .unwrap();
+        let snapshot = set.compute_snapshot(m.max_substitutions).unwrap();
+        let mut session =
+            ScoutingSession::new(m, set, snapshot, set_writer, crate::tests::clock::utc_now());
+        side_out(&mut session, &s.players).await;
+        assert_eq!(session.attack_zone(), Some(Z::Three));
+        // the other P1: not remembered, the rule
+        session.set_inverted_p1(true);
+        assert_eq!(session.attack_zone(), Some(Z::Four));
+    }
 }

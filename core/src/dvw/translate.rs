@@ -1281,8 +1281,11 @@ impl SetTranslator<'_> {
                         .with_blockers(blockers)
                         .with_serve_start(serve_start),
                     // our attack: where it started, the call, the hit
-                    match (event_type, kind) {
-                        (A, Skill::Attack) => attack_details(skill, call),
+                    match (event_type, kind, technique) {
+                        (A, Skill::Attack, Some(TechniqueEnum::Set(set))) => {
+                            attack_details(skill, call, Some(set))
+                        }
+                        (A, Skill::Attack, _) => attack_details(skill, call, None),
                         _ => AttackDetails::default(),
                     },
                 )
@@ -1452,13 +1455,22 @@ pub(crate) fn setter_call(set: &SkillCode) -> Option<SetterCallEnum> {
 
 /// What our attack tells besides its set: the zone it started from (the
 /// attack's, not its combination's: 4, 3, 2, 7, 8, 9; none from 1, 5 or
-/// 6), the call on our set before it, the hit (`H` hard, `P` soft, `T`
-/// tip).
-pub(crate) fn attack_details(attack: &SkillCode, call: Option<SetterCallEnum>) -> AttackDetails {
+/// 6; 3 for a quick set of the middle blockers, wherever the file says,
+/// 023 C decision 8), the call on our set before it, the hit (`H` hard,
+/// `P` soft, `T` tip).
+pub(crate) fn attack_details(
+    attack: &SkillCode,
+    call: Option<SetterCallEnum>,
+    set: Option<SetTypeEnum>,
+) -> AttackDetails {
+    let quick = set.is_some_and(|s| s.of_middle_blockers());
     AttackDetails {
-        start_zone: attack
-            .start_zone
-            .and_then(|zone| AttackZoneEnum::from_number(i64::from(zone)).ok()),
+        start_zone: match quick {
+            true => Some(AttackZoneEnum::Three),
+            false => attack
+                .start_zone
+                .and_then(|zone| AttackZoneEnum::from_number(i64::from(zone)).ok()),
+        },
         call,
         hit: match attack.skill_subtype {
             Some('H') => Some(AttackHitEnum::Hard),

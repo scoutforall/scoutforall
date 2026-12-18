@@ -1701,6 +1701,15 @@ pub struct ServeStartChoice {
     pub chosen: bool,
 }
 
+/// Where our attack starts from, to tell along with its evaluation (023
+/// C): a key or a button goes through the zones of the attacker's row.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AttackZoneShown {
+    /// 4, 3, 2 in the front row, 7, 8, 9 behind; none when none is
+    /// proposed (the setter behind) until the scout chooses one
+    pub zone: Option<u8>,
+}
+
 /// A cell of the court (a subzone of DataVolley), or a whole zone at the
 /// net for our block, to tell where the ball went.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -2616,6 +2625,24 @@ impl Scouting {
                 .collect(),
             false => vec![],
         }
+    }
+
+    /// Where our attack starts from: along with the evaluation of our
+    /// attack, the zone chosen or proposed (see
+    /// `ScoutingSession::attack_zone`); none for the other events and the
+    /// libero.
+    pub fn attack_zone(&self) -> Option<AttackZoneShown> {
+        let session = self.session();
+        session.attack_zone_applies().then(|| AttackZoneShown {
+            zone: session.attack_zone().map(|z| z.number()),
+        })
+    }
+
+    /// The scout goes to the next zone our attack can start from: the sets
+    /// follow it. Saved with the evaluation.
+    pub fn next_attack_zone(&self) -> Result<(), MobileError> {
+        let next = self.session().next_attack_zone();
+        self.scouted(next)
     }
 
     /// The scout touches a zone our serve starts from: told, or taken back
@@ -10965,6 +10992,107 @@ pub(crate) mod tests {
             .find(|t| t.label == "9")
             .unwrap();
         assert_eq!((z9.count, z9.share), (1.0, 100.0));
+    }
+
+    /// Where our attack starts from (023 C), the roles told by the places
+    /// around the setter: outside hitter 1 in position 2 from 2 (the
+    /// canonical P1 in side out), outside hitter 2 in 5 from 8, the setter
+    /// behind none until the scout chooses one; the key going through the
+    /// zones of the row; saved with the attack and given back by the undo;
+    /// none for the other events.
+    #[test]
+    fn the_zone_our_attack_starts_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let app =
+            Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "en".into()).unwrap();
+        let (team, m) = match_with_a_set(&app);
+        let scouting = started_set(&app, &team, &m);
+        let ids: Vec<String> = app
+            .team(team.clone())
+            .unwrap()
+            .players
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        let zone = |s: &Scouting| s.attack_zone().map(|z| z.zone);
+        let cycled = |s: &Scouting, times: usize| {
+            (0..times)
+                .map(|_| {
+                    s.next_attack_zone().unwrap();
+                    zone(s)
+                })
+                .collect::<Vec<_>>()
+        };
+        let dig = |s: &Scouting| {
+            s.choose_event(EventTypeEnum::D).unwrap();
+            s.choose_player(ids[6].clone()).unwrap();
+            s.choose_eval(EvalEnum::Positive).unwrap();
+        };
+        // our serve: no zone, no key
+        assert_eq!(zone(&scouting), None);
+        assert!(scouting.next_attack_zone().is_err());
+        scouting.choose_eval(EvalEnum::Error).unwrap();
+        scouting.choose_event(EventTypeEnum::P).unwrap();
+        scouting.choose_player(ids[6].clone()).unwrap();
+        assert_eq!(zone(&scouting), None);
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        // in position 2: from 2, then 4, 3, 2, 4
+        scouting.choose_event(EventTypeEnum::A).unwrap();
+        scouting.choose_player(ids[1].clone()).unwrap();
+        assert_eq!(zone(&scouting), Some(Some(2)));
+        assert_eq!(
+            cycled(&scouting, 4),
+            vec![Some(Some(4)), Some(Some(3)), Some(Some(2)), Some(Some(4))]
+        );
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        // the undo gives it back
+        scouting.undo().unwrap();
+        assert_eq!(zone(&scouting), Some(Some(4)));
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        // in position 5: from 8, then 9, 7, 8
+        dig(&scouting);
+        scouting.choose_event(EventTypeEnum::A).unwrap();
+        scouting.choose_player(ids[4].clone()).unwrap();
+        assert_eq!(zone(&scouting), Some(Some(8)));
+        assert_eq!(
+            cycled(&scouting, 3),
+            vec![Some(Some(9)), Some(Some(7)), Some(Some(8))]
+        );
+        scouting.choose_eval(EvalEnum::Positive).unwrap();
+        // the setter in position 1: none, then 7, 8, 9, 7
+        dig(&scouting);
+        scouting.choose_event(EventTypeEnum::A).unwrap();
+        scouting.choose_player(ids[0].clone()).unwrap();
+        assert_eq!(zone(&scouting), Some(None));
+        assert_eq!(
+            cycled(&scouting, 4),
+            vec![Some(Some(7)), Some(Some(8)), Some(Some(9)), Some(Some(7))]
+        );
+        scouting.choose_eval(EvalEnum::Exclamative).unwrap();
+        // saved with the attacks, nothing with the other events
+        let db = rusqlite::Connection::open(dir.path().join("scout4all.db")).unwrap();
+        let mut statement = db
+            .prepare(
+                "SELECT event_type, attack_start_zone FROM events WHERE deleted = 0 ORDER BY seq",
+            )
+            .unwrap();
+        let saved: Vec<(String, Option<i64>)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            saved,
+            vec![
+                ("S".into(), None),
+                ("P".into(), None),
+                ("A".into(), Some(4)),
+                ("D".into(), None),
+                ("A".into(), Some(8)),
+                ("D".into(), None),
+                ("A".into(), Some(7)),
+            ]
+        );
     }
 
     /// Where our serve starts from: the five zones from the left as our

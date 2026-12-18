@@ -47,7 +47,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -86,6 +85,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -128,6 +135,7 @@ import io.github.naighes.scout4all.core.ScoutingStep
 import io.github.naighes.scout4all.core.EvalEnum
 import io.github.naighes.scout4all.core.ServeTypeEnum
 import io.github.naighes.scout4all.core.TechniqueChoice
+import io.github.naighes.scout4all.core.AttackZoneShown
 import io.github.naighes.scout4all.core.BlockersChoice
 import io.github.naighes.scout4all.core.BlockersEnum
 import io.github.naighes.scout4all.core.CourtCellChoice
@@ -154,6 +162,9 @@ data class ScoutingView(
     /** how many blocked, to tell with the evaluation of our attack or our
      * block: empty for the other events */
     val blockers: List<BlockersChoice> = emptyList(),
+    /** where our attack starts from, to tell with its evaluation: null for
+     * the other events */
+    val attackZone: AttackZoneShown? = null,
     /** the court where our serve or attack went (theirs) or where we
      * received or dug (ours), six rows of six cells from the top; where we
      * blocked, one row of the zones at the net: empty when it can't be told
@@ -275,6 +286,13 @@ class ScoutingViewModel(
     /** The inverted P1, saved with the events from now on. */
     fun invertedP1(inverted: Boolean) = choose("inverted p1 $inverted") {
         it.setInvertedP1(inverted)
+        Progress.CHOOSING
+    }
+
+    /** The next zone our attack can start from: 4, 3, 2 in the front row,
+     * 7, 8, 9 behind; the sets follow it. */
+    fun nextAttackZone() = choose("attack zone") {
+        it.nextAttackZone()
         Progress.CHOOSING
     }
 
@@ -431,6 +449,7 @@ class ScoutingViewModel(
                 .orEmpty()
                 .filter { it.outForTheLibero },
             blockers = s.availableBlockers(),
+            attackZone = s.attackZone(),
             targets = s.targetCourt(),
             targetTold = s.targetTold(),
             targetOurs = s.targetOurs(),
@@ -475,7 +494,12 @@ fun ScoutingScreen(teamId: String, matchId: String, onBack: () -> Unit) {
                 navigationIcon = { BackButton(onBack) },
                 actions = {
                     view?.let {
-                        Reception(it.state, model::nextReception)
+                        // along with the evaluation of our attack, where it
+                        // starts from in place of the reception, closed
+                        when (val zone = it.attackZone) {
+                            null -> Reception(it.state, model::nextReception)
+                            else -> AttackZone(zone, model::nextAttackZone)
+                        }
                         if (it.state.invertedP1Applies) InvertedP1(it.state.invertedP1, model::invertedP1)
                     }
                 },
@@ -569,6 +593,21 @@ private fun Reception(state: ScoutingState, onNext: () -> Unit) {
         enabled = state.receptionOpen,
         label = { Text(stringResource(R.string.reception_n, players)) },
         modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = description },
+    )
+}
+
+/** Where our attack starts from, "from 4", up in the bar as the reception
+ * it takes the place of: each touch goes to the next zone of the row, the
+ * sets follow (023 C). TalkBack reads the zone with its name. */
+@Composable
+private fun AttackZone(zone: AttackZoneShown, onNext: () -> Unit) {
+    val number = zone.zone?.toString() ?: "–"
+    val description = stringResource(R.string.attack_start_zone) + " " + number
+    FilterChip(
+        selected = true,
+        onClick = onNext,
+        label = { Text(stringResource(R.string.attack_start_zone_from, number)) },
+        modifier = Modifier.padding(end = 8.dp).tutorial("attack zone").semantics { contentDescription = description },
     )
 }
 
@@ -999,8 +1038,10 @@ private fun Phase(serving: Boolean, rotation: String) = Surface(
 private fun Serving(state: ScoutingState, told: String?) {
     val serving = state.servingTeam == TeamSideEnum.US
     val serve = state.event?.value == EventTypeEnum.S
+    // our attack too: the room of its title goes to the sets
+    val said = serve || state.event?.value == EventTypeEnum.A
     val line = listOfNotNull(
-        state.event?.name?.uppercase()?.takeIf { serve },
+        state.event?.name?.uppercase()?.takeIf { said },
         state.player?.let { "${it.number} ${it.name}" },
         state.rotation,
         told,
@@ -1161,7 +1202,9 @@ private fun Choices(view: ScoutingView, model: ScoutingViewModel, startsHere: Bo
             // last row lower: the evaluations stay in the room of the serve's
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 // the serve shows on the court, with the server in the serve zone
-                if (state.event?.value != EventTypeEnum.S) {
+                // our attack shows on the court as the serve, the player
+                // on its line
+                if (state.event?.value !in setOf(EventTypeEnum.S, EventTypeEnum.A)) {
                     Title(listOfNotNull(state.event?.name, player).joinToString(" · "))
                 }
                 // our serve telling where it starts from: the serves and
@@ -1474,18 +1517,7 @@ private fun Techniques(techniques: List<TechniqueChoice>, model: ScoutingViewMod
                 // the word whole or not at all: on a narrow phone, among
                 // the eleven sets of a middle blocker, only the code (TalkBack
                 // still reads the name); the button keeps its height
-                t.shortName?.let {
-                    var fits by remember(it) { mutableStateOf(true) }
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Clip,
-                        onTextLayout = { layout -> fits = !layout.hasVisualOverflow },
-                        modifier = Modifier.alpha(if (fits) 1f else 0f),
-                    )
-                }
+                t.shortName?.let { WholeWord(it, MaterialTheme.typography.labelSmall) }
             }
         }
         when {
@@ -1503,6 +1535,25 @@ private fun Techniques(techniques: List<TechniqueChoice>, model: ScoutingViewMod
             ) { content() }
         }
     }
+}
+
+/** A word drawn whole, or not at all where it doesn't fit: the height of
+ * its line all the same. Drawn, not a text: TalkBack reads the button. */
+@Composable
+private fun WholeWord(word: String, style: TextStyle) {
+    val measurer = rememberTextMeasurer()
+    val color = LocalContentColor.current
+    val line = remember(word, style, measurer) { measurer.measure(word, style, maxLines = 1, softWrap = false) }
+    Spacer(
+        Modifier
+            .layout { measurable, constraints ->
+                val width = constraints.constrainWidth(line.size.width)
+                val height = constraints.constrainHeight(line.size.height)
+                val spacer = measurable.measure(Constraints.fixed(width, height))
+                layout(width, height) { spacer.place(0, 0) }
+            }
+            .drawBehind { if (line.size.width <= size.width) drawText(line, color) },
+    )
 }
 
 /** How many blocked, in a row after its name: 0 (none, against our attack)

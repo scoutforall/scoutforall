@@ -18,6 +18,7 @@ mod archive_assets_tests;
 mod archive_tests;
 mod assets_tests;
 mod attack_details_tests;
+mod attack_zone_tests;
 mod ball_tests;
 mod benchmark_tests;
 pub(crate) mod clock;

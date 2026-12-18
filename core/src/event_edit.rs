@@ -124,7 +124,7 @@ impl Draft {
         let techniques: Vec<TechniqueEnum> = match (event_type, self.event.player) {
             (EventTypeEnum::A, Some(attacker)) => self
                 .before
-                .available_set_types(&attacker)
+                .available_set_types(&attacker, self.event.attack.start_zone)
                 .into_iter()
                 .map(TechniqueEnum::Set)
                 .collect(),

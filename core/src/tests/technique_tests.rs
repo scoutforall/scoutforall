@@ -734,44 +734,44 @@ mod tests {
         let t = Team::new();
         let s = t.setter_in_the_back_row(vec![act(P, t.libero, Positive, None)]);
         assert_eq!(
-            s.available_set_types(&t.oh1),
+            s.available_set_types(&t.oh1, None),
             SetTypeEnum::available(OutsideHitter, false)
         );
         assert_eq!(
-            s.available_set_types(&t.opposite),
+            s.available_set_types(&t.opposite, None),
             SetTypeEnum::available(OppositeHitter, false)
         );
         assert_eq!(
-            s.available_set_types(&t.mb2),
+            s.available_set_types(&t.mb2, None),
             SetTypeEnum::available(MiddleBlocker, false)
         );
         assert_eq!(
-            s.available_set_types(&t.oh2),
+            s.available_set_types(&t.oh2, None),
             SetTypeEnum::available(OutsideHitter, true)
         );
         assert_eq!(
-            s.available_set_types(&t.setter),
+            s.available_set_types(&t.setter, None),
             SetTypeEnum::available(Setter, false)
         );
-        assert!(s.available_set_types(&t.libero).is_empty());
+        assert!(s.available_set_types(&t.libero, None).is_empty());
         // not on court
-        assert!(s.available_set_types(&t.mb1).is_empty());
-        assert!(s.available_set_types(&Uuid::new_v4()).is_empty());
+        assert!(s.available_set_types(&t.mb1, None).is_empty());
+        assert!(s.available_set_types(&Uuid::new_v4(), None).is_empty());
         let s = t.setter_in_the_front_row(vec![act(P, t.libero, Positive, None)]);
         assert_eq!(
-            s.available_set_types(&t.opposite),
+            s.available_set_types(&t.opposite, None),
             SetTypeEnum::available(OppositeHitter, true)
         );
         assert_eq!(
-            s.available_set_types(&t.oh1),
+            s.available_set_types(&t.oh1, None),
             SetTypeEnum::available(OutsideHitter, true)
         );
         assert_eq!(
-            s.available_set_types(&t.oh2),
+            s.available_set_types(&t.oh2, None),
             SetTypeEnum::available(OutsideHitter, false)
         );
         assert_eq!(
-            s.available_set_types(&t.setter),
+            s.available_set_types(&t.setter, None),
             SetTypeEnum::available(Setter, false)
         );
     }
@@ -788,25 +788,33 @@ mod tests {
         for (eval, outside, opposite) in cases {
             let s = t.setter_in_the_back_row(vec![act(P, t.libero, eval, None)]);
             assert_eq!(
-                s.preselected_set_type(&t.oh1, None),
+                s.preselected_set_type(&t.oh1, None, None),
                 Some(outside),
                 "{eval}"
             );
             assert_eq!(
-                s.preselected_set_type(&t.opposite, None),
+                s.preselected_set_type(&t.opposite, None, None),
                 Some(opposite),
                 "{eval}"
             );
-            assert_eq!(s.preselected_set_type(&t.mb2, None), Some(One), "{eval}");
-            assert_eq!(s.preselected_set_type(&t.oh2, None), Some(Pipe), "{eval}");
             assert_eq!(
-                s.preselected_set_type(&t.setter, None),
+                s.preselected_set_type(&t.mb2, None, None),
+                Some(One),
+                "{eval}"
+            );
+            assert_eq!(
+                s.preselected_set_type(&t.oh2, None, None),
+                Some(Pipe),
+                "{eval}"
+            );
+            assert_eq!(
+                s.preselected_set_type(&t.setter, None, None),
                 Some(SetterDump),
                 "{eval}"
             );
             let s = t.setter_in_the_front_row(vec![act(P, t.libero, eval, None)]);
             assert_eq!(
-                s.preselected_set_type(&t.opposite, None),
+                s.preselected_set_type(&t.opposite, None, None),
                 Some(Eight),
                 "{eval}"
             );
@@ -824,8 +832,8 @@ mod tests {
                 reception.clone(),
                 act(A, t.oh1, second_touch, Some(TechniqueEnum::Set(Five))),
             ]);
-            assert_eq!(s.preselected_set_type(&t.oh1, None), Some(Super));
-            assert_eq!(s.preselected_set_type(&t.opposite, None), Some(Super));
+            assert_eq!(s.preselected_set_type(&t.oh1, None, None), Some(Super));
+            assert_eq!(s.preselected_set_type(&t.opposite, None, None), Some(Super));
         }
         // our attack "-", their attack, our block "+"
         let s = t.setter_in_the_back_row(vec![
@@ -833,8 +841,8 @@ mod tests {
             act(A, t.oh1, Negative, Some(TechniqueEnum::Set(Five))),
             act(B, t.mb2, Positive, None),
         ]);
-        assert_eq!(s.preselected_set_type(&t.oh1, None), Some(Super));
-        assert_eq!(s.preselected_set_type(&t.mb2, None), Some(One));
+        assert_eq!(s.preselected_set_type(&t.oh1, None, None), Some(Super));
+        assert_eq!(s.preselected_set_type(&t.mb2, None, None), Some(One));
     }
 
     /// After our serve "/" (their reception coming straight back) the
@@ -862,7 +870,7 @@ mod tests {
             .collect();
         assert!(!front_hitters.is_empty());
         for hitter in front_hitters {
-            assert_eq!(s.preselected_set_type(&hitter, None), Some(Overpass));
+            assert_eq!(s.preselected_set_type(&hitter, None, None), Some(Overpass));
         }
     }
 

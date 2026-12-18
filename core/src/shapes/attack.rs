@@ -6,7 +6,7 @@
 use crate::{
     errors::{AppError, IOError},
     shapes::{
-        enums::{EventTypeEnum, RoleEnum},
+        enums::{EventTypeEnum, RoleEnum, ZoneEnum},
         technique::SetTypeEnum,
     },
 };
@@ -82,6 +82,40 @@ impl AttackZoneEnum {
             .into_iter()
             .find(|zone| i64::from(zone.number()) == number)
             .ok_or_else(|| invalid("attack start zone", number))
+    }
+
+    /// The zones of a row, in the order the scout goes through them: 4,
+    /// 3, 2 in the front row, 7, 8, 9 behind.
+    pub fn of_row(back_row: bool) -> [AttackZoneEnum; 3] {
+        match back_row {
+            false => [
+                AttackZoneEnum::Four,
+                AttackZoneEnum::Three,
+                AttackZoneEnum::Two,
+            ],
+            true => [
+                AttackZoneEnum::Seven,
+                AttackZoneEnum::Eight,
+                AttackZoneEnum::Nine,
+            ],
+        }
+    }
+
+    /// The zone of the court.
+    pub fn zone(&self) -> ZoneEnum {
+        match self {
+            AttackZoneEnum::Four => ZoneEnum::Four,
+            AttackZoneEnum::Three => ZoneEnum::Three,
+            AttackZoneEnum::Two => ZoneEnum::Two,
+            AttackZoneEnum::Seven => ZoneEnum::Seven,
+            AttackZoneEnum::Eight => ZoneEnum::Eight,
+            AttackZoneEnum::Nine => ZoneEnum::Nine,
+        }
+    }
+
+    /// The zone of the court an attack starts from, if one.
+    pub fn of_zone(zone: ZoneEnum) -> Option<AttackZoneEnum> {
+        Self::ALL.into_iter().find(|z| z.zone() == zone)
     }
 
     /// Behind the attack line.

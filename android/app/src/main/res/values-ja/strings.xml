@@ -829,4 +829,6 @@
     <string name="include_contacts">連絡先を含める（メール、電話番号、出生地）</string>
     <string name="include_matches">試合を含める</string>
     <string name="include_matches_note">アーカイブには試合と、相手チームのデータおよびそのスカウティングが含まれます。</string>
+    <string name="attack_start_zone">攻撃開始ゾーン</string>
+    <string name="attack_start_zone_from">%1$sから</string>
 </resources>

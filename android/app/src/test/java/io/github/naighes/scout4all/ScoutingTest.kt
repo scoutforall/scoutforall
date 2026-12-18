@@ -331,6 +331,50 @@ class ScoutingTest {
         assertEquals("2 blockers", saved().events[0].blockers)
     }
 
+    /** Our attack: where it starts from, up in the bar in place of the
+     * reception (closed), "from 2" for the opposite in the front row in
+     * break; the attack said in the pill on the court, no title; each touch
+     * the next zone of the row, TalkBack reading it whole; saved with the
+     * attack and given back by the undo. Not there for the other events. */
+    @Test
+    fun theZoneOurAttackStartsFrom() {
+        show()
+        val zone = { z: String -> hasContentDescription("${string(R.string.attack_start_zone)} $z") and hasClickAction() }
+        val zones = { rule.onAllNodes(hasText("from ", substring = true) and hasClickAction()).fetchSemanticsNodes().size }
+        val reception = { rule.onAllNodes(hasText(string(R.string.reception_n, 3))).fetchSemanticsNodes().size }
+        // our serve: none, the reception there
+        assertEquals(0, zones())
+        assertEquals(1, reception())
+        touch("+")
+        // Paola Egonu, opposite, in the front row
+        touch("18")
+        touch("attack")
+        rule.waitFor { rule.onAllNodes(zone("2")).fetchSemanticsNodes().size == 1 }
+        rule.onNode(hasText("from 2") and hasClickAction()).assertExists()
+        // in place of the reception, in the bar above the score
+        assertEquals(0, reception())
+        val score = rule.onNode(hasText("Cortona", substring = true)).fetchSemanticsNode().boundsInRoot
+        assertTrue(rule.onNode(zone("2")).fetchSemanticsNode().boundsInRoot.bottom <= score.top)
+        // the attack in the pill on the court, no title
+        rule.onNode(hasText("ATTACK · 18 Paola Egonu", substring = true)).assertExists()
+        assertTrue(rule.onAllNodes(hasText("attack · ", substring = true)).fetchSemanticsNodes().isEmpty())
+        rule.onNode(zone("2")).performClick()
+        rule.waitFor { rule.onAllNodes(zone("4")).fetchSemanticsNodes().size == 1 }
+        rule.onNode(zone("4")).performClick()
+        rule.waitFor { rule.onAllNodes(zone("3")).fetchSemanticsNodes().size == 1 }
+        rule.onNode(zone("3")).performClick()
+        rule.waitFor { rule.onAllNodes(zone("2")).fetchSemanticsNodes().size == 1 }
+        rule.onNode(zone("2")).performClick()
+        rule.waitFor { rule.onAllNodes(zone("4")).fetchSemanticsNodes().size == 1 }
+        touch("+")
+        rule.waitFor { saved().events.size == 2 }
+        assertEquals(EventTypeEnum.A, saved().events[0].event)
+        assertEquals(0, zones())
+        // the undo gives it back
+        undo()
+        rule.waitFor { rule.onAllNodes(zone("4")).fetchSemanticsNodes().size == 1 }
+    }
+
     /** From the changes of the lineup, the libero for a player touched on
      * court: saved with the player; in their place after a rally. */
     @Test
