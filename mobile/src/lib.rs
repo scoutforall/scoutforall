@@ -7509,6 +7509,69 @@ pub(crate) mod tests {
         assert_eq!(listed_in_app(&again), expected);
     }
 
+    /// The data folder each released version leaves (the database fixtures
+    /// of the core, `core/src/tests/fixtures/db`) opens in the app as on an
+    /// update: no notice, every team and match readable, the home, the
+    /// details and the statistics of every match, of both sides when
+    /// scouted on both (TODO/024).
+    #[test]
+    fn the_data_of_every_released_version_opens_on_an_update() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/src/tests/fixtures/db");
+        let mut versions: Vec<_> = std::fs::read_dir(&fixtures)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with('v'))
+            .collect();
+        versions.sort();
+        assert!(versions.len() >= 7, "{versions:?}");
+        for version in versions {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::copy(
+                fixtures.join(&version).join("data").join(layout::DATABASE),
+                dir.path().join(layout::DATABASE),
+            )
+            .unwrap();
+            let app = Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "it".into())
+                .unwrap_or_else(|e| panic!("{version}: {e:?}"));
+            assert_eq!(app.startup_notice(), None, "{version}");
+            app.home().unwrap_or_else(|e| panic!("{version}: {e:?}"));
+            let mut matches = 0;
+            for team in app.teams().unwrap() {
+                let TeamListing::Team { id: team, .. } = team else {
+                    panic!("{version}: {team:?}");
+                };
+                app.team(team.clone()).unwrap();
+                for m in app.matches(team.clone()).unwrap() {
+                    let MatchListing::Match { id, scouted_by, .. } = m else {
+                        panic!("{version}: {m:?}");
+                    };
+                    if scouted_by.is_some() {
+                        continue;
+                    }
+                    let details = app
+                        .match_details(team.clone(), id.clone())
+                        .unwrap_or_else(|e| panic!("{version} {id}: {e:?}"));
+                    let sides = match details.both_sides {
+                        true => vec![MatchSide::A, MatchSide::B],
+                        false => vec![MatchSide::A],
+                    };
+                    for side in sides {
+                        app.match_stats(
+                            team.clone(),
+                            id.clone(),
+                            side,
+                            StatsScope::Match,
+                            DetailFilter::default(),
+                        )
+                        .unwrap_or_else(|e| panic!("{version} {id} {side:?}: {e:?}"));
+                    }
+                    matches += 1;
+                }
+            }
+            assert!(matches >= 6, "{version}: {matches} matches");
+        }
+    }
+
     /// A database saved by a newer version isn't opened: the app says to
     /// update it, the database stays as it is.
     #[test]
