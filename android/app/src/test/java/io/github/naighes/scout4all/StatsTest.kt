@@ -11,6 +11,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import io.github.naighes.scout4all.core.BlockersEnum
 import io.github.naighes.scout4all.core.EvalEnum
+import io.github.naighes.scout4all.core.SetTypeEnum
+import io.github.naighes.scout4all.core.TechniqueEnum
 import io.github.naighes.scout4all.core.ServeStartEnum
 import androidx.compose.ui.test.hasContentDescription
 import io.github.naighes.scout4all.core.EventTypeEnum
@@ -158,7 +160,8 @@ class ZoneAttacksLanguageTest(private val language: String, private val count: S
     fun theAttacksOfAZone() {
         val team = saveNationalTeam()
         val match = startFirstSet(team)
-        // their reception straight back, then Egonu's kill
+        // their reception straight back, then Egonu's kill on a high set
+        // (the ball coming back, proposed, is out of the distribution)
         serve(team, match, EvalEnum.OVER)
         core { c ->
             val egonu = c.team(team).players.first { it.name == "Paola Egonu" }.id
@@ -167,6 +170,7 @@ class ZoneAttacksLanguageTest(private val language: String, private val count: S
                 // coming over
                 s.choosePlayerFirst(egonu)
                 s.chooseEvent(EventTypeEnum.A)
+                s.chooseTechnique(TechniqueEnum.Set(SetTypeEnum.HIGH))
                 s.chooseEval(EvalEnum.PERFECT)
             }
         }
