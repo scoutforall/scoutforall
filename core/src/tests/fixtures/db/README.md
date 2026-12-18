@@ -76,3 +76,23 @@ does; it never touches the code that saves.
 
 A new release that changes the schema or what is saved adds its version
 here (generator, fixture, `VERSIONS` in `db_fixtures_tests.rs`).
+
+## The released versions facing the new data
+
+Before a release that changes the schema, every released version must
+refuse the data of the new one, never read them, and leave its database
+as it was. `generator/refuse_newer.rs` checks it in the worktree of each
+version (copied to `core/src/tests/refuse_v17.rs`, `mod refuse_v17;` in
+`core/src/tests/mod.rs`): the database, the archives of a match, a team
+with its matches, the training and the whole archive, made by the version
+to release into a folder (`data/scout4all.db`, `match.zip`, `team.zip`,
+`training.zip`, `whole.zip`):
+
+```sh
+V17=<folder> cargo test -p scout4all-core refuses_the_data_of_v17 -- --ignored --nocapture
+```
+
+Run on 2026-12-18 for v1.7 (schema 12, with a start zone, a call and a
+hit), in v1.0.0 to v1.6.1: all refused as newer, the database the same
+byte by byte, no WAL written; in v1.6.1 the whole archive refused by
+`whole_archive::check` too.
