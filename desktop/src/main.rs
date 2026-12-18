@@ -2802,6 +2802,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut app = on_data(&dir);
         let other = app.core.create_local_archive("Beach".into()).unwrap();
+        // its database made now: below it's read twice at once (by `Reopen`
+        // on its thread and here), which the app never does, and two making
+        // the same new file at once both ask for the WAL, one refused
+        let folder = dir
+            .path()
+            .join(scout4all_core::storage::layout::archive_folder(
+                &other.parse().unwrap(),
+            ));
+        drop(
+            scout4all_core::db::open(&folder.join(scout4all_core::storage::layout::DATABASE))
+                .unwrap(),
+        );
         app.update = Update::Available("9.0.0".into());
         let mut main = shown(app);
 
