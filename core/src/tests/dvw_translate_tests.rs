@@ -686,6 +686,37 @@ PR;3;C;O;Rigore;;;;;";
         }
     }
 
+    /// A new setter on the diagonal of the one before, the place of the
+    /// opposite (the double change): the change of setter.
+    #[test]
+    fn a_setter_change_on_the_diagonal() {
+        let mut file = File::new();
+        file.their_serve_error();
+        file.line("*P04");
+        file.ace();
+        let events = translated(&file.finished()).expect("expected the set");
+        assert!(events.contains(&(CS, Some(4))), "{events:?}");
+    }
+
+    /// A new setter off the diagonal of the one before: the libero follows
+    /// the setter and would move, so refused (TODO/004, §2, decision 6).
+    #[test]
+    fn a_setter_change_off_the_diagonal_is_refused() {
+        for setter in [2, 3, 5, 6] {
+            let mut file = File::new();
+            file.their_serve_error();
+            file.line(&format!("*P{setter:02}"));
+            file.ace();
+            assert_eq!(
+                translated(&file.finished()),
+                Err(Issue::Untranslatable(
+                    Untranslatable::SetterChangeOffDiagonal
+                )),
+                "setter {setter}"
+            );
+        }
+    }
+
     /// Their attack blocked (`/`) with our point by nobody (`$$&`), as
     /// files scouted without blocks write it: the block is optional
     /// (TODO/001, §4), their attack blocked is their error (`OE`), as the

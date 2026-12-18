@@ -18,11 +18,12 @@ pub(crate) mod tests {
     use std::collections::BTreeSet;
     use uuid::Uuid;
 
-    /// xorshift64*: the same sets on every run, no dependency.
-    struct Rng(u64);
+    /// xorshift64*: the same sets on every run, no dependency (the
+    /// lineup's fuzz too).
+    pub(crate) struct Rng(u64);
 
     impl Rng {
-        fn new(seed: u64) -> Self {
+        pub(crate) fn new(seed: u64) -> Self {
             Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
         }
 
@@ -33,16 +34,16 @@ pub(crate) mod tests {
             self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
         }
 
-        fn below(&mut self, n: usize) -> usize {
+        pub(crate) fn below(&mut self, n: usize) -> usize {
             (self.next() % (n.max(1) as u64)) as usize
         }
 
-        fn pick<T: Copy>(&mut self, items: &[T]) -> Option<T> {
+        pub(crate) fn pick<T: Copy>(&mut self, items: &[T]) -> Option<T> {
             items.get(self.below(items.len())).copied()
         }
 
         /// One time out of `n`.
-        fn one_in(&mut self, n: usize) -> bool {
+        pub(crate) fn one_in(&mut self, n: usize) -> bool {
             self.below(n) == 0
         }
     }

@@ -6,7 +6,7 @@
 mod tests {
     use crate::constants::DEFAULT_MAX_SUBSTITUTIONS;
     use crate::shapes::{
-        enums::{EvalEnum, EventTypeEnum, PhaseEnum, RoleEnum, TeamSideEnum},
+        enums::{EvalEnum, EventTypeEnum, LineupRulesEnum, PhaseEnum, RoleEnum, TeamSideEnum},
         flags::EventFlags,
         player::PlayerEntry,
         set::SetEntry,
@@ -231,6 +231,30 @@ mod tests {
                         "{context}: libero and a middle blocker both off court"
                     );
                 }
+            }
+        }
+    }
+
+    impl Scout {
+        /// Nobody on court twice; the libero, whichever plays, only in the
+        /// back row and never serving.
+        fn assert_on_court_rules(&self, context: &str) {
+            let court = self.on_court();
+            let mut distinct = court.clone();
+            distinct.sort();
+            distinct.dedup();
+            assert_eq!(distinct.len(), 6, "{context}: duplicate players {court:?}");
+            let libero = self.snapshot.current_lineup.get_current_libero();
+            if let Some(pos) = court.iter().position(|p| *p == libero) {
+                assert!(
+                    [0, 4, 5].contains(&pos),
+                    "{context}: libero in the front row (position {})",
+                    pos + 1
+                );
+                assert!(
+                    !(pos == 0 && self.phase() == PhaseEnum::Break),
+                    "{context}: libero serving"
+                );
             }
         }
     }
@@ -502,6 +526,65 @@ mod tests {
         assert_eq!(scout.rotation(), 0);
         assert_eq!(lineup.get_substitutions().len(), 4);
         scout.assert_libero_rules(p.libero, [p.mb1, p.mb2], "after the double change");
+    }
+
+    /// "Raising the block" (TODO/004, §2, decisions 2-4): we serve, the
+    /// setter in the front row goes out for a tall player in the same place.
+    /// The libero doesn't move and the rotation stays, the tall player sets
+    /// for the program; the setter change to the opposite, the diagonal,
+    /// moves the rotation with it, as ever. The setter back closes it.
+    #[test]
+    fn raising_the_block() {
+        for change_setter in [false, true] {
+            let p = Players::new();
+            let tall = p.bench[0];
+            let mut scout = Scout::new(&p.set(2, TeamSideEnum::Us));
+            let context = |what: &str| format!("{what}, setter change {change_setter}");
+            let libero_at = |scout: &Scout| scout.snapshot.current_lineup.find_position(&p.libero);
+            let libero = libero_at(&scout);
+            assert_eq!(scout.phase(), PhaseEnum::Break);
+            assert!(!scout.snapshot.current_lineup.is_back_row_player(&p.setter));
+            scout.substitute(p.setter, tall);
+            assert_eq!(scout.snapshot.current_lineup.get_setter(), Some(tall));
+            assert_eq!(scout.rotation(), 2, "{}", context("the tall player in"));
+            assert_eq!(
+                libero_at(&scout),
+                libero,
+                "{}",
+                context("the tall player in")
+            );
+            if change_setter {
+                let lineup = &scout.snapshot.current_lineup;
+                assert_eq!(lineup.get_setter_diagonal(), Some(p.opposite));
+                scout.add(event(EventTypeEnum::CS, Some(p.opposite), None));
+                let lineup = &scout.snapshot.current_lineup;
+                assert_eq!(lineup.get_setter(), Some(p.opposite));
+                assert_eq!(lineup.get_opposite(), Some(tall));
+                assert_eq!(scout.rotation(), 5);
+                assert_eq!(libero_at(&scout), libero, "the setter change");
+            }
+            scout.assert_libero_rules(p.libero, [p.mb1, p.mb2], &context("before the serve"));
+            scout.we_score();
+            scout.assert_libero_rules(p.libero, [p.mb1, p.mb2], &context("the break"));
+            // the serve lost: the setter back
+            scout.they_score();
+            scout.assert_libero_rules(p.libero, [p.mb1, p.mb2], &context("the side out"));
+            scout.substitute(tall, p.setter);
+            if change_setter {
+                scout.add(event(EventTypeEnum::CS, Some(p.setter), None));
+            }
+            let lineup = &scout.snapshot.current_lineup;
+            assert_eq!(lineup.get_setter(), Some(p.setter), "{}", context("back"));
+            assert_eq!(
+                lineup.get_opposite(),
+                Some(p.opposite),
+                "{}",
+                context("back")
+            );
+            assert_eq!(scout.rotation(), 2, "{}", context("back"));
+            assert_eq!(lineup.get_substitutions().len(), 2);
+            scout.assert_libero_rules(p.libero, [p.mb1, p.mb2], &context("back"));
+        }
     }
 
     /// The scouting screen recomputes the snapshot from the saved events on
@@ -1010,5 +1093,127 @@ mod tests {
         assert_eq!(coming_in(&scout, p.mb1), p.bench.to_vec());
         scout.substitute(p.mb1, sub);
         assert_eq!(coming_in(&scout, sub), vec![p.mb1]);
+    }
+
+    /// The lineup fuzzed (TODO/004, §2): whole sets of points, substitutions,
+    /// setter changes on the diagonal (the only ones the scouting offers),
+    /// libero changes, the libero out and in, the libero for a player of the
+    /// scout's choice, with each lineup rules. With the current rules, after
+    /// every event: nobody on court twice, the libero only in the back row
+    /// and never serving; the middle blockers by the distance from the setter
+    /// are the players in the places of the middle blockers of the starting
+    /// lineup, passed on by the substitutions, and without the libero for a
+    /// player of choice the libero plays only for them (decision 1). At the
+    /// end the saved events replay to the same lineup.
+    #[test]
+    fn random_sets_keep_the_libero_with_the_middle_blockers() {
+        use crate::tests::rally_fuzz_tests::tests::Rng;
+        for seed in 0..300u64 {
+            let mut rng = Rng::new(seed);
+            let p = Players::new();
+            let rules = LineupRulesEnum::ALL[rng.below(LineupRulesEnum::ALL.len())];
+            let serving = rng
+                .pick(&[TeamSideEnum::Us, TeamSideEnum::Them])
+                .expect("a side");
+            let mut set = p.set(rng.below(6), serving);
+            set.lineup_rules = Some(rules);
+            let mut scout = Scout::new(&set);
+            let everyone: Vec<Uuid> = [p.setter, p.oh1, p.mb2, p.opposite, p.oh2, p.mb1]
+                .into_iter()
+                .chain(p.bench)
+                .collect();
+            let mut middles = [p.mb1, p.mb2];
+            let mut chosen = false;
+            for step in 0..160 {
+                let lineup = &scout.snapshot.current_lineup;
+                let in_game = lineup.get_positions_without_libero();
+                let candidate = match rng.below(12) {
+                    0 => {
+                        let replaced = rng.pick(&in_game);
+                        let out: Vec<Uuid> = everyone
+                            .iter()
+                            .copied()
+                            .filter(|id| !lineup.is_in_the_game(id))
+                            .collect();
+                        rng.pick(&out)
+                            .zip(replaced)
+                            .map(|(enters, out)| event(EventTypeEnum::R, Some(out), Some(enters)))
+                    }
+                    1 => lineup
+                        .get_setter_diagonal()
+                        .map(|id| event(EventTypeEnum::CS, Some(id), None)),
+                    2 => Some(event(EventTypeEnum::CL, None, None)),
+                    3 if rng.one_in(3) => Some(event(EventTypeEnum::LR, None, None)),
+                    4 if rng.one_in(3) => rng
+                        .pick(&in_game)
+                        .map(|id| event(EventTypeEnum::LF, Some(id), None)),
+                    5..=7 => Some(event(EventTypeEnum::OE, None, None)),
+                    _ => match scout.phase() {
+                        PhaseEnum::Break => Some(EventEntry {
+                            eval: Some(EvalEnum::Error),
+                            ..event(EventTypeEnum::S, lineup.get_serving_player(), None)
+                        }),
+                        PhaseEnum::SideOut => Some(event(EventTypeEnum::OS, None, None)),
+                    },
+                };
+                if let Some(candidate) = candidate {
+                    let accepted = scout.options().contains(&candidate.event_type)
+                        && scout.snapshot.clone().add_event(&candidate).is_ok();
+                    if accepted {
+                        match (
+                            candidate.event_type,
+                            candidate.player,
+                            candidate.target_player,
+                        ) {
+                            (EventTypeEnum::R, Some(out), Some(enters)) => {
+                                middles = middles.map(|m| if m == out { enters } else { m });
+                            }
+                            (EventTypeEnum::LF, _, _) => chosen = true,
+                            _ => {}
+                        }
+                        scout.add(candidate);
+                    }
+                }
+                let context = format!("seed {seed}, {rules:?}, step {step}");
+                // the rules up to v0.2.0 replay the sets saved with them
+                // as they were scouted, faults included (the libero on court
+                // when the set starts with a middle blocker serving, the
+                // middle blocker substituted back for the libero): only the
+                // replay is checked
+                if rules == LineupRulesEnum::CURRENT {
+                    scout.assert_on_court_rules(&context);
+                    let lineup = &scout.snapshot.current_lineup;
+                    let mut by_distance = [lineup.get_mb1(), lineup.get_mb2()];
+                    by_distance.sort();
+                    let mut expected = middles.map(Some);
+                    expected.sort();
+                    assert_eq!(by_distance, expected, "{context}: the middle blockers");
+                    let libero = lineup.get_current_libero();
+                    let replaced = lineup
+                        .find_position(&libero)
+                        .map(|at| lineup.get_positions_without_libero()[at]);
+                    if let (false, Some(replaced)) = (chosen, replaced) {
+                        assert!(
+                            middles.contains(&replaced),
+                            "{context}: the libero for another than the middle blockers"
+                        );
+                    }
+                }
+            }
+            set.events = scout.events.clone();
+            let replayed = Scout::new(&set);
+            let context = format!("seed {seed}, {rules:?}, replayed");
+            assert_eq!(replayed.on_court(), scout.on_court(), "{context}");
+            assert_eq!(replayed.rotation(), scout.rotation(), "{context}");
+            assert_eq!(replayed.phase(), scout.phase(), "{context}");
+            assert_eq!(
+                replayed
+                    .snapshot
+                    .current_lineup
+                    .get_positions_without_libero(),
+                scout.snapshot.current_lineup.get_positions_without_libero(),
+                "{context}"
+            );
+        }
     }
 }

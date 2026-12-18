@@ -111,6 +111,10 @@ pub(crate) type At = (usize, usize);
 pub enum Untranslatable {
     SubstitutionInRally,
     SetterChangeInRally,
+    /// A new setter not on the diagonal of the one before (the place of
+    /// the opposite): the libero follows the setter, so it would move,
+    /// even to the front row (TODO/004, §2, decision 6).
+    SetterChangeOffDiagonal,
     /// A touch of theirs keeping the ball after the point.
     TheirTouchAfterTheEnd,
     /// A touch of ours after the point.
@@ -604,13 +608,21 @@ impl SetTranslator<'_> {
                     lineup: false,
                 } if *side == self.us.side => {
                     let setter = self.player(*player, at)?;
-                    let current = self.snapshot.current_lineup.get_setter();
-                    match (current == Some(setter), rally.is_empty()) {
-                        (true, _) => {}
-                        (false, true) => self
+                    let lineup = &self.snapshot.current_lineup;
+                    let current = lineup.get_setter();
+                    let diagonal = lineup.get_setter_diagonal() == Some(setter);
+                    match (current == Some(setter), rally.is_empty(), diagonal) {
+                        (true, _, _) => {}
+                        (false, true, true) => self
                             .apply(EventTypeEnum::CS, Some(setter), None, None, None)
                             .map_err(|issue| (at, issue))?,
-                        (false, false) => {
+                        (false, true, false) => {
+                            return Err((
+                                at,
+                                Issue::Untranslatable(Untranslatable::SetterChangeOffDiagonal),
+                            ));
+                        }
+                        (false, false, _) => {
                             return Err((
                                 at,
                                 Issue::Untranslatable(Untranslatable::SetterChangeInRally),
