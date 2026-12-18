@@ -3954,9 +3954,9 @@ pub(crate) mod screen_tests {
     }
 
     /// Files without the time in their names, chosen at once: the start of
-    /// the one saying it with its time zone near the match (the day of the
-    /// fixture, from midnight), the other by its time only in order
-    /// (TODO/021).
+    /// the one saying it with its time zone near the match (an hour and a
+    /// half after its start, midnight of the day of the fixture in the zone
+    /// of the machine), the other by its time only in order (TODO/021).
     #[test]
     fn the_start_from_what_the_files_say() {
         const MAC: &[u8] =
@@ -3969,7 +3969,14 @@ pub(crate) mod screen_tests {
             .windows(24)
             .position(|w| w == b"2026-12-17T12:03:55+0100")
             .unwrap();
-        let near = [&MAC[..at], b"2015-01-25T01:30:00+0100", &MAC[at + 24..]].concat();
+        let start = chrono::DateTime::parse_from_rfc3339(
+            &core.match_details(team.clone(), m.clone()).unwrap().date,
+        )
+        .unwrap()
+            + chrono::TimeDelta::minutes(90);
+        let said = start.format("%Y-%m-%dT%H:%M:%S%z").to_string();
+        assert_eq!(said.len(), 24, "{said}");
+        let near = [&MAC[..at], said.as_bytes(), &MAC[at + 24..]].concat();
         let (mac, android) = (
             dir.path().join("Movie Recording.mov"),
             dir.path().join("GX010001.mp4"),
@@ -3987,10 +3994,7 @@ pub(crate) mod screen_tests {
         assert_eq!(
             files,
             [
-                (
-                    "Movie Recording.mov".into(),
-                    Some("2015-01-25T01:30:00+01:00".into())
-                ),
+                ("Movie Recording.mov".into(), Some(start.to_rfc3339())),
                 ("GX010001.mp4".into(), None),
             ]
         );
