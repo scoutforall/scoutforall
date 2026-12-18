@@ -93,9 +93,11 @@ mod tests {
 
     #[test]
     fn a_call_that_is_not_a_set_of_the_middle_blockers_is_refused() {
-        // the sets of the others, the codes of DataVolley, nothing
+        // the sets of the others, the attacks with no set (of the middle
+        // blockers too), the codes of DataVolley, nothing
         for code in [
-            "A", "S", "5", "6", "9", "Q", "0", "8", "K1", "KE", "PP", "", " 1", "1 ", "C C",
+            "A", "S", "5", "6", "9", "Q", "0", "8", "PP", "P2", "PR", "K1", "KE", "", " 1", "1 ",
+            "C C",
         ] {
             assert!(SetterCallEnum::from_str(code).is_err(), "{code:?}");
         }

@@ -94,10 +94,12 @@ impl AttackZoneEnum {
 }
 
 impl SetterCallEnum {
-    /// Every call: the sets of the middle blockers, then none.
+    /// Every call: the sets of the middle blockers (not their attacks with
+    /// no set, 023 G), then none.
     pub fn all() -> Vec<SetterCallEnum> {
         SetTypeEnum::available(RoleEnum::MiddleBlocker, false)
             .into_iter()
+            .filter(|set| !set.without_set())
             .map(SetterCallEnum::Quick)
             .chain(std::iter::once(SetterCallEnum::NoQuick))
             .collect()
