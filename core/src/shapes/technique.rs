@@ -111,8 +111,9 @@ impl SetTypeEnum {
             (MiddleBlocker, _) => &[One, Two, Three, Four, C, DoubleC, B, Seven, Fast],
             (OutsideHitter, false) => &[High, Five, Super, Nine, Quick],
             (OppositeHitter, false) => &[High, Six, Super, Quick],
-            (OutsideHitter, true) => &[High, Pipe],
-            (OppositeHitter, true) => &[High, Eight],
+            // behind, the start zone tells pipe, 9 or 7 (023 B, decision 13)
+            (OutsideHitter, true) => &[High, Super, Pipe],
+            (OppositeHitter, true) => &[High, Super, Eight],
             (Setter, _) => return vec![SetterDump, Overpass],
             (Libero, _) => return vec![],
         };

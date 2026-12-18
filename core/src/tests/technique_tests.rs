@@ -63,11 +63,17 @@ mod tests {
                 false,
                 vec![High, Six, Super, Quick, SecondTouch, Overpass],
             ),
-            (OutsideHitter, true, vec![High, Pipe, SecondTouch, Overpass]),
+            // behind, the super too (023 B, decision 13): the start zone
+            // tells pipe, 9 or 7
+            (
+                OutsideHitter,
+                true,
+                vec![High, Super, Pipe, SecondTouch, Overpass],
+            ),
             (
                 OppositeHitter,
                 true,
-                vec![High, Eight, SecondTouch, Overpass],
+                vec![High, Super, Eight, SecondTouch, Overpass],
             ),
             // the setter attacks on their second touch or on the ball
             // coming back, the libero never

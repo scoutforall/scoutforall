@@ -103,6 +103,62 @@ mod tests {
         );
     }
 
+    /// The details of the attacks of both sides kept in the touches fused;
+    /// none on the freeball made of the one received.
+    #[test]
+    fn the_details_of_the_attacks_of_both_sides_are_kept() {
+        use crate::shapes::attack::{AttackDetails, AttackHitEnum, AttackZoneEnum, SetterCallEnum};
+        use crate::shapes::technique::SetTypeEnum;
+        let theirs = AttackDetails {
+            start_zone: Some(AttackZoneEnum::Four),
+            call: Some(SetterCallEnum::NoQuick),
+            hit: Some(AttackHitEnum::Soft),
+        };
+        let ours = AttackDetails {
+            start_zone: Some(AttackZoneEnum::Three),
+            call: Some(SetterCallEnum::Quick(SetTypeEnum::One)),
+            hit: Some(AttackHitEnum::Hard),
+        };
+        let with = |event: EventEntry, attack: AttackDetails| EventEntry { attack, ..event };
+        let a = vec![
+            event(S, Some(Positive), 10),
+            event(D, Some(Positive), 13),
+            event(OF, None, 14),
+            with(event(A, Some(Perfect), 16), ours),
+        ];
+        let b = vec![
+            event(P, Some(Positive), 11),
+            with(event(A, Some(Negative), 12), theirs),
+        ];
+        let lines = |events: &[EventEntry]| -> Vec<(usize, usize)> {
+            events
+                .iter()
+                .map(|e| {
+                    (
+                        usize::try_from((e.timestamp - at(0)).num_seconds()).unwrap_or_default(),
+                        0,
+                    )
+                })
+                .collect()
+        };
+        let touches = fused(&a, &lines(&a), &b, &lines(&b));
+        let told: Vec<_> = touches
+            .iter()
+            .map(|(side, e)| (*side, e.event_type, e.attack))
+            .collect();
+        assert_eq!(
+            told,
+            vec![
+                (Side::A, S, AttackDetails::default()),
+                (Side::B, P, AttackDetails::default()),
+                (Side::B, A, theirs),
+                (Side::A, D, AttackDetails::default()),
+                (Side::B, FB, AttackDetails::default()),
+                (Side::A, A, ours),
+            ]
+        );
+    }
+
     #[test]
     fn a_freeball_received_with_the_freeball_sent_is_left_out() {
         let a = [

@@ -125,6 +125,8 @@ fn freeballs(events: Vec<Lined>) -> Vec<Lined> {
                     side.other(),
                     EventEntry {
                         event_type: EventTypeEnum::FB,
+                        // a freeball: never the details of an attack
+                        attack: Default::default(),
                         ..e.clone()
                     },
                     *line,

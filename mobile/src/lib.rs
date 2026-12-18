@@ -12413,6 +12413,71 @@ pub(crate) mod tests {
         assert!(both.len() > one.len());
     }
 
+    /// The details of an attack imported (023 B, C, D) saved in the
+    /// database: the start zone, the call on the set before it, the hit;
+    /// nothing on the other events.
+    #[test]
+    fn the_details_of_the_attacks_imported_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "en");
+        let text = String::from_utf8(THREE_SETS.to_vec()).unwrap();
+        let tail = ";;;;;;;;1;1;1;;;;1;2;3;4;5;6;11;12;13;14;15;16;";
+        let attack = format!("*02AH#{tail}\n");
+        assert!(text.contains(&attack));
+        let file = text.replacen(
+            &attack,
+            &format!("*01EQ+K1F{tail}\n*02AT#X5~45~P{tail}\n"),
+            1,
+        );
+        let choice = DvwChoice {
+            opponent: DvwOpponent::NewTeam,
+            ..dvw_choice(DvwSide::Home, None)
+        };
+        app.import_dvw(file.into_bytes(), choice).unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("scout4all.db")).unwrap();
+        let mut statement = db
+            .prepare(
+                "SELECT side, event_type, technique, attack_start_zone, setter_call, attack_hit
+                 FROM events
+                 WHERE attack_start_zone IS NOT NULL OR setter_call IS NOT NULL
+                    OR attack_hit IS NOT NULL",
+            )
+            .unwrap();
+        type Row = (
+            String,
+            String,
+            Option<String>,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+        );
+        let rows: Vec<Row> = statement
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![(
+                "a".to_string(),
+                "A".to_string(),
+                Some("Q".to_string()),
+                Some(4),
+                Some("1".to_string()),
+                Some("P".to_string())
+            )]
+        );
+    }
+
     /// The report shows the logos of the match: ours and the one of an
     /// opponent that is a team.
     #[test]
