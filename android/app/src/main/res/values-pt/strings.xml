@@ -843,4 +843,6 @@
     <string name="include_matches_note">O arquivo inclui as partidas, com os dados das equipes adversárias e o seu scout sobre elas.</string>
     <string name="attack_start_zone">Zona de partida do ataque</string>
     <string name="attack_start_zone_from">de %1$s</string>
+    <!-- the button of the sets not in the row, read by TalkBack -->
+    <string name="other_sets">Outros levantamentos</string>
 </resources>

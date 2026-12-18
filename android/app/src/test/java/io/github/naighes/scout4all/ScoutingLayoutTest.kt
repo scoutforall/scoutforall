@@ -123,6 +123,26 @@ class ScoutingLayoutTest(private val screen: Size) {
         assertFits("theWingAttackEvaluation")
     }
 
+    /** Our attack by a middle blocker: eleven sets, as many as fit at
+     * 48dp, the others behind "…" (023, decision 16); and the menu of
+     * those. */
+    @Test
+    fun theMiddleAttackEvaluation() {
+        scout()
+        touch("+")
+        // Sarah Fahr, middle blocker, in the front row
+        touch("17")
+        touch("attack")
+        rule.waitForText("hole")
+        assertFits("theMiddleAttackEvaluation")
+        // where they don't all fit
+        if (rule.onAllNodes(hasText("…") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
+            touch("…")
+            rule.waitForText("P2", substring = true)
+            rule.shot("scouting-theMiddleAttackSets-$screen")
+        }
+    }
+
     /** Our block: the zones at the net, how many blocked. */
     @Test
     fun theBlockEvaluation() {

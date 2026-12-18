@@ -22,6 +22,7 @@ mod tests {
             enums::{EvalEnum, EventTypeEnum, RoleEnum, TeamSideEnum},
             flags::ReceptionSchemeEnum,
             player::PlayerEntry,
+            set_uses::SetTypeCounts,
             snapshot::EventEntry,
             stats::{Metric, StatsFilter},
             technique::{ServeTypeEnum, TechniqueEnum},
@@ -1620,5 +1621,109 @@ mod tests {
         // the other P1: not remembered, the rule
         session.set_inverted_p1(true);
         assert_eq!(session.attack_zone(), Some(Z::Four));
+    }
+
+    /// The sets of a middle blocker in a row of six buttons (023,
+    /// combinations decision 16): the most used before this set, the one
+    /// chosen always; the attacks of this set don't move the row, those of
+    /// the sets before and of the matches before do. The serves all.
+    #[tokio::test]
+    async fn the_sets_shown_of_a_middle_blocker() {
+        use crate::shapes::technique::SetTypeEnum::{self, *};
+        let shown = |session: &ScoutingSession, slots: usize| -> Vec<SetTypeEnum> {
+            session
+                .shown_techniques(slots)
+                .into_iter()
+                .filter_map(|t| match t {
+                    TechniqueEnum::Set(set) => Some(set),
+                    TechniqueEnum::Serve(_) => None,
+                })
+                .collect()
+        };
+        // they serve, we receive and the middle blocker in 3 attacks
+        let middle_attacks = async |session: &mut ScoutingSession, players: &[Uuid]| {
+            session.choose_event(P).await.unwrap();
+            session.choose_player(players[6]).await.unwrap();
+            session.choose_eval(EvalEnum::Positive).await.unwrap();
+            session.choose_event(A).await.unwrap();
+            session.choose_player(players[2]).await.unwrap();
+        };
+        // nothing used: the gender not told, as the men's
+        let by_default = vec![One, Two, C, DoubleC, Seven];
+        let mut s = scouting().await;
+        s.session.choose_event(S).await.unwrap();
+        let serves = s.session.available_techniques();
+        assert_eq!(s.session.shown_techniques(1), serves);
+        assert_eq!(s.session.shown_techniques(0), serves);
+        // our serve coming back: the middle attacks it, the ball coming
+        // back proposed and shown
+        s.session.choose_eval(EvalEnum::Over).await.unwrap();
+        s.session.choose_event(A).await.unwrap();
+        s.session.choose_player(s.players[2]).await.unwrap();
+        assert_eq!(s.session.technique(), Some(TechniqueEnum::Set(Overpass)));
+        assert_eq!(shown(&s.session, 6), [One, Two, C, DoubleC, Overpass]);
+        assert_eq!(s.session.available_techniques().len(), 11);
+        assert_eq!(
+            s.session.shown_techniques(11),
+            s.session.available_techniques()
+        );
+        // saved as a 1, the point to them
+        s.session.choose_technique(TechniqueEnum::Set(One)).unwrap();
+        s.session.choose_eval(EvalEnum::Error).await.unwrap();
+        middle_attacks(&mut s.session, &s.players).await;
+        assert_eq!(s.session.technique(), Some(TechniqueEnum::Set(One)));
+        assert_eq!(shown(&s.session, 6), by_default);
+        // the fast chosen: in place of the least used
+        s.session
+            .choose_technique(TechniqueEnum::Set(Fast))
+            .unwrap();
+        assert_eq!(shown(&s.session, 6), [One, Two, C, DoubleC, Fast]);
+        for _ in 0..2 {
+            s.session.choose_eval(EvalEnum::Error).await.unwrap();
+            middle_attacks(&mut s.session, &s.players).await;
+            s.session
+                .choose_technique(TechniqueEnum::Set(Fast))
+                .unwrap();
+        }
+        s.session.choose_eval(EvalEnum::Error).await.unwrap();
+        // three fast attacks in this set: the row as it started
+        middle_attacks(&mut s.session, &s.players).await;
+        assert_eq!(shown(&s.session, 6), by_default);
+        s.session.choose_eval(EvalEnum::Error).await.unwrap();
+        // the next set: the fast first, then the 1
+        let mut m = s.session.current_match().clone();
+        m.sets.push(s.session.set().clone());
+        let set_writer = Arc::new(SqliteSetWriter::new(s.db.clone(), Language::default()));
+        let set = set_writer
+            .create(
+                &m,
+                2,
+                TeamSideEnum::Them,
+                s.players[..6].try_into().unwrap(),
+                s.players[6],
+                None,
+                s.players[0],
+                vec![],
+            )
+            .await
+            .unwrap();
+        let snapshot = set.compute_snapshot(m.max_substitutions).unwrap();
+        let next = |before: SetTypeCounts| {
+            ScoutingSession::new(
+                m.clone(),
+                set.clone(),
+                snapshot.clone(),
+                set_writer.clone(),
+                crate::tests::clock::utc_now(),
+            )
+            .with_set_types_before(before, SetTypeCounts::new())
+        };
+        let mut session = next(SetTypeCounts::new());
+        middle_attacks(&mut session, &s.players).await;
+        assert_eq!(shown(&session, 6), [One, Two, C, DoubleC, Fast]);
+        // and the matches before, after them: B and 7, then the default
+        let mut session = next([(B, 5), (Seven, 1)].into_iter().collect());
+        middle_attacks(&mut session, &s.players).await;
+        assert_eq!(shown(&session, 6), [One, Two, B, Seven, Fast]);
     }
 }

@@ -375,6 +375,45 @@ class ScoutingTest {
         rule.waitFor { rule.onAllNodes(zone("4")).fetchSemanticsNodes().size == 1 }
     }
 
+    /** The eleven sets of a middle blocker (023, decision 16): where they
+     * don't all fit, the ones the team uses the most and "…" for the
+     * others, read as such; one chosen from there goes in the row, in
+     * place of the least used, and is saved with the attack; the next
+     * attack, the row as it was. */
+    @Test
+    fun theSetsOfAMiddleBlockerNotInTheRow() {
+        show()
+        val inRow = { code: String -> rule.onAllNodes(hasContentDescription(code) and hasClickAction()).fetchSemanticsNodes().size }
+        val others = hasContentDescription(string(R.string.other_sets)) and hasClickAction()
+        val attack = { event: Boolean ->
+            // Sarah Fahr, middle blocker, in the front row
+            touch("17")
+            // after our dig, the attack is the only event she can make
+            if (event) touch("attack")
+            rule.waitForText("hole")
+        }
+        touch("+")
+        attack(true)
+        // a new women's team: 1, 2, CC, 7, F, as many as fit
+        assertEquals(1, inRow("1"))
+        assertEquals(0, inRow("B"))
+        rule.onNode(others).performClick()
+        rule.onNode(hasText("B") and hasClickAction()).performClick()
+        rule.waitFor { inRow("B") == 1 }
+        touch("+")
+        rule.waitFor { saved().events.size == 2 }
+        assertEquals(EventTypeEnum.A, saved().events[0].event)
+        assertEquals("B", saved().events[0].technique)
+        // the dig of Ekaterina Antropova, behind, and the middle blocker
+        // again: B not in the row in this set
+        touch("9")
+        touch("defense")
+        touch("+")
+        attack(false)
+        assertEquals(0, inRow("B"))
+        rule.onNode(others).assertExists()
+    }
+
     /** From the changes of the lineup, the libero for a player touched on
      * court: saved with the player; in their place after a rally. */
     @Test

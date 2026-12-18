@@ -78,6 +78,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -135,6 +137,7 @@ import io.github.naighes.scout4all.core.ScoutingStep
 import io.github.naighes.scout4all.core.EvalEnum
 import io.github.naighes.scout4all.core.ServeTypeEnum
 import io.github.naighes.scout4all.core.TechniqueChoice
+import io.github.naighes.scout4all.core.TechniquesRow
 import io.github.naighes.scout4all.core.AttackZoneShown
 import io.github.naighes.scout4all.core.BlockersChoice
 import io.github.naighes.scout4all.core.BlockersEnum
@@ -155,6 +158,9 @@ data class ScoutingView(
     val playerEvents: List<EventChoice>,
     val evals: List<EvalChoice>,
     val techniques: List<TechniqueChoice>,
+    /** the row of the techniques for each number of buttons the screen
+     * has room for, one to all: the one of `n` at `n - 1` */
+    val techniqueRows: List<TechniquesRow> = emptyList(),
     val replacements: List<ScoutingPlayer>,
     /** who can go out though not on court: out while the libero plays in
      * their place */
@@ -443,6 +449,7 @@ class ScoutingViewModel(
                 .orEmpty(),
             evals = s.availableEvals(),
             techniques = s.availableTechniques(),
+            techniqueRows = s.techniqueRows(),
             replacements = s.replacementChoices(),
             outForTheLibero = s.playerChoices()
                 .takeIf { state.step == ScoutingStep.PLAYER }
@@ -1212,7 +1219,7 @@ private fun Choices(view: ScoutingView, model: ScoutingViewModel, startsHere: Bo
                 if (view.starts.isNotEmpty()) {
                     ServesAndRally(view.techniques, view.otherEvents, model, teamsOfBoth(view.state))
                 }
-                else if (view.techniques.isNotEmpty()) Techniques(view.techniques, model)
+                else if (view.techniques.isNotEmpty()) TechniquesThatFit(view.techniqueRows, model)
                 if (startsHere && view.starts.isNotEmpty()) {
                     ServeStarts(view.starts, model::start, Modifier.heightIn(min = 48.dp).height(IntrinsicSize.Min))
                 }
@@ -1489,10 +1496,27 @@ private fun Evals(evals: List<EvalChoice>, model: ScoutingViewModel) = Row(
     }
 }
 
-/** The set or serve the evaluation saves, in a row, never to scroll for:
- * the code and the word for it, if any and whole; the chosen one is filled. */
+/** The sets or serves as many as fit at 48dp each (023, decision 16): all
+ * where they fit; else the ones the team uses the most and the one chosen,
+ * the others behind the last button. */
 @Composable
-private fun Techniques(techniques: List<TechniqueChoice>, model: ScoutingViewModel, modifier: Modifier = Modifier) = Row(
+private fun TechniquesThatFit(rows: List<TechniquesRow>, model: ScoutingViewModel) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // n buttons and the n - 1 spaces between them
+    val slots = ((maxWidth + 4.dp) / (48.dp + 4.dp)).toInt().coerceIn(1, rows.size)
+    val row = rows[slots - 1]
+    Techniques(row.shown, model, more = row.more)
+}
+
+/** The set or serve the evaluation saves, in a row, never to scroll for:
+ * the code and the word for it, if any and whole; the chosen one is filled.
+ * The `more` behind the last button, in a menu. */
+@Composable
+private fun Techniques(
+    techniques: List<TechniqueChoice>,
+    model: ScoutingViewModel,
+    modifier: Modifier = Modifier,
+    more: List<TechniqueChoice> = emptyList(),
+) = Row(
     modifier,
     horizontalArrangement = Arrangement.spacedBy(4.dp),
 ) {
@@ -1533,6 +1557,31 @@ private fun Techniques(techniques: List<TechniqueChoice>, model: ScoutingViewMod
                 contentPadding = padding,
                 shape = MaterialTheme.shapes.medium,
             ) { content() }
+        }
+    }
+    if (more.isNotEmpty()) {
+        var open by remember(more) { mutableStateOf(false) }
+        val others = stringResource(R.string.other_sets)
+        Box(Modifier.weight(1f)) {
+            OutlinedButton(
+                onClick = { open = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { contentDescription = others },
+                contentPadding = PaddingValues(0.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Text("…", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                more.forEach { t ->
+                    DropdownMenuItem(
+                        text = { Text(t.name) },
+                        onClick = {
+                            open = false
+                            model.technique(t)
+                        },
+                    )
+                }
+            }
         }
     }
 }

@@ -21,10 +21,11 @@ use crate::{
         flags::{BlockersEnum, EventFlags, ReceptionSchemeEnum},
         r#match::MatchEntry,
         set::SetEntry,
+        set_uses::{SetTypeCounts, SetTypeUses},
         snapshot::{AttackZones, EventEntry, Snapshot},
         stats::Stats,
         team::TeamEntry,
-        technique::{ServeTypeEnum, TechniqueEnum},
+        technique::{ServeTypeEnum, SetTypeEnum, TechniqueEnum},
     },
 };
 use std::{fmt, sync::Arc};
@@ -136,6 +137,8 @@ struct Theirs {
     earlier_stats: Stats,
     /// where B's attackers started from last in the sets before this one
     earlier_zones: AttackZones,
+    /// the sets B used the most, before this set
+    set_type_uses: SetTypeUses,
     /// the sets of B before this one, from B's side
     earlier: Vec<SetEntry>,
     /// the inverted P1 of B, written on every touch of B saved
@@ -157,6 +160,8 @@ pub struct ScoutingSession {
     earlier_stats: Stats,
     /// where the attackers started from last in the sets before this one
     earlier_zones: AttackZones,
+    /// the sets A used the most, before this set
+    set_type_uses: SetTypeUses,
     step: ScoutingStep,
     event: Option<EventTypeEnum>,
     player: Option<Uuid>,
@@ -218,6 +223,13 @@ impl ScoutingSession {
             current_match.max_substitutions,
         );
         let inverted_p1 = last_inverted_p1(&current_match, &set);
+        let set_type_uses = SetTypeUses::of_sets(
+            current_match
+                .sets
+                .iter()
+                .filter(|s| s.set_number < set.set_number),
+            current_match.team.gender,
+        );
         Self {
             current_match,
             set,
@@ -226,6 +238,7 @@ impl ScoutingSession {
             side: Side::A,
             earlier_stats,
             earlier_zones,
+            set_type_uses,
             step: ScoutingStep::Event,
             event: None,
             player: None,
@@ -257,7 +270,9 @@ impl ScoutingSession {
             .rev()
             .find(|(side, _)| *side == Side::B)
             .is_some_and(|(_, e)| e.flags.inverted_p1());
+        let set_type_uses = SetTypeUses::of_sets(std::iter::empty(), team.gender);
         self.theirs = Some(Theirs {
+            set_type_uses,
             team,
             start_a: a,
             start_b: b,
@@ -286,6 +301,7 @@ impl ScoutingSession {
         let theirs = self.theirs.map(|theirs| Theirs {
             earlier_stats,
             earlier_zones,
+            set_type_uses: SetTypeUses::of_sets(before.iter(), theirs.team.gender),
             inverted_p1: match theirs.touches.iter().any(|(side, _)| *side == Side::B) {
                 true => theirs.inverted_p1,
                 false => earlier_inverted_p1(earlier, &theirs.start_b),
@@ -294,6 +310,16 @@ impl ScoutingSession {
             ..theirs
         });
         Self { theirs, ..self }
+    }
+
+    /// The sets each team used in its matches before this one: A's, and
+    /// B's scouting both sides (ignored scouting A alone).
+    pub fn with_set_types_before(mut self, a: SetTypeCounts, b: SetTypeCounts) -> Self {
+        self.set_type_uses = std::mem::take(&mut self.set_type_uses).with_before(a);
+        if let Some(theirs) = self.theirs.as_mut() {
+            theirs.set_type_uses = std::mem::take(&mut theirs.set_type_uses).with_before(b);
+        }
+        self
     }
 
     /// Whether both sides are scouted.
@@ -1022,6 +1048,35 @@ impl ScoutingSession {
             .last()
             .filter(|(side, _)| *side != self.side)
             .map(|(_, e)| e)
+    }
+
+    /// The techniques of `available_techniques` shown in a row of `slots`
+    /// (see `SetTypeUses::shown`): the sets the team uses the most and the
+    /// one chosen, where they don't all fit; the serves all.
+    pub fn shown_techniques(&self, slots: usize) -> Vec<TechniqueEnum> {
+        let available = self.available_techniques();
+        let sets: Vec<SetTypeEnum> = available
+            .iter()
+            .filter_map(|t| match t {
+                TechniqueEnum::Set(set) => Some(*set),
+                TechniqueEnum::Serve(_) => None,
+            })
+            .collect();
+        if sets.is_empty() {
+            return available;
+        }
+        let chosen = match self.technique() {
+            Some(TechniqueEnum::Set(set)) => Some(set),
+            _ => None,
+        };
+        let uses = match (self.side, &self.theirs) {
+            (Side::B, Some(theirs)) => &theirs.set_type_uses,
+            _ => &self.set_type_uses,
+        };
+        uses.shown(&sets, chosen, slots)
+            .into_iter()
+            .map(TechniqueEnum::Set)
+            .collect()
     }
 
     /// The set or serve chosen before the scout picks one: the set told by

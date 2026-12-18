@@ -831,4 +831,6 @@
     <string name="include_matches_note">アーカイブには試合と、相手チームのデータおよびそのスカウティングが含まれます。</string>
     <string name="attack_start_zone">攻撃開始ゾーン</string>
     <string name="attack_start_zone_from">%1$sから</string>
+    <!-- the button of the sets not in the row, read by TalkBack -->
+    <string name="other_sets">他のトス</string>
 </resources>

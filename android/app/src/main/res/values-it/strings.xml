@@ -843,4 +843,6 @@
     <string name="include_matches_note">L\'archivio comprende le partite, con i dati delle squadre avversarie e il tuo scout su di loro.</string>
     <string name="attack_start_zone">Zona di partenza dell\'attacco</string>
     <string name="attack_start_zone_from">da %1$s</string>
+    <!-- the button of the sets not in the row, read by TalkBack -->
+    <string name="other_sets">Altre alzate</string>
 </resources>
