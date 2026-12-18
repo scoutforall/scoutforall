@@ -5,20 +5,20 @@
 - aes 0.9.4
     Copyright (c) 2018-2024 The RustCrypto Project Developers
     Copyright (c) 2018 Artyom Pavlov
-- ahash 0.8.12
+- ahash 0.8.17
     Copyright (c) 2018 Tom Kaitchuck
 - aho-corasick 1.1.5
     Copyright (c) 2015 Andrew Gallant
-- android_system_properties 0.1.6
+- android_system_properties 0.1.7
     Copyright 2016 Nicolas Silva
     Copyright (c) 2013 Nicolas Silva
-- anstyle 1.0.14
+- anstyle 1.0.15
     Copyright (c) Individual contributors
-- anyhow 1.0.104
+- anyhow 1.0.105
     David Tolnay
 - anymap3 1.1.0
     Copyright © 2014–2022 Chris Morgan
-- arrayvec 0.7.8
+- arrayvec 0.7.9
     Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
 - as-raw-xcb-connection 1.0.1
     Copyright 2019 as-raw-xcb-connection Contributers
@@ -48,20 +48,20 @@
     Stjepan Glavina
 - async-lock 3.5.0
     Stjepan Glavina
-- async-process 2.5.0
+- async-process 2.6.0
     Stjepan Glavina
 - async-recursion 1.2.0
     Robert Usher
-- async-signal 0.2.14
+- async-signal 0.2.15
     John Nunley
-- async-task 4.7.1
+- async-task 4.8.0
     Stjepan Glavina
 - async-trait 0.1.92
     David Tolnay
 - atomic-waker 1.1.2
     Copyright (c) 2016 Alex Crichton
     Copyright (c) 2017 The Tokio Authors
-- aws-lc-sys 0.47.0
+- aws-lc-sys 0.48.0
     Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
     Copyright (c) 2014-2024 Google Inc.
     Copyright (c) 2025-2026 Google Inc.
@@ -89,19 +89,19 @@
     Copyright (c) 2023 The Rust Project Developers
 - bitflags 1.3.2, 2.13.2
     Copyright (c) 2014 The Rust Project Developers
-- bitstream-io 2.6.0
+- bitstream-io 4.10.0
     Copyright (c) 2017 Brian Langenberger
 - block 0.1.6
     Steven Sheldon
-- block-buffer 0.10.4, 0.12.1, 0.9.0
+- block-buffer 0.10.4, 0.12.2, 0.9.0
     Copyright (c) 2018-2025 The RustCrypto Project Developers
 - block2 0.5.1, 0.6.2
     Mads Marquart
 - blocking 1.7.0
     the blocking authors
-- bstr 1.13.1
+- bstr 1.14.0
     Copyright (c) 2018-2019 Andrew Gallant
-- bumpalo 3.20.3
+- bumpalo 3.20.4
     Copyright (c) 2019 Nick Fitzgerald
 - by_address 1.2.1
     Copyright (c) 2017 Matt Brubeck
@@ -109,17 +109,17 @@
     Copyright (c) 2019 Daniel "Lokathor" Gee.
 - bytemuck_derive 1.12.1
     Copyright (c) 2019 Daniel "Lokathor" Gee.
-- byteorder 1.5.0
+- byteorder 1.5.1
     Copyright (c) 2015 Andrew Gallant
 - byteorder-lite 0.1.0
     Copyright (c) 2015 Andrew Gallant
-- bytes 1.12.1
+- bytes 1.12.2
     Copyright (c) 2018 Carl Lerche
 - bzip2 0.6.1
     Copyright (c) 2014-2025 Alex Crichton and Contributors
 - calloop 0.13.0, 0.14.5
     Copyright (c) 2018 Victor Berger
-- calloop-wayland-source 0.3.0, 0.4.1
+- calloop-wayland-source 0.3.0, 0.4.2
     Copyright (c) 2023 Kirill Chibisov
 - camino 1.2.6
     Without Boats, Ashley Williams, Steve Klabnik, Rain
@@ -135,22 +135,22 @@
     Copyright (c) 2018 magiclen.org (Ron Li)
 - chinese-variant 1.1.6
     Copyright (c) 2018 magiclen.org (Ron Li)
-- chrono 0.4.45
+- chrono 0.4.46
     Copyright (c) 2014, Kang Seonghoon.
 - cipher 0.5.2
     Copyright (c) 2016-2025 RustCrypto Developers
 - citationberg 0.7.0
     Copyright 2023 Martin Haug
-- clap 4.6.7
+- clap 4.6.10
     Copyright Individual contributors
     Copyright (c) Individual contributors
-- clap_builder 4.6.7
+- clap_builder 4.6.10
     Copyright Individual contributors
     Copyright (c) Individual contributors
-- clap_derive 4.6.7
+- clap_derive 4.6.9
     Copyright Individual contributors
     Copyright (c) Individual contributors
-- clap_lex 1.1.1
+- clap_lex 1.1.2
     Copyright Individual contributors
     Copyright (c) Individual contributors
 - clipboard_x11 0.4.3
@@ -167,21 +167,19 @@
     the color authors
 - color_quant 1.1.0
     Copyright (c) 2016 PistonDevelopers
-- combine 4.6.9
-    Copyright (c) 2015 Markus Westerlind
 - comemo 0.5.1
     Laurenz
 - comemo-macros 0.5.1
     Laurenz
 - concurrent-queue 2.5.0
     Stjepan Glavina, Taiki Endo, John Nunley
-- console 0.16.6
+- console 0.16.8
     Copyright (c) 2017 Armin Ronacher <armin.ronacher@active-4.com>
-- const-oid 0.10.2
+- const-oid 0.10.3
     Copyright (c) 2020-2026 The RustCrypto Project Developers
 - convert_case 0.10.0
     Copyright (c) 2025 rutrum
-- cookie 0.18.2
+- cookie 0.18.4
     Copyright 2017 Sergio Benitez
     Copyright 2014 Alex Chricton
     Copyright (c) 2017 Sergio Benitez
@@ -208,9 +206,9 @@
     Copyright (c) 2022 System76
 - cpubits 0.1.1
     Copyright (c) 2023-2026 The RustCrypto Project Developers
-- cpufeatures 0.2.17, 0.3.1
+- cpufeatures 0.2.17, 0.3.2
     Copyright (c) 2020-2026 The RustCrypto Project Developers
-- crc32fast 1.5.5
+- crc32fast 1.5.6
     Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
 - crokey 1.5.1
     Copyright (c) 2022 Canop
@@ -228,7 +226,7 @@
     Copyright (c) 2019 Timon
 - cryoglyph 0.1.0
     Héctor Ramón Jiménez
-- crypto-common 0.1.7, 0.2.2
+- crypto-common 0.1.6, 0.2.2
     Copyright (c) 2021-2026 RustCrypto Developers
 - crypto-mac 0.10.0
     Copyright (c) 2017 Artyom Pavlov
@@ -238,7 +236,7 @@
     Copyright (c) 2015 Andrew Gallant
 - ctor 0.10.1
     Matt Mastracci
-- ctutils 0.4.8
+- ctutils 0.4.9
     Copyright (c) 2025-2026 The RustCrypto Project Developers
 - cursor-icon 1.2.0
     Copyright 2023 Kirill Chibisov
@@ -311,9 +309,9 @@
     Copyright (c) 2017 Maik Klein
 - equivalent 1.0.3
     Copyright (c) 2016--2023
-- erased-serde 0.4.11
+- erased-serde 0.4.12
     David Tolnay
-- errno 0.3.14
+- errno 0.3.15
     Copyright (c) 2014 Chris Wong
 - etagere 0.2.15
     Copyright 2020 Nicolas Silva
@@ -334,9 +332,9 @@
     Stjepan Glavina
 - fdeflate 0.3.7
     The image-rs Developers
-- fearless_simd 0.4.1, 1.2.0
+- fearless_simd 0.4.1, 1.3.0
     Copyright (c) 2018 Raph Levien
-- filetime 0.2.29
+- filetime 0.2.30
     Copyright (c) 2014 Alex Crichton
 - flate2 1.1.11
     Copyright (c) 2014-2026 Alex Crichton
@@ -353,7 +351,7 @@
 - font-types 0.10.1, 0.11.3, 0.12.7
     Copyright 2019 Fontations Developers
     Copyright (c) 2019 Fontations Developers
-- fontconfig-parser 0.5.8
+- fontconfig-parser 0.5.9
     Copyright (c) 2021 Riey
 - fontdb 0.23.0
     Copyright (c) 2020 Yevhenii Reizner
@@ -363,13 +361,13 @@
     Copyright (c) 2017 The foreign-types Developers
 - foreign-types-shared 0.1.1, 0.3.1
     Copyright (c) 2017 The foreign-types Developers
-- form_urlencoded 1.2.2
+- form_urlencoded 1.2.3
     Copyright (c) 2013-2016 The rust-url developers
 - four-cc 0.4.0
     Copyright (c) 2020 David Holroyd
 - fs-err 3.3.2
     Andrew Hickman
-- fs4 1.1.0
+- fs4 1.1.1
     Copyright (c) 2015 The Rust Project Developers
 - futures 0.3.34
     Copyright (c) 2016 Alex Crichton
@@ -386,7 +384,7 @@
 - futures-io 0.3.34
     Copyright (c) 2016 Alex Crichton
     Copyright (c) 2017 The Tokio Authors
-- futures-lite 2.6.1
+- futures-lite 2.7.0
     Copyright (c) 2016 Alex Crichton
     Copyright (c) 2017 The Tokio Authors
 - futures-macro 0.3.34
@@ -401,9 +399,9 @@
 - futures-util 0.3.34
     Copyright (c) 2016 Alex Crichton
     Copyright (c) 2017 The Tokio Authors
-- generic-array 0.14.7
+- generic-array 0.14.9
     Copyright (c) 2015 Bartłomiej Kamiński
-- getrandom 0.2.17, 0.3.4, 0.4.3
+- getrandom 0.2.17, 0.4.4
     Copyright (c) 2018-2026 The rust-random Project Developers
     Copyright (c) 2014 The Rust Project Developers
 - gif 0.13.3, 0.14.2
@@ -432,9 +430,9 @@
 - guillotiere 0.6.2, 0.7.0
     Copyright 2019 Nicolas Silva
     Copyright (c) 2019 Nicolas Silva
-- h2 0.4.20
+- h2 0.4.21
     Copyright (c) 2017 h2 authors
-- h264-reader 0.8.0
+- h264-reader 0.9.0
     Copyright (c) 2018 David Holroyd
 - half 2.7.1
     Kathryn Long
@@ -443,7 +441,7 @@
     Copyright (c) 2020 Yevhenii Reizner
 - hash32 0.2.1
     Copyright (c) 2018 Jorge Aparicio
-- hashbrown 0.15.5, 0.16.1, 0.17.1
+- hashbrown 0.15.5, 0.16.1, 0.17.2
     Copyright (c) 2016 Amanieu d'Antras
 - hayagriva 0.10.1
     Martin Haug
@@ -451,7 +449,7 @@
     Copyright (c) The Hayro Authors
 - hayro-ccitt 0.3.0, 0.4.0
     Copyright (c) The Hayro Authors
-- hayro-cmap 0.1.1
+- hayro-cmap 0.1.2
     Copyright (c) The Hayro Authors
 - hayro-interpret 0.7.0
     Copyright (c) The Hayro Authors
@@ -478,7 +476,7 @@
     Ceri Storey
 - hmac 0.10.1, 0.13.0
     Copyright (c) 2017 Artyom Pavlov
-- http 1.5.0
+- http 1.6.0
     Copyright 2017 http-rs authors
     Copyright (c) 2017 http-rs authors
 - http-auth 0.1.10
@@ -490,14 +488,14 @@
     Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
 - httparse 1.10.1
     Copyright (c) 2015-2025 Sean McArthur
-- hybrid-array 0.4.15
+- hybrid-array 0.4.16
     Copyright (c) 2022-2026 The RustCrypto Project Developers
-- hyper 1.12.0
+- hyper 1.13.1
     Copyright (c) 2014-2026 Sean McArthur
-- hyper-rustls 0.27.10
+- hyper-rustls 0.27.11
     Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
     Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
-- hyper-util 0.1.21
+- hyper-util 0.1.22
     Copyright (c) 2023-2025 Sean McArthur
 - hypher 0.1.8
     Laurenz
@@ -532,16 +530,16 @@
     Copyright (c) 2013-2025 The rust-url developers
 - idna_adapter 1.2.2
     Copyright (c) The rust-url developers
-- if-addrs 0.15.0
+- if-addrs 0.16.0
     Copyright 2018 MaidSafe.net limited.
     Copyright 2020 messense
 - image 0.25.10
     The image-rs Developers
-- image-webp 0.2.4
+- image-webp 0.2.5
     the image-webp authors
 - imagesize 0.13.0, 0.14.0
     Copyright (c) 2017 Maiddog
-- indexmap 2.14.2
+- indexmap 2.15.0
     Copyright (c) 2016--2017
 - indicatif 0.18.6
     Copyright (c) 2017 Armin Ronacher <armin.ronacher@active-4.com>
@@ -550,9 +548,9 @@
 - inout 0.2.6
     Copyright (c) 2022-2025 The RustCrypto Project Developers
     Copyright (c) 2022 Artyom Pavlov
-- inventory 0.3.25
+- inventory 0.3.27
     David Tolnay
-- ipnet 2.12.2
+- ipnet 2.12.3
     Copyright 2017 Juniper Networks, Inc.
 - is-docker 0.2.0
     Copyright (c) 2023 Sean Larkin
@@ -562,17 +560,17 @@
     Copyright (c) 2015
 - itoa 1.0.19
     David Tolnay
-- jiff 0.2.42, 1.0.3
+- jiff 0.2.46, 1.1.1
     Copyright (c) 2015 Andrew Gallant
-- jiff-core 0.1.4, 1.0.2
+- jiff-core 0.1.8, 1.1.1
     Copyright (c) 2015 Andrew Gallant
-- jiff-tzdb 0.1.9
+- jiff-tzdb 0.1.10
     Copyright (c) 2015 Andrew Gallant
 - jiff-tzdb-platform 0.1.3
     Copyright (c) 2015 Andrew Gallant
-- jni 0.22.4
+- jni 0.22.5
     jni team
-- jni-macros 0.22.4
+- jni-macros 0.22.5
     the jni-macros authors
 - jni-sys 0.4.1
     Copyright (c) 2015 The rust-jni-sys Developers
@@ -601,7 +599,7 @@
     Copyright © 2003-2009 Bruce D. Evans or
     Copyright © 2008 Stephen L. Moshier or
     Copyright © 2017-2018 Arm Limited
-- libsqlite3-sys 0.40.0
+- libsqlite3-sys 0.41.0
     Copyright (c) 2014 The rusqlite developers
 - lilt 0.8.2
     Copyright (c) 2024 ejjonny
@@ -609,15 +607,15 @@
     the linebender_resource_handle authors
 - linked-hash-map 0.5.6
     Copyright (c) 2015 The Rust Project Developers
-- linux-keyutils 0.2.5
-    landhb
+- linux-keyutils 0.2.6
+    Copyright (c) 2022 landhb
 - linux-raw-sys 0.12.1, 0.4.15
     Dan Gohman
 - lipsum 0.9.1
     Copyright (c) 2017 Martin Geisler
-- litrs 1.0.1
+- litrs 1.1.0
     Copyright (c) 2020 Project Developers
-- lock_api 0.4.14
+- lock_api 0.4.14, 0.5.0
     Copyright (c) 2016 The Rust Project Developers
 - log 0.4.35
     Copyright (c) 2014 The Rust Project Developers
@@ -646,7 +644,7 @@
     Copyright (c) 2006-2009 Graydon Hoare
     Copyright (c) 2009-2013 Mozilla Foundation
     Copyright (c) 2016 Artyom Pavlov
-- memchr 2.8.3
+- memchr 2.8.4
     Copyright (c) 2015 Andrew Gallant
 - memmap2 0.9.12
     Copyright (c) 2020 Yevhenii Reizner
@@ -665,13 +663,13 @@
     Copyright (c) 2017 Frommi
     Copyright (c) 2017-2024 oyvindln
     Copyright (c) 2020 Frommi
-- mio 1.2.4
+- mio 1.2.6
     Copyright (c) 2014 Carl Lerche and other MIO contributors
 - mp4 0.14.0
     Copyright (c) 2020 Alfred Gutierrez
-- mp4ra-rust 0.3.0
+- mp4ra-rust 0.6.0
     David Holroyd
-- mpeg4-audio-const 0.2.0
+- mpeg4-audio-const 0.3.0
     Copyright (c) 2020 David Holroyd
 - multiversion_no_op 1.0.0
     Copyright Mozilla Foundation
@@ -679,8 +677,10 @@
     Copyright (c) 2025 The gfx-rs developers
 - ndarray 0.17.2
     Copyright (c) 2015 - 2021 Ulrik Sverdrup "bluss",
-- nix 0.31.3
+- nix 0.32.0
     Copyright (c) 2015 Carl Lerche + nix-rust Authors
+- no_std_io2 0.9.4
+    Copyright (c) 2020-2021  Brendan Molloy <brendan@bbqsrc.net>
 - nom 7.1.3, 8.0.0
     Copyright (c) 2014-2019 Geoffroy Couprie
 - nom-language 0.1.0
@@ -729,6 +729,8 @@
     the objc2-foundation authors
 - objc2-quartz-core 0.3.2
     the objc2-quartz-core authors
+- objc2-uniform-type-identifiers 0.3.2
+    the objc2-uniform-type-identifiers authors
 - objc_exception 0.1.2
     Steven Sheldon
 - once_cell 1.21.4
@@ -753,9 +755,9 @@
     Copyright (c) 2015 Erik Hedvall
 - parking 2.2.1
     Copyright 2014-2020 The Rust Project Developers
-- parking_lot 0.12.5
+- parking_lot 0.12.5, 0.13.0
     Copyright (c) 2016 The Rust Project Developers
-- parking_lot_core 0.9.12
+- parking_lot_core 0.10.0, 0.9.12
     Copyright (c) 2016 The Rust Project Developers
 - paste 1.0.15
     David Tolnay
@@ -780,29 +782,29 @@
     Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 - pico-args 0.5.0
     Copyright (c) 2019 Yevhenii Reizner
-- pin-project 1.1.13
+- pin-project 1.2.0
     the pin-project authors
-- pin-project-internal 1.1.13
+- pin-project-internal 1.2.0
     the pin-project-internal authors
-- pin-project-lite 0.2.17
+- pin-project-lite 0.2.19
     the pin-project-lite authors
 - piper 0.2.5
     Stjepan Glavina, John Nunley
 - plain 0.2.3
     Copyright (c) 2017 Plain contributors
-- plist 1.10.3
+- plist 1.10.5
     Copyright (c) 2015 Edward Barnard
 - png 0.17.16, 0.18.1
     Copyright (c) 2015 nwin
-- polling 3.11.0
+- polling 3.12.0
     Stjepan Glavina, John Nunley
-- pollster 0.4.0
+- pollster 1.0.3
     Copyright (c) 2020-2021 Joshua Barretto
 - polycool 0.4.0
     Copyright (c) 2018 Raph Levien
 - portable-atomic 1.15.0
     the portable-atomic authors
-- postcard 1.1.3
+- postcard 1.2.0
     Copyright (c) 2019 Anthony James Munns
 - powerfmt 0.2.1
     Copyright 2023 Jacob Pratt et al.
@@ -830,7 +832,7 @@
     Copyright © 2018, Simonas Kazlauskas
 - publicsuffix 2.3.0
     Copyright (c) 2016 Rushmore Mushambi
-- qrcode 0.14.1
+- qrcode 0.15.0
     Copyright (c) 2016 kennytm
 - quick-error 2.0.1
     Copyright (c) 2015 The quick-error Developers
@@ -838,7 +840,7 @@
     Copyright (c) 2016 Johann Tuffe
 - quote 1.0.47
     David Tolnay
-- rand 0.10.3, 0.8.8
+- rand 0.10.5, 0.8.8
     copyright assignment is required to contribute to the Rand project.
     Copyright 2018 Developers of the Rand project
     Copyright (c) 2014 The Rust Project Developers
@@ -854,7 +856,7 @@
     Copyright 2018 Developers of the Rand project
 - range-alloc 0.1.5
     Copyright (c) 2023 The gfx-rs developers
-- rangemap 1.8.0
+- rangemap 1.9.0
     Copyright 2019-2022 Jeff Parsons, and [contributors](https://github.com/jeffparsons/rangemap/contributors)
     Copyright 2019 Jeffrey Parsons
 - rapidhash 4.5.1
@@ -869,16 +871,16 @@
     Copyright (c) 2010 The Rust Project Developers
 - rayon-core 1.13.0
     Copyright (c) 2010 The Rust Project Developers
-- read-fonts 0.35.0, 0.39.2, 0.41.0
+- read-fonts 0.35.0, 0.39.2, 0.47.0
     Copyright 2019 Fontations Developers
     Copyright (c) 2019 Fontations Developers
-- regex 1.13.1
+- regex 1.13.2
     Copyright (c) 2014 The Rust Project Developers
-- regex-automata 0.4.18
+- regex-automata 0.4.19
     Copyright (c) 2014 The Rust Project Developers
 - regex-cache 0.2.1
     Copyright 2017 1aim GmbH
-- regex-syntax 0.6.29, 0.8.11
+- regex-syntax 0.6.29, 0.8.12
     Copyright (c) 2014 The Rust Project Developers
 - renderdoc-sys 1.1.0
     Copyright (c) 2022 Eyal Kalderon
@@ -887,11 +889,11 @@
     Copyright (c) 2016-2026 Sean McArthur
 - resvg 0.45.1, 0.47.0
     Copyright 2017 the Resvg Authors
-- retina 0.4.21
+- retina 0.4.22
     Scott Lamb
-- rfc6381-codec 0.2.0
+- rfc6381-codec 0.3.0
     Copyright (c) 2018 David Holroyd
-- rfd 0.17.2
+- rfd 0.18.0
     Copyright (c) 2022 Bartłomiej Maryńczak
 - rgb 0.8.53
     Copyright (c) 2019 Kornel
@@ -899,25 +901,25 @@
     Matthew Shapiro
 - rml_rtmp 0.8.0
     Matthew Shapiro
-- roxmltree 0.20.0, 0.21.2
+- roxmltree 0.20.0, 0.21.3
     Copyright (c) 2018 Yevhenii Reizner
-- rusqlite 0.42.0
+- rusqlite 0.44.0
     Copyright (c) 2014 The rusqlite developers
 - rust_decimal 1.43.0
     Copyright (c) 2016 Paul Mason
-- rustc-hash 1.1.0, 2.1.3
+- rustc-hash 1.1.0, 2.1.5
     The Rust Project Developers
 - rustfft 6.4.1
     Copyright (c) 2015 The RustFFT Developers
 - rustix 0.38.44, 1.1.6
     Dan Gohman, Jakub Konka
-- rustls 0.23.46
+- rustls 0.23.49
     Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
     Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 - rustls-native-certs 0.8.5
     Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
     Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
-- rustls-pki-types 1.15.1
+- rustls-pki-types 1.16.0
     Copyright 2023 Dirkjan Ochtman
     Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
 - rustls-platform-verifier 0.7.1
@@ -929,9 +931,6 @@
 - rustybuzz 0.20.1
     Copyright (c) HarfBuzz developers
     Copyright (c) 2020 Yevhenii Reizner
-- safe_arch 1.2.0
-    Copyright (c) 2023 Daniel "Lokathor" Gee.
-    Copyright (c) 2020 Daniel "Lokathor" Gee.
 - same-file 1.0.6
     Copyright (c) 2017 Andrew Gallant
 - scoped-tls 1.0.1
@@ -944,23 +943,23 @@
     Copyright (c) 2017
 - sctk-adwaita 0.10.1
     Copyright (c) 2022 Bartłomiej Maryńczak
-- sdp-types 0.1.8
+- sdp-types 0.2.0
     Copyright (c) 2017 Sebastian Dröge <sebastian@centricular.com>.
 - security-framework 3.7.0
     Copyright (c) 2015 Steven Fackler
 - security-framework-sys 2.17.0
     Copyright (c) 2015 Steven Fackler
-- self_update 1.3.3
+- self_update 1.4.0
     Copyright (c) 2017 James Kominick
 - semver 1.0.28
     David Tolnay
-- serde 1.0.229
+- serde 1.0.230
     Erick Tryzelaar, David Tolnay
-- serde_core 1.0.229
+- serde_core 1.0.230
     Erick Tryzelaar, David Tolnay
-- serde_derive 1.0.229
+- serde_derive 1.0.230
     Erick Tryzelaar, David Tolnay
-- serde_json 1.0.154
+- serde_json 1.0.157
     the serde_json authors
 - serde_path_to_error 0.1.20
     David Tolnay
@@ -976,7 +975,7 @@
     Copyright (c) 2016 Artyom Pavlov
     Copyright (c) 2009-2013 Mozilla Foundation
     Copyright (c) 2006-2009 Graydon Hoare
-- sha2 0.10.9, 0.11.1, 0.9.9
+- sha2 0.10.9, 0.11.3, 0.9.9
     Copyright (c) 2016-2026 The RustCrypto Project Developers
     Copyright (c) 2016 Artyom Pavlov
     Copyright (c) 2009-2013 Mozilla Foundation
@@ -985,25 +984,25 @@
     Copyright (c) 2017 tokio-jsonrpc developers
 - signal-hook-mio 0.2.5
     Copyright (c) 2017 tokio-jsonrpc developers
-- signal-hook-registry 1.4.8
+- signal-hook-registry 1.4.9
     Copyright (c) 2017 tokio-jsonrpc developers
 - simd-adler32 0.3.10
     Copyright (c) [2021] [Marvin Countryman]
-- simd_cesu8 1.2.0
+- simd_cesu8 1.2.1
     Sean C. Roach
 - simdutf8 0.1.5
     Hans Kratz
 - simplecss 0.2.2
     Copyright (c) 2018 Reizner Evgeniy
-- siphasher 1.0.4
+- siphasher 1.0.5
     Copyright 2012-2016 The Rust Project Developers.
     Copyright 2016-2026 Frank Denis.
-- skrifa 0.37.0, 0.42.1, 0.44.0
+- skrifa 0.37.0, 0.42.1, 0.50.0
     Copyright 2019 Fontations Developers
     Copyright (c) 2019 Fontations Developers
 - slab 0.4.12
     Copyright (c) 2019 Carl Lerche
-- smallvec 1.16.5
+- smallvec 1.16.6
     Copyright (c) 2018 The Servo Project Developers
 - smawk 0.3.3
     Copyright (c) 2017 Martin Geisler
@@ -1013,7 +1012,7 @@
     Copyright (c) 2018 Lucas Timmins & Victor Berger
 - smol_str 0.2.2
     Aleksey Kladov
-- socket2 0.5.10, 0.6.5
+- socket2 0.5.10, 0.6.7
     Copyright (c) 2014 Alex Crichton
 - softbuffer 0.4.8
     Copyright 2022 Kirill Chibisov
@@ -1055,7 +1054,7 @@
     Nicolas Silva
 - svgtypes 0.15.3, 0.16.2
     Copyright (c) 2018 Yevhenii Reizner
-- swash 0.2.10
+- swash 0.2.11
     Copyright (c) 2020 Chad Brokaw
 - syn 2.0.119, 3.0.10
     David Tolnay
@@ -1065,14 +1064,16 @@
     Copyright (c) 2017 Tristan Hume, Keith Hall, Google Inc and other contributors
 - sys-locale 0.3.2
     Copyright (c) 2021 1Password
-- system-configuration 0.7.0
+- system-configuration 0.8.0
     Copyright (c) 2024 Mullvad VPN AB
 - system-configuration-sys 0.6.0
     Copyright (c) 2024 Mullvad VPN AB
-- tar 0.4.46
+- tar 0.4.47
     Copyright (c) The tar-rs Project Contributors
 - tempfile 3.27.0
     Copyright (c) 2015 Steven Allen
+- termcolor 1.4.1
+    Copyright (c) 2015 Andrew Gallant
 - textwrap 0.16.4
     Copyright (c) 2016 Martin Geisler
 - thin-vec 0.2.21
@@ -1091,7 +1092,7 @@
     Copyright (c) 2023 John Nunley
 - tinyvec 1.13.3
     Copyright (c) 2019 Daniel "Lokathor" Gee.
-- tokio 1.54.1
+- tokio 1.54.2
     Copyright (c) Tokio Contributors
 - tokio-macros 2.7.2
     Copyright (c) 2019 Yoshua Wuyts
@@ -1101,16 +1102,16 @@
     Copyright (c) 2017 quininer kel
 - tokio-util 0.7.20
     Copyright (c) Tokio Contributors
-- toml 0.8.23, 1.2.1+spec-1.1.0
+- toml 0.8.23, 1.2.3+spec-1.1.0
     Copyright Individual contributors
     Copyright (c) Individual contributors
 - toml_datetime 0.6.11, 1.1.3+spec-1.1.0
     Copyright Individual contributors
     Copyright (c) Individual contributors
-- toml_edit 0.22.27, 0.25.19+spec-1.1.0
+- toml_edit 0.22.27, 0.25.22+spec-1.1.0
     Copyright Individual contributors
     Copyright (c) Individual contributors
-- toml_parser 1.1.5+spec-1.1.0
+- toml_parser 1.1.7+spec-1.1.0
     Copyright Individual contributors
     Copyright (c) Individual contributors
 - toml_write 0.1.2
@@ -1126,34 +1127,34 @@
     Copyright (c) 2019 Tower Contributors
 - tower-service 0.3.3
     Copyright (c) 2019 Tower Contributors
-- tracing 0.1.44
+- tracing 0.1.45
     Copyright (c) 2019 Tokio Contributors
-- tracing-attributes 0.1.31
+- tracing-attributes 0.1.32
     Copyright (c) 2019 Tokio Contributors
-- tracing-core 0.1.36
+- tracing-core 0.1.37
     Copyright (c) 2019 Tokio Contributors
-- tract-core 0.23.10
+- tract-core 0.23.11
     Mathieu Poumeyrol
-- tract-data 0.23.10
+- tract-data 0.23.11
     Mathieu Poumeyrol
-- tract-extra 0.23.10
+- tract-extra 0.23.11
     Mathieu Poumeyrol
-- tract-hir 0.23.10
+- tract-hir 0.23.11
     Mathieu Poumeyrol
-- tract-linalg 0.23.10
+- tract-linalg 0.23.11
     Mathieu Poumeyrol
-- tract-nnef 0.23.10
+- tract-nnef 0.23.11
     Mathieu Poumeyrol
-- tract-onnx 0.23.10
+- tract-onnx 0.23.11
     Mathieu Poumeyrol
-- tract-onnx-opl 0.23.10
+- tract-onnx-opl 0.23.11
     Mathieu Poumeyrol
-- tract-transformers 0.23.10
+- tract-transformers 0.23.11
     Mathieu Poumeyrol, Louis Chouraki
 - transpose 0.2.3
     Copyright 2022 The transpose developers
     Copyright (c) 2022 The transpose Developers
-- trash 5.4.0
+- trash 5.4.2
     Copyright 2019 Artúr Barnabás Kovács
 - try-lock 0.2.5
     Copyright (c) 2018-2023 Sean McArthur
@@ -1198,7 +1199,7 @@
 - unicode-script 0.5.9
     Copyright 2021 The Unicode-rs Developers
     Copyright (c) 2019 Manish Goregaokar
-- unicode-segmentation 1.13.3
+- unicode-segmentation 1.14.0
     Copyright (c) 2015 The Rust Project Developers
 - unicode-vo 0.1.0
     Copyright (c) 2018 Reizner Evgeniy
@@ -1212,7 +1213,7 @@
     David Tolnay
 - unscanny 0.1.0
     Laurenz
-- url 2.5.8
+- url 2.5.9
     Copyright (c) 2013-2025 The rust-url developers
 - urlencoding 2.1.3
     © 2016 Bertram Truong
@@ -1225,7 +1226,7 @@
     Copyright Mozilla Foundation
 - utf_types 1.0.0
     Copyright Mozilla Foundation
-- uuid 1.29.2
+- uuid 1.29.3
     Copyright (c) 2014 The Rust Project Developers
     Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
 - v4l 0.14.0
@@ -1236,7 +1237,7 @@
     Copyright 2020 the Vello Authors
 - vello_cpu 0.0.8
     Copyright 2020 the Vello Authors
-- walkdir 2.5.0
+- walkdir 2.5.1
     Copyright (c) 2015 Andrew Gallant
 - want 0.3.2
     Copyright (c) 2018-2019 Sean McArthur
@@ -1292,7 +1293,7 @@
     Copyright (c) 2025 The gfx-rs developers
 - wgpu-types 27.0.1
     Copyright (c) 2025 The gfx-rs developers
-- wide 1.7.1
+- wide 1.8.0
     Copyright 2020 Daniel "Lokathor" Gee
     Copyright (c) 2020 Daniel "Lokathor" Gee
     Copyright (c) 2020 Daniel "Lokathor" Gee.
@@ -1316,17 +1317,17 @@
     Copyright (c) Microsoft Corporation.
 - windows-interface 0.58.0, 0.59.3
     Copyright (c) Microsoft Corporation.
-- windows-link 0.2.1
+- windows-link 0.101.0, 0.2.1
     Copyright (c) Microsoft Corporation.
 - windows-numerics 0.3.1
     Copyright (c) Microsoft Corporation.
-- windows-registry 0.6.1
+- windows-registry 0.101.0
     Copyright (c) Microsoft Corporation.
-- windows-result 0.2.0, 0.4.1
+- windows-result 0.101.0, 0.2.0, 0.4.1
     Copyright (c) Microsoft Corporation.
-- windows-strings 0.1.0, 0.5.1
+- windows-strings 0.1.0, 0.101.0, 0.5.1
     Copyright (c) Microsoft Corporation.
-- windows-sys 0.52.0, 0.60.2, 0.61.2
+- windows-sys 0.101.0, 0.52.0, 0.60.2, 0.61.2
     Copyright (c) Microsoft Corporation.
 - windows-targets 0.52.6, 0.53.5
     Copyright (c) Microsoft Corporation.
@@ -1351,7 +1352,7 @@
     Copyright 2019 x11rb Contributers
 - xattr 1.7.0
     Copyright (c) 2015 Steven Allen
-- xcursor 0.3.11
+- xcursor 0.3.12
     Copyright (c) 2020 Samuele Esposito
 - xkbcommon-dl 0.4.2
     Copyright (c) 2023 Kirill Chibisov
@@ -1360,7 +1361,7 @@
     Copyright (c) 2022-2023 John Nunley
 - xmlwriter 0.1.0
     Copyright (c) 2019 Reizner Evgeniy
-- xmp-writer 0.3.3
+- xmp-writer 0.3.4
     Martin Haug
 - yaml-rust 0.4.5
     Copyright (c) 2015 Chen Yuheng
@@ -1372,27 +1373,27 @@
     Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - zbus_names 4.3.5
     Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
-- zcheapstr 1.2.0
+- zcheapstr 1.4.0
     Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
 - zeno 0.3.3
     Copyright (c) 2020 Chad Brokaw
-- zerocopy 0.8.63
+- zerocopy 0.8.66
     Copyright 2023 The Fuchsia Authors
     Copyright 2019 The Fuchsia Authors.
-- zerocopy-derive 0.8.63
+- zerocopy-derive 0.8.66
     Copyright 2023 The Fuchsia Authors
     Copyright 2019 The Fuchsia Authors.
-- zeroize 1.9.1
+- zeroize 1.9.2
     Copyright (c) 2018-2026 The RustCrypto Project Developers
 - zeroize_derive 1.5.0
     Copyright (c) 2019-2026 The RustCrypto Project Developers
-- zip 9.5.0
+- zip 9.9.0
     Copyright (c) 2014 Mathijs van de Nes
 - zmij 1.0.23
     David Tolnay
-- zune-core 0.4.12, 0.5.3
+- zune-core 0.4.12, 0.5.5
     Copyright (c) zune-image developers
-- zune-jpeg 0.4.21, 0.5.15
+- zune-jpeg 0.4.21, 0.5.17
     Copyright (c) zune-image developers
 - zvariant 5.15.1
     Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -1423,15 +1424,15 @@ SOFTWARE.
 
 === Apache-2.0 ===
 
-- ab_glyph 0.2.32
+- ab_glyph 0.2.33
     Alex Butler
 - ab_glyph_rasterizer 0.1.10
     Alex Butler
 - approx 0.5.1
     Brendan Zabarauskas
-- aws-lc-rs 1.19.0
+- aws-lc-rs 1.20.0
     Copyright Amazon.com, Inc. or its affiliates.
-- aws-lc-sys 0.47.0
+- aws-lc-sys 0.48.0
     Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
     Copyright (c) 2014-2024 Google Inc.
     Copyright (c) 2025-2026 Google Inc.
@@ -1453,11 +1454,11 @@ SOFTWARE.
     Héctor Ramón Jiménez
 - clipboard_wayland 0.2.2
     Héctor Ramón Jiménez
-- codespan-reporting 0.12.0
+- codespan-reporting 0.12.0, 0.13.1
     Brendan Zabarauskas
 - codex 0.3.0
     The Typst Project Developers
-- constant_time_eq 0.6.1
+- constant_time_eq 0.6.2
     Cesar Eduardo Barros
 - dpi 0.1.2
     Copyright (c) 2018 Jorge Aparicio
@@ -1474,7 +1475,7 @@ SOFTWARE.
     Copyright 2022 Kirill Chibisov
 - lzma-rust2 0.25.0
     the lzma-rust2 authors
-- moxcms 0.8.1
+- moxcms 0.8.2
     Copyright 2024 Radzivon Bartoshyk
     Copyright (c) Radzivon Bartoshyk. All rights reserved.
 - mundy 0.2.3
@@ -1489,18 +1490,18 @@ SOFTWARE.
     l1npengtul
 - nokhwa-core 0.1.9
     l1npengtul
-- owned_ttf_parser 0.25.1
+- owned_ttf_parser 0.25.3
     Alex Butler
 - phonenumber 0.3.10+9.0.33
     Gabriel Féron, Ruben De Smet, meh.
-- pic-scale 0.7.12
+- pic-scale 0.7.17
     Copyright 2024 Radzivon Bartoshyk
     Copyright (c) Radzivon Bartoshyk. All rights reserved.
 - prost 0.14.6
     Dan Burkert, Lucio Franco, Casper Meijn, Tokio Contributors
 - prost-derive 0.14.6
     Dan Burkert, Lucio Franco, Casper Meijn, Tokio Contributors
-- pxfm 0.1.30
+- pxfm 0.2.2
     Copyright 2024 Radzivon Bartoshyk
     Copyright (c) Radzivon Bartoshyk. All rights reserved.
 - ryu 1.0.23
@@ -1511,8 +1512,10 @@ SOFTWARE.
     Copyright (C) 1989, 1991 Free Software Foundation, Inc.,
 - spirv 0.3.0+sdk-1.3.268.0
     Lei Zhang
-- sync_wrapper 1.0.2
+- sync_wrapper 1.0.3
     Actyx AG
+- target-lexicon 0.13.6
+    Dan Gohman
 - typst 0.15.1
     The Typst Project Developers
 - typst-assets 0.15.1
@@ -1750,7 +1753,7 @@ END OF TERMS AND CONDITIONS
 
 === Unicode-3.0 ===
 
-- icu_collator 2.4.0
+- icu_collator 2.4.1
     Copyright © 2020-2024 Unicode, Inc.
 - icu_collator_data 2.4.0
     Copyright © 2020-2024 Unicode, Inc.
@@ -1857,21 +1860,23 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 
 - option-ext 0.2.0
     Simon Ochsenreither
-- uniffi 0.32.2
+- uniffi 0.33.0
     the uniffi authors
-- uniffi_bindgen 0.32.2
+- uniffi_bindgen 0.33.0
     the uniffi_bindgen authors
-- uniffi_core 0.32.2
+- uniffi_core 0.33.0
     the uniffi_core authors
-- uniffi_internal_macros 0.32.2
+- uniffi_internal_macros 0.33.0
     the uniffi_internal_macros authors
-- uniffi_macros 0.32.2
+- uniffi_macros 0.33.0
     the uniffi_macros authors
-- uniffi_meta 0.32.2
+- uniffi_meta 0.33.0
     the uniffi_meta authors
-- uniffi_pipeline 0.32.2
+- uniffi_parse_rs 0.33.0
+    the uniffi_parse_rs authors
+- uniffi_pipeline 0.33.0
     the uniffi_pipeline authors
-- uniffi_udl 0.32.2
+- uniffi_udl 0.33.0
     the uniffi_udl authors
 
 Mozilla Public License Version 2.0
@@ -2253,9 +2258,9 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 - arrayref 0.3.9
     Copyright (c) 2015 David Roundy <roundyd@physics.oregonstate.edu>
-- openh264 0.9.9
+- openh264 0.9.10
     Ralf Biedert
-- openh264-sys2 0.9.9
+- openh264-sys2 0.9.10
     Ralf Biedert
 
 Copyright (c) 2015 David Roundy <roundyd@physics.oregonstate.edu>
@@ -2344,7 +2349,7 @@ authorization of the copyright holder.
     Copyright (c) 2024 Orson Peters
 - slotmap 1.1.1
     Copyright (c) 2021 Orson Peters <orsonpeters@gmail.com>
-- zlib-rs 0.6.8
+- zlib-rs 0.6.10
     (C) 2024 Trifecta Tech Foundation
 
 Copyright (c) 2024 Orson Peters
@@ -2443,9 +2448,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 === BSD-3-Clause ===
 
-- zstd 0.14.3
+- zstd 0.14.5
     Copyright (c) 2026, Alexandre Bury
-- zstd-safe 8.2.0
+- zstd-safe 8.4.0
     Copyright (c) 2026, Alexandre Bury
 
 BSD 3-Clause License
@@ -2534,7 +2539,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 === BSL-1.0 ===
 
-- clipboard-win 5.4.3
+- clipboard-win 5.5.0
     Douman
 - error-code 3.4.0
     Douman
@@ -2590,6 +2595,44 @@ Redistribution and use in source and binary forms, with or without modification,
 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+=== BSD-2-Clause, BSD-3-Clause ===
+
+- zstd-sys 2.2.0+zstd.1.6.0
+    Copyright (c) 2026, Alexandre Bury
+    Copyright (C) 2013-2016, Yann Collet.
+    Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+The decoders for legacy formats, in zstd/lib/legacy/, include code under the
+2-clause BSD license:
+
+BSD 2-Clause License
+
+Copyright (C) 2013-2016, Yann Collet.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 === BSD-3-Clause ===
@@ -2735,49 +2778,9 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-=== BSD-3-Clause ===
-
-- zstd-sys 2.1.2+zstd.1.5.7
-    Copyright (c) 2026, Alexandre Bury
-    Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
-
-The auto-generated bindings are under the 3-clause BSD license:
-
-BSD License
-
-For Zstandard software
-
-Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
- * Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-
- * Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
- * Neither the name Facebook, nor Meta, nor the names of its contributors may
-   be used to endorse or promote products derived from this software without
-   specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-
 === BSD-3-Clause, ISC ===
 
-- aws-lc-sys 0.47.0
+- aws-lc-sys 0.48.0
     Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
     Copyright (c) 2014-2024 Google Inc.
     Copyright (c) 2025-2026 Google Inc.
@@ -3110,7 +3113,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 === CC0-1.0 ===
 
-- ppmd-rust 1.5.2
+- ppmd-rust 1.6.0
     Copyright 2026 The ppmd-rust authors
 
 CC0 1.0 Universal
@@ -3236,7 +3239,7 @@ this CC0 or use of the Work.
 
 === CDLA-Permissive-2.0 ===
 
-- webpki-root-certs 1.0.11
+- webpki-root-certs 1.0.12
     the webpki-root-certs authors
 
 # Community Data License Agreement - Permissive - Version 2.0
@@ -3304,7 +3307,7 @@ insights.
 
 === ISC ===
 
-- aws-lc-rs 1.19.0
+- aws-lc-rs 1.20.0
     Copyright Amazon.com, Inc. or its affiliates.
 
 SPDX-License-Identifier: ISC AND (Apache-2.0 OR ISC)
@@ -3532,7 +3535,7 @@ THIS SOFTWARE.
 
 === ISC ===
 
-- rustls-webpki 0.103.16
+- rustls-webpki 0.103.17
     Copyright 2015 Brian Smith.
 
 Except as otherwise noted, this project is licensed under the following
@@ -3607,7 +3610,7 @@ the following restrictions:
 
 === bzip2-1.0.6 ===
 
-- libbz2-rs-sys 0.2.6
+- libbz2-rs-sys 0.2.8
     Copyright (C) 1996-2021 Julian R Seward.
     Copyright (C) 2019-2020 Federico Mena Quintero
     Copyright (C) 2021 Micah Snyder
