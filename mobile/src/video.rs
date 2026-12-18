@@ -1749,20 +1749,27 @@ pub(crate) mod tests {
     }
 
     /// Without the time in their names, the files start when they say with
-    /// their time zone, near the match (on the day of the fixture, without
-    /// an hour: from midnight); otherwise their other time only orders them
-    /// (TODO/021). Read on the disk, and through the app for its documents.
+    /// their time zone, near the match (an hour and a half after its start,
+    /// midnight of the day of the fixture in the zone of the machine);
+    /// otherwise their other time only orders them (TODO/021). Read on the disk, and through the app for its documents.
     #[test]
     fn the_start_from_what_the_files_say() {
         let dir = tempfile::tempdir().unwrap();
         let (app, team, m) = imported(&dir);
+        let start = chrono::DateTime::parse_from_rfc3339(
+            &app.match_details(team.clone(), m.clone()).unwrap().date,
+        )
+        .unwrap()
+            + chrono::TimeDelta::minutes(90);
         let review = app.video_review(team, m, MatchSide::A, None).unwrap();
         // the recording of the Mac moved to the night of the match
         let at = MAC
             .windows(24)
             .position(|w| w == b"2026-12-17T12:03:55+0100")
             .unwrap();
-        let near = [&MAC[..at], b"2015-01-25T01:30:00+0100", &MAC[at + 24..]].concat();
+        let said = start.format("%Y-%m-%dT%H:%M:%S%z").to_string();
+        assert_eq!(said.len(), 24, "{said}");
+        let near = [&MAC[..at], said.as_bytes(), &MAC[at + 24..]].concat();
         let on_disk = dir.path().join("Movie Recording.mov");
         std::fs::write(&on_disk, near).unwrap();
         let document = |name: &str| file(name).path;
@@ -1796,7 +1803,10 @@ pub(crate) mod tests {
         assert_eq!(
             files,
             [
-                ("Movie Recording.mov".into(), Some("01:30:00".into())),
+                (
+                    "Movie Recording.mov".into(),
+                    Some(start.format("%H:%M:%S").to_string())
+                ),
                 // the end of its recording, 10:56:23 UTC
                 ("GX010001.mp4".into(), None),
                 // 12:03:55 of another day: by its `mvhd`, 11:03:59 UTC
