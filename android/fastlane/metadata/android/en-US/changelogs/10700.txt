@@ -1,0 +1,6 @@
+- Attack start zone: record where each attack starts; the statistics count it.
+- Attacks without a set: setter dump, second touch and overpass, left out of the set distribution.
+- DataVolley import: also brings in attack start zones and more set types.
+- Videos: when the file name has no time, the start is read from the video itself.
+- Choose the time of a match in its form.
+- Fixes and improvements.

@@ -1,0 +1,6 @@
+- Strefa wyjścia ataku: zapisz, skąd startuje każdy atak; statystyki ją liczą.
+- Ataki bez wystawy: kiwka rozgrywającego, drugie odbicie i przechodząca piłka, poza rozkładem wystaw.
+- Import z DataVolley: przenosi też strefy wyjścia ataku i więcej typów wystaw.
+- Nagrania: gdy nazwa pliku nie ma godziny, początek jest odczytywany z samego nagrania.
+- Wybierz godzinę meczu w jego formularzu.
+- Poprawki i ulepszenia.

@@ -1,0 +1,6 @@
+- Zona di partenza dell'attacco: segna da dove parte ogni attacco; le statistiche la contano.
+- Attacchi senza alzata: di seconda, secondo tocco e palla che torna, fuori dalla distribuzione delle alzate.
+- Import da DataVolley: porta anche zone di partenza e più tipi di alzata.
+- Video: se il nome del file non ha l'ora, l'inizio si legge dal video stesso.
+- Scegli l'ora della partita nel suo modulo.
+- Correzioni e migliorie.

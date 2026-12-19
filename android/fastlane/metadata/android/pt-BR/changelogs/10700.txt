@@ -1,0 +1,6 @@
+- Zona de partida do ataque: registre de onde parte cada ataque; as estatísticas a contam.
+- Ataques sem levantamento: de segunda, segundo toque e bola que volta, fora da distribuição dos levantamentos.
+- Importação do DataVolley: traz também zonas de partida e mais tipos de levantamento.
+- Vídeos: se o nome do arquivo não tem a hora, o início é lido do próprio vídeo.
+- Escolha a hora da partida no seu formulário.
+- Correções e melhorias.
