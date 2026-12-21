@@ -737,6 +737,8 @@ mod tests {
         };
         let mut expected = metadata(&before);
         assert_eq!(expected["home"], true);
+        // the rules the events follow, so that who reads them doesn't guess
+        assert_eq!(expected["scouting_rules"], "v4");
         expected["home"] = serde_json::Value::Bool(false);
         expected["neutral"] = serde_json::Value::Bool(true);
         expected["scouting"] = "both".into();
