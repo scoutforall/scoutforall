@@ -1,0 +1,2 @@
+- Match statistics: when sending is on, they also include where attacks start, the setter's call and the type of hit.
+- Fixes and improvements.

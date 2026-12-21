@@ -1,0 +1,2 @@
+- Statistiche delle partite: se l'invio è attivo, comprendono anche la zona di partenza dell'attacco, la chiamata del palleggiatore e il tipo di colpo.
+- Correzioni e migliorie.

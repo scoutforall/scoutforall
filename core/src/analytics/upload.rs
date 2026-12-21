@@ -7,7 +7,7 @@ use crate::{
     server_addons::StatisticsUpload,
     shapes::{
         country::CountryCode,
-        enums::{GenderEnum, TeamClassificationEnum},
+        enums::{GenderEnum, ScoutingRulesEnum, TeamClassificationEnum},
         r#match::{MatchEntry, MatchSource},
         snapshot::EventEntry,
     },
@@ -102,6 +102,11 @@ pub struct MatchMetadata {
     pub scouting: Option<UploadScouting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_id_b: Option<Uuid>,
+    /// since v1.8, the scouting rules the events of every set follow: the
+    /// current ones, whatever the sets were saved with. Missing: v1 up to
+    /// v1.0.0, v4 from v1.1.0 to v1.7.0
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scouting_rules: Option<ScoutingRulesEnum>,
 }
 
 /// Who is in an archive: only A, or both teams.
@@ -328,6 +333,8 @@ pub(crate) fn match_archive_of(
         neutral,
         scouting: side_b.as_ref().map(|_| UploadScouting::Both),
         team_id_b: side_b.as_ref().map(|b| b.team_id),
+        // the sets are read translated (`domain::rules`)
+        scouting_rules: Some(ScoutingRulesEnum::CURRENT),
     };
     let metadata_json = to_string_pretty(&metadata).map_err(|e| AppError::IO(IOError::from(e)))?;
     let files = std::iter::once(("match.json".to_string(), metadata_json.into_bytes()))
