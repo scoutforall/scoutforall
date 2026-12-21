@@ -139,6 +139,54 @@ mod tests {
             .collect()
     }
 
+    /// The events file of the statistics upload: always 10 columns, the
+    /// details last, and every combination read back.
+    #[test]
+    fn the_events_file_carries_every_combination_in_its_last_columns() {
+        let of = |event_type, attack| EventEntry {
+            timestamp: "2026-10-19T20:00:00Z".parse().unwrap(),
+            event_type,
+            player: Some(Uuid::nil()),
+            eval: Some(EvalEnum::Perfect),
+            target_player: None,
+            technique: None,
+            flags: Default::default(),
+            attack,
+        };
+        let told: Vec<EventEntry> = every_details()
+            .into_iter()
+            .map(|details| of(EventTypeEnum::A, details))
+            .chain(std::iter::once(of(EventTypeEnum::S, Default::default())))
+            .collect();
+        let mut writer = csv::WriterBuilder::new()
+            .has_headers(false)
+            .from_writer(vec![]);
+        for event in &told {
+            writer.serialize(event).unwrap();
+        }
+        let file = String::from_utf8(writer.into_inner().unwrap()).unwrap();
+        for (row, event) in file.lines().zip(&told) {
+            let columns: Vec<&str> = row.split(',').collect();
+            let (zone, call, hit) = event.attack.columns();
+            assert_eq!(columns.len(), 10, "{row}");
+            assert_eq!(
+                columns[7..],
+                [
+                    zone.map(|z| z.to_string()).unwrap_or_default(),
+                    call.unwrap_or_default(),
+                    hit.unwrap_or_default()
+                ]
+            );
+        }
+        let read: Vec<EventEntry> = csv::ReaderBuilder::new()
+            .has_headers(false)
+            .from_reader(file.as_bytes())
+            .deserialize()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(read, told);
+    }
+
     #[test]
     fn the_columns_read_back_every_combination() {
         let all = every_details();

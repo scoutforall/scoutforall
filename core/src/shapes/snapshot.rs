@@ -45,12 +45,12 @@ pub struct EventEntry {
     pub attack: AttackDetails,
 }
 
-/// An event as it's saved, one row of the events file. The technique and
-/// the flags are the last columns: the older versions, up to v0.4.3 and up
-/// to v0.10.1, don't write them and skip them when reading, as long as
-/// every row has them (v0.5.0 and later skip them anyway). The details of
-/// an attack aren't in these files: what the statistics upload sends (the
-/// API and its readers count the columns) stays as it was.
+/// An event as one row of the events file: how the versions before the
+/// database saved it, and how the statistics upload sends it. The columns
+/// only grow at the end, and every row has them all: up to v0.4.3 without
+/// the technique and the flags, up to v1.7.0 without the details of an
+/// attack (zone, call, hit). Who reads the uploads (`scoutforall-data`)
+/// counts the columns: it has to know a new one before the apps send it.
 #[derive(Serialize, Deserialize)]
 struct EventRecord {
     timestamp: DateTime<Utc>,
@@ -62,6 +62,12 @@ struct EventRecord {
     technique: Option<String>,
     #[serde(default)]
     flags: Option<String>,
+    #[serde(default)]
+    attack_start_zone: Option<i64>,
+    #[serde(default)]
+    setter_call: Option<String>,
+    #[serde(default)]
+    attack_hit: Option<String>,
 }
 
 impl TryFrom<EventRecord> for EventEntry {
@@ -73,6 +79,12 @@ impl TryFrom<EventRecord> for EventEntry {
             .map(|code| TechniqueEnum::parse(record.event_type, &code))
             .transpose()?;
         let flags = EventFlags::parse(record.flags.as_deref().unwrap_or_default())?;
+        let attack = AttackDetails::from_columns(
+            record.event_type,
+            record.attack_start_zone,
+            record.setter_call.as_deref(),
+            record.attack_hit.as_deref(),
+        )?;
         Ok(EventEntry {
             timestamp: record.timestamp,
             event_type: record.event_type,
@@ -81,13 +93,14 @@ impl TryFrom<EventRecord> for EventEntry {
             target_player: record.target_player,
             technique,
             flags,
-            attack: Default::default(),
+            attack,
         })
     }
 }
 
 impl From<EventEntry> for EventRecord {
     fn from(event: EventEntry) -> Self {
+        let (start_zone, setter_call, attack_hit) = event.attack.columns();
         EventRecord {
             timestamp: event.timestamp,
             event_type: event.event_type,
@@ -96,6 +109,9 @@ impl From<EventEntry> for EventRecord {
             target_player: event.target_player,
             technique: event.technique.map(|t| t.to_string()),
             flags: Some(event.flags.to_string()),
+            attack_start_zone: start_zone.map(i64::from),
+            setter_call,
+            attack_hit,
         }
     }
 }
