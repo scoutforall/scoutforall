@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::sequence;
     use crate::{
         assets::{self, LOGO_MAX_SIDE, PHOTO_SIDE},
         db,
@@ -140,8 +141,8 @@ mod tests {
         let db = database();
         let first = encoded(50, 50, Rgba([1, 1, 1, 255]), ImageFormat::Png);
         let second = encoded(60, 60, Rgba([2, 2, 2, 255]), ImageFormat::Png);
-        assets::set_team_logo(&db, TEAM, Some(&first)).unwrap();
-        assets::set_team_logo(&db, TEAM, Some(&second)).unwrap();
+        assets::set_team_logo(&db, &sequence(), TEAM, Some(&first)).unwrap();
+        assets::set_team_logo(&db, &sequence(), TEAM, Some(&second)).unwrap();
         assert_eq!(count(&db), 1);
         let id: String = db
             .query_row(
@@ -157,8 +158,8 @@ mod tests {
     fn removing_the_logo_leaves_no_asset_and_no_reference() {
         let db = database();
         let bytes = encoded(50, 50, Rgba([1, 1, 1, 255]), ImageFormat::Png);
-        assets::set_team_logo(&db, TEAM, Some(&bytes)).unwrap();
-        assets::set_team_logo(&db, TEAM, None).unwrap();
+        assets::set_team_logo(&db, &sequence(), TEAM, Some(&bytes)).unwrap();
+        assets::set_team_logo(&db, &sequence(), TEAM, None).unwrap();
         assert_eq!(count(&db), 0);
         let id: Option<String> = db
             .query_row(
@@ -174,8 +175,8 @@ mod tests {
     fn an_invalid_image_changes_nothing() {
         let db = database();
         let bytes = encoded(50, 50, Rgba([1, 1, 1, 255]), ImageFormat::Png);
-        assets::set_person_photo(&db, PERSON, Some(&bytes)).unwrap();
-        assert!(assets::set_person_photo(&db, PERSON, Some(b"junk")).is_err());
+        assets::set_person_photo(&db, &sequence(), PERSON, Some(&bytes)).unwrap();
+        assert!(assets::set_person_photo(&db, &sequence(), PERSON, Some(b"junk")).is_err());
         assert_eq!(count(&db), 1);
     }
 

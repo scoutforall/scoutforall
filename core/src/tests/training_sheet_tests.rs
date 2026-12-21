@@ -7,6 +7,7 @@ mod tests {
     use crate::reporting::pdf::render_training_pdf;
     use crate::reporting::training::{Context, SessionOptions, microcycle_sheet, session_sheet};
     use crate::shapes::enums::LanguageEnum;
+    use crate::tests::ids::new_id;
     use crate::tests::logos::{image_count, logo};
     use crate::training::cycles::{Cycle, Level, Span, Window};
     use crate::training::venue::Venue;
@@ -26,7 +27,7 @@ mod tests {
 
     fn session(day: u32, status: SessionStatus) -> TrainingSession {
         TrainingSession {
-            id: Uuid::new_v4(),
+            id: new_id(),
             team_id: Uuid::nil(),
             microcycle_id: None,
             series_id: None,
@@ -44,7 +45,7 @@ mod tests {
 
     fn activity(name: &str, minutes: Option<u16>) -> Activity {
         Activity {
-            id: Uuid::new_v4(),
+            id: new_id(),
             session_id: Uuid::nil(),
             position: 0,
             name: name.into(),
@@ -58,7 +59,7 @@ mod tests {
 
     fn row(name: &str, status: AttendanceStatus, guest: bool) -> AttendanceRow {
         AttendanceRow {
-            person_id: Uuid::new_v4(),
+            person_id: new_id(),
             name: name.into(),
             number: Some(7),
             status,
@@ -151,7 +152,7 @@ mod tests {
         let l = labels(LanguageEnum::It);
         let start = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap_or_default();
         let cycle = Cycle {
-            id: Uuid::new_v4(),
+            id: new_id(),
             team_id: Uuid::nil(),
             level: Level::Microcycle,
             parent_id: None,
@@ -198,7 +199,7 @@ mod tests {
             (titled(""), vec![]),
         ];
         let cycle = Cycle {
-            id: Uuid::new_v4(),
+            id: new_id(),
             team_id: Uuid::nil(),
             level: Level::Microcycle,
             parent_id: None,
@@ -263,7 +264,7 @@ mod tests {
     fn every_language_renders() {
         let start = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap_or_default();
         let cycle = Cycle {
-            id: Uuid::new_v4(),
+            id: new_id(),
             team_id: Uuid::nil(),
             level: Level::Microcycle,
             parent_id: None,

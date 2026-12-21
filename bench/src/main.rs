@@ -228,7 +228,7 @@ fn generate(seeds: &Seeds, dir: &Path, size: &str) -> R<()> {
             .matches
             .get((longest + t) % seeds.matches.len())
             .ok_or("no seed for the team")?;
-        let team = uuid::Uuid::new_v4().to_string();
+        let team = scout4all_mobile::ids::random()().to_string();
         copy(&tx, "teams", "id = ?1", &[&seed.team], "id = ?1", &[&team])?;
         copy(
             &tx,
@@ -270,7 +270,7 @@ const NEW_ID: &str = "lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '
 /// The rows of the match `seed` in `team` (a copy of its team), on another
 /// day, with new ids: its id.
 fn copy_match(tx: &Transaction, seed: &Seed, team: &str, day: &NaiveDate) -> R<String> {
-    let id = uuid::Uuid::new_v4().to_string();
+    let id = scout4all_mobile::ids::random()().to_string();
     let start = format!("{}T20:30:00+02:00", day.format("%Y-%m-%d"));
     let of_seed: &[&dyn ToSql] = &[&seed.id];
     copy(

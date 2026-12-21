@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         domain::{LegacyId, Person, TeamRef, adapters::MatchRows},
         legacy::{
@@ -234,7 +235,7 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap())
+        Database::new(crate::db::open_in_memory().unwrap(), sequence())
     }
 
     /// The teams and the matches written to the database, as the migration
@@ -363,7 +364,7 @@ mod tests {
         for version in VERSIONS {
             let dir = data(version);
             let teams = readable(legacy(dir.path()).await);
-            let rows = folder_rows(&teams).unwrap();
+            let rows = folder_rows(&teams, &sequence()).unwrap();
             let matches = converted(&rows);
             assert_eq!(rows.teams.differing, Vec::<Uuid>::new(), "{version}");
             // where each match was
@@ -419,7 +420,7 @@ mod tests {
             .collect();
         // players 1–8 of the first team are in the U19 too
         assert_eq!(players - ids.len(), 8);
-        let rows = folder_rows(&teams).unwrap();
+        let rows = folder_rows(&teams, &sequence()).unwrap();
         let db = database();
         write(&db, &rows.teams, &converted(&rows));
         assert_eq!(persons(&db), (ids.len() as i64, players as i64));
@@ -427,10 +428,10 @@ mod tests {
 
     fn player(name: &str, number: u8) -> PlayerEntry {
         PlayerEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: name.into(),
             number,
-            ..PlayerEntry::default()
+            ..PlayerEntry::new(new_id())
         }
     }
 
@@ -529,7 +530,7 @@ mod tests {
     }
 
     fn rows(team: &TeamEntry, m: &MatchEntry) -> MatchRows {
-        match_rows(team, m, Uuid::new_v4(), None).unwrap()
+        match_rows(team, m, new_id(), None, &sequence()).unwrap()
     }
 
     /// The match written with its team and read back: the scores of its
@@ -577,7 +578,7 @@ mod tests {
     /// the rest as saved.
     #[test]
     fn the_events_of_the_files_are_read_with_the_current_rules() {
-        let player = Uuid::new_v4();
+        let player = new_id();
         let at = "2025-10-04T10:00:00Z";
         let csv = format!(
             "{at},B,{player},-,,\n{at},OS,,,,\n{at},B,{player},+,,\n{at},OF,,,,\n{at},B,{player},+,,\n{at},A,{player},#,,\n"
@@ -696,7 +697,7 @@ mod tests {
     async fn a_player_outside_the_team_is_told_and_the_rest_converts() {
         let dir = data("v0.18.0");
         let mut teams = readable(legacy(dir.path()).await);
-        let stranger = Uuid::new_v4();
+        let stranger = new_id();
         let first = teams
             .iter_mut()
             .find(|t| t.team.name == "Fixture Volley")
@@ -717,7 +718,7 @@ mod tests {
             player: Some(stranger),
             ..event.clone()
         };
-        let rows = folder_rows(&teams).unwrap();
+        let rows = folder_rows(&teams, &sequence()).unwrap();
         let not_converted: Vec<&NotRead> = rows
             .matches
             .iter()
@@ -785,12 +786,15 @@ mod tests {
                         .filter(|t| is_match_of(m, t))
                         .rfind(|t| m.roster.iter().all(|p| t.find_player(*p).is_some()))
                         .unwrap();
-                    let id = Uuid::new_v4();
+                    let id = new_id();
                     let legacy = LegacyId {
                         id: m.id.clone(),
                         team: team.id,
                     };
-                    (match_rows(team, m, id, Some(legacy)).unwrap(), team)
+                    (
+                        match_rows(team, m, id, Some(legacy), &sequence()).unwrap(),
+                        team,
+                    )
                 })
                 .collect();
             let db = database();

@@ -1,3 +1,4 @@
+use crate::ids::NewId;
 use crate::{
     domain::{
         Competition, Match, RosterEntry, ScoutingMode, Side, Team, TeamRef, adapters::MatchRows,
@@ -628,6 +629,7 @@ fn saved_team_b(
     tx: &Transaction,
     team: &TeamEntry,
     opponent: &Opponent,
+    new_id: &NewId,
 ) -> Result<(TeamRef, Option<Team>), AppError> {
     match opponent {
         Opponent::Name(name) => Ok((TeamRef::Name(name.clone()), None)),
@@ -637,7 +639,7 @@ fn saved_team_b(
             .ok_or_else(|| not_found(&format!("team {id}"))),
         Opponent::NewTeam(name) => {
             let b = TeamEntry {
-                id: Uuid::new_v4(),
+                id: new_id(),
                 name: name.clone(),
                 year: team.year,
                 classification: team.classification,
@@ -661,6 +663,7 @@ fn saved_competition(
     tx: &Transaction,
     team: &TeamEntry,
     competition: Option<&CompetitionInput>,
+    new_id: &NewId,
 ) -> Result<Option<Uuid>, AppError> {
     match competition {
         None => Ok(None),
@@ -680,7 +683,7 @@ fn saved_competition(
                 Some(c) => Ok(Some(c.id)),
                 None => {
                     let c = Competition {
-                        id: Uuid::new_v4(),
+                        id: new_id(),
                         name: name.clone(),
                         format: *format,
                         season: Some(season),
@@ -718,7 +721,12 @@ fn without_side_b(tx: &Transaction, id: Uuid) -> Result<(), AppError> {
 /// are scouted. The roster: the players left out go; number and role as in
 /// `numbers`, else the ones added copy them from the team (D9) and the
 /// others keep those of the match; empty, none yet.
-fn update_match(tx: &Transaction, id: Uuid, input: MatchInput) -> Result<(), AppError> {
+fn update_match(
+    tx: &Transaction,
+    id: Uuid,
+    input: MatchInput,
+    new_id: &NewId,
+) -> Result<(), AppError> {
     let MatchInput {
         opponent,
         date,
@@ -737,7 +745,7 @@ fn update_match(tx: &Transaction, id: Uuid, input: MatchInput) -> Result<(), App
     } = input;
     let rows = match_rows(tx, id)?.ok_or_else(|| not_found(&format!("match {id}")))?;
     let team = read_team(tx, &rows.row.team_a)?;
-    let (team_b, _) = saved_team_b(tx, &team, &opponent)?;
+    let (team_b, _) = saved_team_b(tx, &team, &opponent, new_id)?;
     if rows.row.scouting == ScoutingMode::Both && team_b != rows.row.team_b {
         return Err(AppError::IO(IOError::Msg(format!(
             "match {id}: team B of a match scouted on both sides can't change"
@@ -751,7 +759,7 @@ fn update_match(tx: &Transaction, id: Uuid, input: MatchInput) -> Result<(), App
             .collect();
         check_match(tx, &teams, date, rows.row.duration_min)?;
     }
-    let competition_id = saved_competition(tx, &team, competition.as_ref())?;
+    let competition_id = saved_competition(tx, &team, competition.as_ref(), new_id)?;
     let (team_b, team_b_name) = team_b.columns();
     tx.execute(
         "UPDATE matches SET team_b = ?2, team_b_name = ?3, start = ?4, home = ?5,
@@ -830,7 +838,7 @@ impl MatchWriter for SqliteMatchWriter {
     /// takes number and role from `numbers`, else copies them from the
     /// team (D9); empty, none yet (the call-ups to choose later).
     async fn create(&self, team: &TeamEntry, input: MatchInput) -> Result<MatchEntry, AppError> {
-        let id = Uuid::new_v4();
+        let id = self.0.new_id();
         let pending = input.roster.is_empty();
         let m = MatchEntry {
             source: Default::default(),
@@ -848,14 +856,15 @@ impl MatchWriter for SqliteMatchWriter {
             sets: vec![],
         };
         self.0.write(|tx| {
-            let (team_b, b) = saved_team_b(tx, team, &input.opponent)?;
-            let competition_id = saved_competition(tx, team, input.competition.as_ref())?;
+            let (team_b, b) = saved_team_b(tx, team, &input.opponent, self.0.ids())?;
+            let competition_id =
+                saved_competition(tx, team, input.competition.as_ref(), self.0.ids())?;
             let teams: Vec<Uuid> = [Some(team.id), team_b.team_id()]
                 .into_iter()
                 .flatten()
                 .collect();
             check_match(tx, &teams, input.date, None)?;
-            let rows = MatchRows::of(&m, id, team_b, None)?;
+            let rows = MatchRows::of(&m, id, team_b, None, self.0.ids())?;
             let rows = MatchRows {
                 row: Match {
                     home: input.home,
@@ -883,7 +892,7 @@ impl MatchWriter for SqliteMatchWriter {
     /// See `update_match`.
     async fn update(&self, m: &MatchEntry, input: MatchInput) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
-        self.0.write(|tx| update_match(tx, id, input))
+        self.0.write(|tx| update_match(tx, id, input, self.0.ids()))
     }
 
     async fn save_roster_of_b(
@@ -1004,7 +1013,7 @@ impl MatchWriter for SqliteMatchWriter {
     ) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
         self.0.write(|tx| {
-            let venue = find_or_create(tx, name, city)?;
+            let venue = find_or_create(tx, name, city, self.0.ids())?;
             match tx
                 .execute(
                     "UPDATE matches SET venue_id = ?2 WHERE id = ?1 AND deleted = 0",

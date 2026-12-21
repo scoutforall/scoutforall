@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         providers::{
             sqlite::{
@@ -30,7 +31,7 @@ mod tests {
     }
 
     fn providers() -> P {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         P {
             teams: SqliteTeamWriter::new(db.clone()),
             persons: SqlitePersons::new(db.clone()),
@@ -291,7 +292,7 @@ mod tests {
                 .save_attendance(
                     &s,
                     vec![AttendanceInput {
-                        person_id: Uuid::new_v4(),
+                        person_id: new_id(),
                         ..ok.clone()
                     }]
                 )

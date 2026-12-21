@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         db,
         domain::{
@@ -216,12 +217,12 @@ mod tests {
     #[test]
     fn the_schema_takes_the_values_and_gives_them_back() {
         let db = db::open_in_memory().unwrap();
-        let team = Uuid::new_v4();
-        let competition = Uuid::new_v4();
+        let team = new_id();
+        let competition = new_id();
         for (i, classification) in TeamClassificationEnum::ALL.iter().enumerate() {
             let id = match i {
                 0 => team,
-                _ => Uuid::new_v4(),
+                _ => new_id(),
             };
             db.execute(
                 "INSERT INTO teams (id, name, year, classification, gender, country)
@@ -253,7 +254,7 @@ mod tests {
         for (i, format) in CompetitionFormat::ALL.iter().enumerate() {
             let id = match i {
                 0 => competition,
-                _ => Uuid::new_v4(),
+                _ => new_id(),
             };
             db.execute(
                 "INSERT INTO competitions (id, name, format) VALUES (?1, 'C', ?2)",
@@ -264,7 +265,7 @@ mod tests {
         let start: DateTime<FixedOffset> =
             DateTime::parse_from_rfc3339("2026-11-12T18:30:00.25-05:30").unwrap();
         for (i, (home, stage)) in Home::ALL.iter().cycle().zip(Stage::ALL).enumerate() {
-            let id = Uuid::new_v4();
+            let id = new_id();
             let team_b_ref = TeamRef::Name(format!("B{i}"));
             let (team_b, name) = team_b_ref.columns();
             db.execute(
@@ -429,7 +430,7 @@ mod tests {
         let db = db::open_in_memory().unwrap();
         db.execute(
             "INSERT INTO persons (id, name, birth_date) VALUES (?1, 'P', ?2)",
-            rusqlite::params![Sql(Uuid::new_v4()), Sql(date)],
+            rusqlite::params![Sql(new_id()), Sql(date)],
         )
         .unwrap();
     }
@@ -494,7 +495,7 @@ mod tests {
 
     #[test]
     fn team_b_is_one_of_its_two_columns() {
-        let id = Uuid::new_v4();
+        let id = new_id();
         for team_b in [TeamRef::Team(id), TeamRef::Name("Volley Pisa".to_string())] {
             let (team, name) = team_b.columns();
             assert_eq!(
@@ -562,7 +563,7 @@ mod tests {
         let mut without_roster = 0;
         for version in LEGACY_VERSIONS {
             for (team, m) in legacy_data(version).await.matches {
-                let id = Uuid::new_v4();
+                let id = new_id();
                 let legacy = LegacyId {
                     id: m.id.clone(),
                     team: team.id,
@@ -572,6 +573,7 @@ mod tests {
                     id,
                     TeamRef::Name(m.opponent.clone()),
                     Some(legacy.clone()),
+                    &sequence(),
                 )
                 .unwrap();
                 assert_eq!(rows.row.legacy, Some(legacy));
@@ -637,7 +639,14 @@ mod tests {
     }
 
     fn rows_of(m: &MatchEntry) -> MatchRows {
-        MatchRows::of(m, Uuid::new_v4(), TeamRef::Name(m.opponent.clone()), None).unwrap()
+        MatchRows::of(
+            m,
+            new_id(),
+            TeamRef::Name(m.opponent.clone()),
+            None,
+            &sequence(),
+        )
+        .unwrap()
     }
 
     /// D9: the team of the match has the numbers and roles of its roster,
@@ -684,7 +693,7 @@ mod tests {
     async fn team_b_a_team_gives_its_name() {
         let (team, m) = finished_match().await;
         let b = Team {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: "Rivali Pisa".to_string(),
             year: 2025,
             classification: None,
@@ -692,12 +701,12 @@ mod tests {
             country: None,
             deleted: false,
         };
-        let rows = MatchRows::of(&m, Uuid::new_v4(), TeamRef::Team(b.id), None).unwrap();
+        let rows = MatchRows::of(&m, new_id(), TeamRef::Team(b.id), None, &sequence()).unwrap();
         assert_eq!(rows.row.team_b, TeamRef::Team(b.id));
         assert_eq!(rows.entry(&team, Some(&b)).unwrap().opponent, "Rivali Pisa");
         assert!(rows.entry(&team, None).is_err());
         let other = Team {
-            id: Uuid::new_v4(),
+            id: new_id(),
             ..b.clone()
         };
         assert!(rows.entry(&team, Some(&other)).is_err());
@@ -714,7 +723,7 @@ mod tests {
         let (team, m) = finished_match().await;
         let rows = rows_of(&m);
         let other = TeamEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             ..team.clone()
         };
         assert!(rows.entry(&other, None).is_err());
@@ -723,7 +732,7 @@ mod tests {
     #[tokio::test]
     async fn a_player_of_the_roster_not_in_the_team_is_an_error() {
         let (team, m) = finished_match().await;
-        let stranger = Uuid::new_v4();
+        let stranger = new_id();
         let mut rows = rows_of(&m);
         rows.roster.push(RosterEntry {
             match_id: rows.row.id,
@@ -738,7 +747,7 @@ mod tests {
         let mut rows = rows_of(&m);
         rows.roster.push(RosterEntry {
             match_id: rows.row.id,
-            team_id: Uuid::new_v4(),
+            team_id: new_id(),
             person_id: stranger,
             number: 98,
             role: None,
@@ -755,9 +764,10 @@ mod tests {
         assert!(
             MatchRows::of(
                 &with_stranger,
-                Uuid::new_v4(),
+                new_id(),
                 TeamRef::Name("B".into()),
-                None
+                None,
+                &sequence()
             )
             .is_err()
         );
@@ -766,9 +776,9 @@ mod tests {
     #[tokio::test]
     async fn a_set_gets_ids_and_places_for_its_events() {
         let (_, m) = finished_match().await;
-        let match_id = Uuid::new_v4();
+        let match_id = new_id();
         for set in &m.sets {
-            let rows = SetRows::of(set, match_id).unwrap();
+            let rows = SetRows::of(set, match_id, &sequence()).unwrap();
             assert_eq!(rows.row.number, set.set_number);
             assert_eq!(rows.row.serving, Side::from_a(set.serving_team));
             assert_eq!(rows.row.lineup_rules, set.lineup_rules);
@@ -790,7 +800,7 @@ mod tests {
             serving_team: TeamSideEnum::Them,
             ..m.sets[0].clone()
         };
-        let rows = SetRows::of(&them, match_id).unwrap();
+        let rows = SetRows::of(&them, match_id, &sequence()).unwrap();
         assert_eq!(rows.row.serving, Side::B);
         assert_eq!(rows.entry().unwrap().serving_team, TeamSideEnum::Them);
     }
@@ -807,7 +817,7 @@ mod tests {
         set.events[0].deleted = true;
         set.events.reverse();
         let b_event = Event {
-            id: Uuid::new_v4(),
+            id: new_id(),
             seq: 10_000,
             side: Side::B,
             ..set.events[0].clone()
@@ -838,10 +848,10 @@ mod tests {
     }
 
     fn sample_team() -> TeamRows {
-        let team = Uuid::new_v4();
+        let team = new_id();
         let persons: Vec<Person> = (1..=3)
             .map(|n| Person {
-                id: Uuid::new_v4(),
+                id: new_id(),
                 name: format!("player {n}"),
                 birth_date: NaiveDate::from_ymd_opt(2008, 2, n),
                 height_cm: Some(180),
@@ -944,7 +954,7 @@ mod tests {
     #[test]
     fn a_member_of_another_team_or_without_the_person_is_an_error() {
         let mut rows = sample_team();
-        rows.members[1].team_id = Uuid::new_v4();
+        rows.members[1].team_id = new_id();
         assert!(rows.entry().is_err());
         let mut rows = sample_team();
         rows.persons.remove(1);

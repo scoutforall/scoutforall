@@ -14,6 +14,7 @@ mod tests {
     use crate::shapes::refusal::Refusal;
     use crate::shapes::snapshot::EventEntry;
     use crate::shapes::technique::{SetTypeEnum, TechniqueEnum};
+    use crate::tests::ids::{new_id, sequence};
     use EventTypeEnum::*;
     use chrono::{DateTime, FixedOffset, NaiveDate, NaiveTime, Utc};
     use std::collections::HashMap;
@@ -272,7 +273,7 @@ PR;3;C;O;Rigore;;;;;";
         east_s: i32,
     ) -> Result<(Vec<EventEntry>, HashMap<Uuid, u8>), Issue> {
         let dvw = parse(file.text().as_bytes()).expect("expected a DataVolley file");
-        let players: HashMap<u8, Uuid> = (1..=8).map(|n| (n, Uuid::new_v4())).collect();
+        let players: HashMap<u8, Uuid> = (1..=8).map(|n| (n, new_id())).collect();
         let numbers: HashMap<Uuid, u8> = players.iter().map(|(n, id)| (*id, *n)).collect();
         let us = Us {
             side: Side::Home,
@@ -440,8 +441,8 @@ PR;3;C;O;Rigore;;;;;";
         file.received_by(2);
         file.ace();
         let dvw = parse(file.finished().text().as_bytes()).expect("expected a DataVolley file");
-        let home: HashMap<u8, Uuid> = (1..=8).map(|n| (n, Uuid::new_v4())).collect();
-        let visiting: HashMap<u8, Uuid> = (11..=18).map(|n| (n, Uuid::new_v4())).collect();
+        let home: HashMap<u8, Uuid> = (1..=8).map(|n| (n, new_id())).collect();
+        let visiting: HashMap<u8, Uuid> = (11..=18).map(|n| (n, new_id())).collect();
         let a = Us {
             side: Side::Home,
             players: &home,
@@ -649,7 +650,7 @@ PR;3;C;O;Rigore;;;;;";
             .position(|l| l == "[3SCOUT]")
             .expect("the scout");
         let dvw = parse(text.as_bytes()).expect("expected a DataVolley file");
-        let players: HashMap<u8, Uuid> = (1..=8).map(|n| (n, Uuid::new_v4())).collect();
+        let players: HashMap<u8, Uuid> = (1..=8).map(|n| (n, new_id())).collect();
         let us = Us {
             side: Side::Home,
             players: &players,
@@ -1808,7 +1809,7 @@ PR;3;C;O;Rigore;;;;;";
         let mut file = File::new();
         file.received_by(HOME_LIBERO);
         let dvw = parse(file.finished().text().as_bytes()).expect("a file");
-        let players: HashMap<u8, Uuid> = (1..=8).map(|n| (n, Uuid::new_v4())).collect();
+        let players: HashMap<u8, Uuid> = (1..=8).map(|n| (n, new_id())).collect();
         let us = Us {
             side: Side::Home,
             players: &players,
@@ -1854,8 +1855,9 @@ PR;3;C;O;Rigore;;;;;";
             OpponentChoice, match_date, match_plan, opponent_plan, team_plan,
         };
         let dvw = parse(text.as_bytes()).expect("expected a DataVolley file");
-        let team = team_plan(&dvw, side, choice).expect("a team");
-        let opponent = opponent_plan(&dvw, side, &team.team, OpponentChoice::Name).expect("team B");
+        let team = team_plan(&dvw, side, choice, &sequence()).expect("a team");
+        let opponent = opponent_plan(&dvw, side, &team.team, OpponentChoice::Name, &sequence())
+            .expect("team B");
         let day = NaiveDate::from_ymd_opt(2015, 1, 25).expect("a date");
         let offset = chrono::FixedOffset::east_opt(3600).expect("an offset");
         let labels = crate::localization::Language::default().labels();
@@ -1889,8 +1891,8 @@ PR;3;C;O;Rigore;;;;;";
             "01/25/2015;;2014/2015;Serie C Maschile;Andata;;1;",
         );
         let dvw = parse(text.as_bytes()).expect("expected a DataVolley file");
-        let team = team_plan(&dvw, side, choice).expect("a team");
-        let b = opponent_plan(&dvw, side, &team.team, opponent).expect("team B");
+        let team = team_plan(&dvw, side, choice, &sequence()).expect("a team");
+        let b = opponent_plan(&dvw, side, &team.team, opponent, &sequence()).expect("team B");
         let day = NaiveDate::from_ymd_opt(2015, 1, 25).expect("a date");
         let offset = chrono::FixedOffset::east_opt(3600).expect("an offset");
         let labels = crate::localization::labels(crate::shapes::enums::LanguageEnum::It);
@@ -1922,8 +1924,8 @@ PR;3;C;O;Rigore;;;;;";
     fn both(file: &File) -> Result<Vec<Saved>, Issue> {
         use crate::dvw::both::translate_both;
         let dvw = parse(file.text().as_bytes()).expect("expected a DataVolley file");
-        let home: HashMap<u8, Uuid> = (1..=8).map(|n| (n, Uuid::new_v4())).collect();
-        let visiting: HashMap<u8, Uuid> = (11..=18).map(|n| (n, Uuid::new_v4())).collect();
+        let home: HashMap<u8, Uuid> = (1..=8).map(|n| (n, new_id())).collect();
+        let visiting: HashMap<u8, Uuid> = (11..=18).map(|n| (n, new_id())).collect();
         let a = Us {
             side: Side::Home,
             players: &home,
@@ -1956,7 +1958,7 @@ PR;3;C;O;Rigore;;;;;";
         file: &File,
     ) -> Result<Vec<(EventTypeEnum, Option<EvalEnum>)>, Issue> {
         let dvw = parse(file.text().as_bytes()).expect("expected a DataVolley file");
-        let players: HashMap<u8, Uuid> = (11..=18).map(|n| (n, Uuid::new_v4())).collect();
+        let players: HashMap<u8, Uuid> = (11..=18).map(|n| (n, new_id())).collect();
         let us = Us {
             side: Side::Visiting,
             players: &players,
@@ -2567,7 +2569,7 @@ PR;3;C;O;Rigore;;;;;";
         let serve = format!("{}SM+", file.server());
         file.rally(&[&serve, "*07RM+", "*04AH#~~~2"], true);
         let dvw = parse(file.finished().text().as_bytes()).expect("a DataVolley file");
-        let players: HashMap<u8, Uuid> = (1..=8).map(|n| (n, Uuid::new_v4())).collect();
+        let players: HashMap<u8, Uuid> = (1..=8).map(|n| (n, new_id())).collect();
         let us = Us {
             side: Side::Home,
             players: &players,
@@ -2665,7 +2667,8 @@ PR;3;C;O;Rigore;;;;;";
 
         impl Providers {
             fn new() -> Self {
-                let db = Database::new(crate::db::open_in_memory().expect("a database"));
+                let db =
+                    Database::new(crate::db::open_in_memory().expect("a database"), sequence());
                 Self {
                     team_reader: SqliteTeamReader::new(db.clone()),
                     team_writer: SqliteTeamWriter::new(db.clone()),
@@ -2846,14 +2849,18 @@ PR;3;C;O;Rigore;;;;;";
             p.save(&team, &plan).await.expect("saved");
             let saved_team = p.team(&team.team.id).await;
             let dvw = parse(text.as_bytes()).expect("a file");
-            let again =
-                crate::dvw::import::team_plan(&dvw, Side::Home, TeamChoice::Existing(&saved_team))
-                    .expect("a team");
+            let again = crate::dvw::import::team_plan(
+                &dvw,
+                Side::Home,
+                TeamChoice::Existing(&saved_team),
+                &sequence(),
+            )
+            .expect("a team");
             let mut more = again.clone();
             more.team.players.push(crate::shapes::player::PlayerEntry {
                 name: "Anna Huber".to_string(),
                 number: 30,
-                ..Default::default()
+                ..crate::shapes::player::PlayerEntry::new(new_id())
             });
             assert!(matches!(
                 p.save(&more, &plan).await,
@@ -3066,13 +3073,13 @@ PR;3;C;O;Rigore;;;;;";
             let mut ours = crate::shapes::team::TeamEntry {
                 name: "Home".to_string(),
                 year: 2014,
-                id: Uuid::new_v4(),
+                id: new_id(),
                 ..Default::default()
             };
             let three = crate::shapes::player::PlayerEntry {
                 name: "Name3 Surname3".to_string(),
                 number: 30,
-                ..Default::default()
+                ..crate::shapes::player::PlayerEntry::new(new_id())
             };
             ours.players.push(three.clone());
             let (team, b, plan) = planned_against(

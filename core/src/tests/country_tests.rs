@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         analytics::upload::{match_archive, written_set_files},
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -187,7 +188,7 @@ mod tests {
                 players: vec![PlayerEntry {
                     name: "Mario Rossi".into(),
                     number: 17,
-                    ..Default::default()
+                    ..PlayerEntry::new(new_id())
                 }],
             })
             .await

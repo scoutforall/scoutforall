@@ -104,7 +104,7 @@ impl TeamWriter for SqliteTeamWriter {
                 year,
                 players,
             } => TeamEntry {
-                id: id.unwrap_or_else(Uuid::new_v4),
+                id: id.unwrap_or_else(|| self.0.new_id()),
                 name,
                 classification,
                 gender,
@@ -133,7 +133,7 @@ impl TeamWriter for SqliteTeamWriter {
                 name,
                 role: Some(role),
                 number,
-                ..Default::default()
+                ..PlayerEntry::new(self.0.new_id())
             }),
             PlayerInput::Existing(existing) => existing,
         };
@@ -204,7 +204,7 @@ impl TeamWriter for SqliteTeamWriter {
             )
             .map_err(sqlite)?;
             // its logo goes with it; the photos stay with the persons
-            crate::assets::set_team_logo(tx, &team_id.to_string(), None)?;
+            crate::assets::set_team_logo(tx, self.0.ids(), &team_id.to_string(), None)?;
             // its training goes with it (TODO/021 §2)
             [
                 "training_sessions",

@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::sequence;
     use crate::{
         providers::{
             sqlite::{Database, teams::SqliteTeamWriter, training::SqliteTraining},
@@ -34,7 +35,7 @@ mod tests {
     }
 
     fn providers() -> P {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         P {
             teams: SqliteTeamWriter::new(db.clone()),
             training: SqliteTraining::new(db),

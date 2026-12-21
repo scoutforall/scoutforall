@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         localization::labels,
         shapes::enums::LanguageEnum,
@@ -12,7 +13,6 @@ mod tests {
         },
     };
     use chrono::{NaiveDate, NaiveDateTime};
-    use uuid::Uuid;
 
     fn start() -> NaiveDateTime {
         NaiveDate::from_ymd_opt(2026, 11, 23)
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn the_texts_are_trimmed() {
-        let micro = Uuid::new_v4();
+        let micro = new_id();
         let f = SessionForm {
             title: " Difesa ".into(),
             objectives: "\nbattuta\n".into(),
@@ -144,12 +144,12 @@ mod tests {
 
     #[test]
     fn the_form_of_a_session_gives_it_back() {
-        let gym = Uuid::new_v4();
+        let gym = new_id();
         let session = TrainingSession {
-            id: Uuid::new_v4(),
-            team_id: Uuid::new_v4(),
-            microcycle_id: Some(Uuid::new_v4()),
-            series_id: Some(Uuid::new_v4()),
+            id: new_id(),
+            team_id: new_id(),
+            microcycle_id: Some(new_id()),
+            series_id: Some(new_id()),
             start: start(),
             duration_min: 120,
             actual_duration_min: Some(100),

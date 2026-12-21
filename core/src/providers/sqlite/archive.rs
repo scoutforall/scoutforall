@@ -672,32 +672,31 @@ pub fn preview(
     archive: &[u8],
     language: &Language,
 ) -> Result<(Preview, Option<Vec<u8>>), AppError> {
-    let (manifest, staging) = staged(archive, language.labels())?;
-    let staged = Database::new(staging);
+    let (manifest, mut staging) = staged(archive, language.labels())?;
+    let tx = &staging.transaction().map_err(sqlite)?;
     let missing = || not_found(&format!("{:?} {}", manifest.kind, manifest.id));
-    let preview = staged.read(|tx| match (manifest.kind, manifest.contents) {
-        (Kind::Team, Some(Contents::Training)) => training_archive::preview(tx, &manifest.id),
-        (Kind::Team, None) => Ok(Preview::Team(
-            read_team(tx, &manifest.id)?,
-            matches_of(tx, manifest.id)?,
-        )),
+    let preview = match (manifest.kind, manifest.contents) {
+        (Kind::Team, Some(Contents::Training)) => training_archive::preview(tx, &manifest.id)?,
+        (Kind::Team, None) => {
+            Preview::Team(read_team(tx, &manifest.id)?, matches_of(tx, manifest.id)?)
+        }
         (Kind::Match, _) => {
             let rows = match_rows(tx, manifest.id)?.ok_or_else(missing)?;
             let team = read_team(tx, &rows.row.team_a)?;
             let (entry, status) = replayed(tx, &team, &manifest.id.to_string(), language)?;
-            Ok(Preview::Match(Box::new(MatchPreview {
+            Preview::Match(Box::new(MatchPreview {
                 team,
                 entry,
                 status,
-            })))
+            }))
         }
-    })?;
+    };
     let team = match &preview {
         Preview::Team(team, _) => team,
         Preview::Match(m) => &m.team,
         Preview::Training(t) => &t.team,
     };
-    let logo = crate::assets::team_logo(&staged, &team.id.to_string())?;
+    let logo = crate::assets::logo_of_team(tx, &team.id.to_string())?;
     Ok((preview, logo.map(|image| image.data)))
 }
 
@@ -819,7 +818,7 @@ pub(crate) fn merge_staged(
             matches_here: 0,
             training: TrainingMerged::default(),
         };
-        archive_assets::adopt(tx, &staged, &images)?;
+        archive_assets::adopt(tx, &staged, &images, db.ids())?;
         for m in of("matches") {
             let added = merge_match(tx, &staged, m, &of)?;
             match added {

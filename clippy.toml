@@ -14,4 +14,9 @@ disallowed-methods = [
     { path = "chrono::offset::Utc::today", reason = "ask a Clock (TestClock in the tests)" },
     { path = "chrono::offset::Local::today", reason = "ask a Clock (TestClock in the tests)" },
     { path = "std::time::SystemTime::now", reason = "ask a Clock (TestClock in the tests)" },
+    # nor makes an id at random by itself: the core takes a
+    # `scout4all_core::ids::NewId` (its `Database` carries it), the edges make
+    # it with `scout4all_mobile::ids::random`; the tests use
+    # `Scout4All::for_tests` (mobile, desktop) or `crate::tests::ids` (core)
+    { path = "uuid::Uuid::new_v4", reason = "ask a NewId (ids in sequence in the tests)" },
 ]

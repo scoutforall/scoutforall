@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         names::initials,
         player_profile::{PlayerSeasonStats, age, has_training},
@@ -45,7 +46,7 @@ mod tests {
                 id: id(n),
                 name: format!("Player {n}"),
                 number: n as u8,
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect();
         let sets = sets

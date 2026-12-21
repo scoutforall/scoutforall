@@ -2,6 +2,7 @@
 //! and the plan of the import once the user has chosen one, or a new team.
 //! Nothing is merged without the user: the similar teams say why they are.
 
+use crate::ids::NewId;
 use crate::{
     analytics::finished::FinishedMatches,
     constants::{DEFAULT_MAX_SUBSTITUTIONS, LEGACY_MAX_SUBSTITUTIONS},
@@ -209,7 +210,12 @@ pub fn similarity<'a>(file: &DvwFile, side: Side, team: &'a TeamEntry) -> Simila
 /// surname, or by the whole name with another number (the number is then
 /// the one of the match, D9), the others added. A player of the team with
 /// the number and another surname stops the import.
-pub fn team_plan(file: &DvwFile, side: Side, choice: TeamChoice) -> Result<TeamPlan, TeamIssue> {
+pub fn team_plan(
+    file: &DvwFile,
+    side: Side,
+    choice: TeamChoice,
+    new_id: &NewId,
+) -> Result<TeamPlan, TeamIssue> {
     let (team, new_team) = match choice {
         TeamChoice::Existing(team) => (team.clone(), false),
         TeamChoice::New {
@@ -221,7 +227,7 @@ pub fn team_plan(file: &DvwFile, side: Side, choice: TeamChoice) -> Result<TeamP
                 name: team_name(file, side),
                 year: season_year(file).ok_or(TeamIssue::NoYear)?,
                 players: vec![],
-                id: Uuid::new_v4(),
+                id: new_id(),
                 classification: Some(
                     classification
                         .ok_or(TeamIssue::Incomplete(TeamFormError::MissingClassification))?,
@@ -232,7 +238,7 @@ pub fn team_plan(file: &DvwFile, side: Side, choice: TeamChoice) -> Result<TeamP
             true,
         ),
     };
-    with_players(file, side, team, new_team)
+    with_players(file, side, team, new_team, new_id)
 }
 
 /// Team B of the match of the side, as the user chose it (D3).
@@ -277,25 +283,26 @@ pub fn opponent_plan(
     side: Side,
     a: &TeamEntry,
     choice: OpponentChoice,
+    new_id: &NewId,
 ) -> Result<OpponentPlan, TeamIssue> {
     let other = side.other();
     match choice {
         OpponentChoice::Name => Ok(OpponentPlan::Name(team_name(file, other))),
         OpponentChoice::Existing(b) if b.id == a.id => Err(TeamIssue::OpponentIsTeamA),
         OpponentChoice::Existing(b) => {
-            with_players(file, other, b.clone(), false).map(OpponentPlan::Team)
+            with_players(file, other, b.clone(), false, new_id).map(OpponentPlan::Team)
         }
         OpponentChoice::New => {
             let b = TeamEntry {
                 name: team_name(file, other),
                 year: a.year,
                 players: vec![],
-                id: Uuid::new_v4(),
+                id: new_id(),
                 classification: a.classification,
                 gender: a.gender,
                 country: a.country,
             };
-            with_players(file, other, b, true).map(OpponentPlan::Team)
+            with_players(file, other, b, true, new_id).map(OpponentPlan::Team)
         }
     }
 }
@@ -305,6 +312,7 @@ fn with_players(
     side: Side,
     mut team: TeamEntry,
     new_team: bool,
+    new_id: &NewId,
 ) -> Result<TeamPlan, TeamIssue> {
     let mut file_players: Vec<&Player> = file.players(side).iter().collect();
     file_players.sort_by_key(|p| p.number);
@@ -351,7 +359,7 @@ fn with_players(
                     name: full_name(p),
                     role: role(p),
                     number: p.number,
-                    ..PlayerEntry::default()
+                    ..PlayerEntry::new(new_id())
                 };
                 new_players.push(player.id);
                 let id = player.id;

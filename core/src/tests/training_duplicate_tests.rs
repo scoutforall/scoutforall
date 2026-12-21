@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         errors::{AppError, TrainingError},
         providers::{
@@ -232,10 +233,7 @@ mod tests {
         let p = Sqlite::new();
         let t = SqliteTraining::new(p.db.clone());
         let err = t
-            .duplicate_session(
-                &uuid::Uuid::new_v4(),
-                DuplicateInput::proposed(at(11, 24, 18), None),
-            )
+            .duplicate_session(&new_id(), DuplicateInput::proposed(at(11, 24, 18), None))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("not found"));

@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         match_form::{MatchForm, MatchInput},
@@ -42,7 +43,7 @@ mod tests {
                 country: CountryCode::known("IT"),
                 players: (1..=8)
                     .map(|n| PlayerEntry {
-                        id: Uuid::new_v4(),
+                        id: new_id(),
                         name: format!("player {n}"),
                         number: n,
                         role: Some(match n {
@@ -50,7 +51,7 @@ mod tests {
                             1 => RoleEnum::Setter,
                             _ => RoleEnum::OutsideHitter,
                         }),
-                        ..PlayerEntry::default()
+                        ..PlayerEntry::new(new_id())
                     })
                     .collect(),
             })
@@ -143,7 +144,7 @@ mod tests {
         let mut team = team(&p).await;
         let three = player(&team, 3);
         let m = save(&p, &team, None, new_form()).await;
-        let mut changed = team.find_player(three).cloned().unwrap_or_default();
+        let mut changed = team.find_player(three).cloned().expect("the player 3");
         changed.number = 33;
         p.team_writer
             .save_player(PlayerInput::Existing(changed), &mut team)

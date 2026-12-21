@@ -3,13 +3,13 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         local_archives::{LocalArchiveError, create, delete, list, rename},
         localization::labels,
         shapes::enums::LanguageEnum,
         storage::{Store, StoreEntry, fs::FsStore, layout},
     };
-    use uuid::Uuid;
 
     fn data() -> (tempfile::TempDir, FsStore) {
         let dir = tempfile::tempdir().unwrap();
@@ -31,8 +31,8 @@ mod tests {
         let (dir, store) = data();
         assert!(list(&store).await.unwrap().is_empty());
 
-        create(&store, "  Volley Roma ").await.unwrap();
-        let ostia = create(&store, "ostia").await.unwrap();
+        create(&store, "  Volley Roma ", &sequence()).await.unwrap();
+        let ostia = create(&store, "ostia", &sequence()).await.unwrap();
 
         assert_eq!(names(&store).await, named(&["ostia", "Volley Roma"]));
         let folder = dir.path().join(".archives").join(ostia.id.to_string());
@@ -42,7 +42,7 @@ mod tests {
     #[tokio::test]
     async fn the_archives_are_hidden_from_the_root() {
         let (_dir, store) = data();
-        create(&store, "Roma").await.unwrap();
+        create(&store, "Roma", &sequence()).await.unwrap();
         assert_eq!(
             store.list(layout::ROOT).await.unwrap(),
             Vec::<StoreEntry>::new()
@@ -53,10 +53,10 @@ mod tests {
     async fn a_name_is_needed() {
         let (_dir, store) = data();
         assert!(matches!(
-            create(&store, "  ").await,
+            create(&store, "  ", &sequence()).await,
             Err(LocalArchiveError::EmptyName)
         ));
-        let roma = create(&store, "Roma").await.unwrap();
+        let roma = create(&store, "Roma", &sequence()).await.unwrap();
         assert!(matches!(
             rename(&store, roma.id, "").await,
             Err(LocalArchiveError::EmptyName)
@@ -67,11 +67,11 @@ mod tests {
     #[tokio::test]
     async fn no_two_archives_have_the_same_name() {
         let (_dir, store) = data();
-        create(&store, "Roma").await.unwrap();
-        let ostia = create(&store, "Ostia").await.unwrap();
+        create(&store, "Roma", &sequence()).await.unwrap();
+        let ostia = create(&store, "Ostia", &sequence()).await.unwrap();
 
         assert!(matches!(
-            create(&store, " ROMA ").await,
+            create(&store, " ROMA ", &sequence()).await,
             Err(LocalArchiveError::NameTaken)
         ));
         assert!(matches!(
@@ -87,11 +87,11 @@ mod tests {
     #[tokio::test]
     async fn composed_and_decomposed_names_are_the_same() {
         let (_dir, store) = data();
-        create(&store, "Citt\u{e0}").await.unwrap();
+        create(&store, "Citt\u{e0}", &sequence()).await.unwrap();
 
         // "a" and the combining grave accent, as macOS file names have it
         assert!(matches!(
-            create(&store, "CITTA\u{300}").await,
+            create(&store, "CITTA\u{300}", &sequence()).await,
             Err(LocalArchiveError::NameTaken)
         ));
     }
@@ -99,11 +99,11 @@ mod tests {
     #[tokio::test]
     async fn the_name_of_the_default_archive_is_taken_in_every_language() {
         let (_dir, store) = data();
-        let roma = create(&store, "Roma").await.unwrap();
+        let roma = create(&store, "Roma", &sequence()).await.unwrap();
         for language in LanguageEnum::ALL {
             let name = labels(language).main_archive.to_uppercase();
             assert!(matches!(
-                create(&store, &name).await,
+                create(&store, &name, &sequence()).await,
                 Err(LocalArchiveError::NameTaken)
             ));
             assert!(matches!(
@@ -117,7 +117,7 @@ mod tests {
     #[tokio::test]
     async fn renaming_keeps_what_a_newer_version_wrote() {
         let (_dir, store) = data();
-        let roma = create(&store, "Roma").await.unwrap();
+        let roma = create(&store, "Roma", &sequence()).await.unwrap();
         let key = layout::archive_descriptor(&roma.id);
         store
             .write(&key, br#"{"name":"Roma","newer":{"id":7}}"#)
@@ -135,8 +135,8 @@ mod tests {
     #[tokio::test]
     async fn an_unreadable_name_is_listed_last_and_not_written_over() {
         let (_dir, store) = data();
-        let broken = create(&store, "Roma").await.unwrap();
-        create(&store, "Ostia").await.unwrap();
+        let broken = create(&store, "Roma", &sequence()).await.unwrap();
+        create(&store, "Ostia", &sequence()).await.unwrap();
         let key = layout::archive_descriptor(&broken.id);
         store.write(&key, b"not json").await.unwrap();
 
@@ -151,8 +151,8 @@ mod tests {
     #[tokio::test]
     async fn deleting_removes_the_archive_and_all_it_holds() {
         let (dir, store) = data();
-        let roma = create(&store, "Roma").await.unwrap();
-        let ostia = create(&store, "Ostia").await.unwrap();
+        let roma = create(&store, "Roma", &sequence()).await.unwrap();
+        let ostia = create(&store, "Ostia", &sequence()).await.unwrap();
         let held = format!("{}/scout4all.db", layout::archive_folder(&roma.id));
         store.write(&held, b"data").await.unwrap();
 
@@ -166,7 +166,7 @@ mod tests {
     #[tokio::test]
     async fn the_open_archive_is_not_deleted() {
         let (_dir, store) = data();
-        let roma = create(&store, "Roma").await.unwrap();
+        let roma = create(&store, "Roma", &sequence()).await.unwrap();
         assert!(matches!(
             delete(&store, roma.id, Some(roma.id)).await,
             Err(LocalArchiveError::Open)
@@ -177,7 +177,7 @@ mod tests {
     #[tokio::test]
     async fn an_archive_that_is_not_there_is_an_error() {
         let (_dir, store) = data();
-        let missing = Uuid::new_v4();
+        let missing = new_id();
         assert!(matches!(
             rename(&store, missing, "Roma").await,
             Err(LocalArchiveError::NotFound)

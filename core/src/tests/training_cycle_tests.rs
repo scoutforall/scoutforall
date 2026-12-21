@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         errors::{AppError, TrainingError},
         localization::labels,
@@ -260,7 +261,7 @@ mod tests {
             &t,
             &team,
             Level::Program,
-            input(Some(Uuid::new_v4()), day(9, 1), Span::Until(day(9, 30))),
+            input(Some(new_id()), day(9, 1), Span::Until(day(9, 30))),
         )
         .await;
         assert_eq!(program.parent_id, None);
@@ -1019,7 +1020,7 @@ mod tests {
         for level in Level::ALL {
             assert!(t.cycles(&team.id, level).await.unwrap().is_empty());
         }
-        let e = t.cycle(Level::Program, &Uuid::new_v4()).await.unwrap_err();
+        let e = t.cycle(Level::Program, &new_id()).await.unwrap_err();
         assert!(matches!(e, AppError::IO(_)), "{e:?}");
     }
 }

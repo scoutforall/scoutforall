@@ -17,6 +17,7 @@ mod tests {
         team::TeamEntry,
     };
     use crate::team_form::TeamFormError;
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         domain::{CompetitionFormat, Stage},
         localization::labels,
@@ -109,10 +110,10 @@ mod tests {
                 .map(|(number, name)| PlayerEntry {
                     name: name.to_string(),
                     number: *number,
-                    ..PlayerEntry::default()
+                    ..PlayerEntry::new(new_id())
                 })
                 .collect(),
-            id: Uuid::new_v4(),
+            id: new_id(),
             ..TeamEntry::default()
         }
     }
@@ -200,16 +201,28 @@ mod tests {
         };
         assert_eq!(team_name(&no_season, Side::Home), "Volley Wien 2021");
         let file = named("VOLLEY WIEN 2021");
-        let plan = team_plan(&file, Side::Home, new_team()).expect("a plan");
+        let plan = team_plan(&file, Side::Home, new_team(), &sequence()).expect("a plan");
         assert_eq!(plan.team.name, "VOLLEY WIEN");
         let saved = ours("Volley Wien", 2021, &[]);
         let similar = similar_teams(&file, Side::Home, std::slice::from_ref(&saved));
         assert!(similar.first().is_some_and(|s| s.same_name));
-        let by_name =
-            opponent_plan(&file, Side::Home, &plan.team, OpponentChoice::Name).expect("team B");
+        let by_name = opponent_plan(
+            &file,
+            Side::Home,
+            &plan.team,
+            OpponentChoice::Name,
+            &sequence(),
+        )
+        .expect("team B");
         assert_eq!(by_name.name(), "Ljubljana");
-        let new =
-            opponent_plan(&file, Side::Home, &plan.team, OpponentChoice::New).expect("team B");
+        let new = opponent_plan(
+            &file,
+            Side::Home,
+            &plan.team,
+            OpponentChoice::New,
+            &sequence(),
+        )
+        .expect("team B");
         assert_eq!(new.name(), "Ljubljana");
     }
 
@@ -301,7 +314,7 @@ mod tests {
     /// country chosen; every player added, "Nome Cognome", with the role.
     #[test]
     fn a_new_team_with_the_players_of_the_file() {
-        let plan = team_plan(&wien(), Side::Home, new_team()).expect("a plan");
+        let plan = team_plan(&wien(), Side::Home, new_team(), &sequence()).expect("a plan");
         assert!(plan.new_team);
         assert_eq!(plan.team.name, "Volley Wien");
         assert_eq!(plan.team.year, 2021);
@@ -355,7 +368,7 @@ mod tests {
                 country,
             };
             assert_eq!(
-                team_plan(&wien(), Side::Home, choice).map(|p| p.team.id),
+                team_plan(&wien(), Side::Home, choice, &sequence()).map(|p| p.team.id),
                 Err(TeamIssue::Incomplete(missing)),
                 "{classification:?} {gender:?} {country:?}"
             );
@@ -383,7 +396,7 @@ mod tests {
     fn a_new_team_needs_the_season() {
         let f = file(None, MatchDate::Missing, wien_players());
         assert_eq!(
-            team_plan(&f, Side::Home, new_team()).map(|p| p.team.year),
+            team_plan(&f, Side::Home, new_team(), &sequence()).map(|p| p.team.year),
             Err(TeamIssue::NoYear)
         );
     }
@@ -404,7 +417,13 @@ mod tests {
         );
         chosen.players[0].role = Some(RoleEnum::Setter);
         let kept: Vec<Uuid> = chosen.players.iter().map(|p| p.id).collect();
-        let plan = team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).expect("a plan");
+        let plan = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&chosen),
+            &sequence(),
+        )
+        .expect("a plan");
         assert!(!plan.new_team);
         assert_eq!(plan.team.id, chosen.id);
         assert_eq!(plan.team.players.len(), 7);
@@ -425,7 +444,13 @@ mod tests {
         let mut chosen = ours("Wien", 2021, &[(7, "Aida Mehic")]);
         chosen.players[0].deleted = true;
         let id = chosen.players[0].id;
-        let plan = team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).expect("a plan");
+        let plan = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&chosen),
+            &sequence(),
+        )
+        .expect("a plan");
         assert_eq!(plan.numbers.get(&7), Some(&id));
         assert!(plan.roster.contains(&id));
         assert!(plan.team.players[0].deleted);
@@ -437,7 +462,13 @@ mod tests {
     fn the_number_of_a_removed_player_for_another_one() {
         let mut chosen = ours("Wien", 2021, &[(7, "Anna Huber")]);
         chosen.players[0].deleted = true;
-        let plan = team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).expect("a plan");
+        let plan = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&chosen),
+            &sequence(),
+        )
+        .expect("a plan");
         let id = plan.numbers.get(&7).copied();
         assert_ne!(id, Some(chosen.players[0].id));
         assert!(id.is_some_and(|id| plan.new_players.contains(&id)));
@@ -448,7 +479,13 @@ mod tests {
     fn the_same_number_with_another_surname_is_a_conflict() {
         let chosen = ours("Wien", 2021, &[(7, "Anna Huber")]);
         assert_eq!(
-            team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).map(|p| p.team.id),
+            team_plan(
+                &wien(),
+                Side::Home,
+                TeamChoice::Existing(&chosen),
+                &sequence()
+            )
+            .map(|p| p.team.id),
             Err(TeamIssue::PlayerConflict {
                 number: 7,
                 file: "Aida Mehic".to_string(),
@@ -464,7 +501,13 @@ mod tests {
         let mut chosen = ours("Wien", 2021, &[(8, "Aida Mehic")]);
         chosen.players[0].role = Some(RoleEnum::OppositeHitter);
         let id = chosen.players[0].id;
-        let plan = team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).expect("a plan");
+        let plan = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&chosen),
+            &sequence(),
+        )
+        .expect("a plan");
         assert_eq!(plan.numbers.get(&7), Some(&id));
         assert!(plan.roster.contains(&id));
         assert_eq!(
@@ -479,7 +522,13 @@ mod tests {
         assert_eq!(plan.new_players.len(), 5);
         // the surname first, as some scouts write it
         let chosen = ours("Wien", 2021, &[(8, "MEHIC Aida")]);
-        let plan = team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).expect("a plan");
+        let plan = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&chosen),
+            &sequence(),
+        )
+        .expect("a plan");
         assert_eq!(plan.numbers.get(&7), Some(&chosen.players[0].id));
     }
 
@@ -489,8 +538,13 @@ mod tests {
     fn a_sibling_with_another_number_is_another_player() {
         for name in ["Lejla Mehic", "Mehic"] {
             let chosen = ours("Wien", 2021, &[(8, name)]);
-            let plan =
-                team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).expect("a plan");
+            let plan = team_plan(
+                &wien(),
+                Side::Home,
+                TeamChoice::Existing(&chosen),
+                &sequence(),
+            )
+            .expect("a plan");
             assert_ne!(plan.numbers.get(&7), Some(&chosen.players[0].id), "{name}");
             assert!(plan.match_numbers.is_empty());
             assert_eq!(plan.new_players.len(), 6);
@@ -503,7 +557,13 @@ mod tests {
     #[test]
     fn the_number_of_another_player_for_one_of_the_team() {
         let chosen = ours("Wien", 2021, &[(7, "Anna Huber"), (9, "Aida Mehic")]);
-        let plan = team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).expect("a plan");
+        let plan = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&chosen),
+            &sequence(),
+        )
+        .expect("a plan");
         assert_eq!(plan.numbers.get(&7), Some(&chosen.players[1].id));
         assert!(!plan.roster.contains(&chosen.players[0].id));
         assert_eq!(plan.match_numbers.len(), 1);
@@ -518,7 +578,13 @@ mod tests {
         let mut chosen = ours("Wien", 2021, &[(8, "Aida Mehic")]);
         chosen.players[0].deleted = true;
         let id = chosen.players[0].id;
-        let plan = team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).expect("a plan");
+        let plan = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&chosen),
+            &sequence(),
+        )
+        .expect("a plan");
         assert_eq!(plan.numbers.get(&7), Some(&id));
         assert_eq!(plan.match_numbers.len(), 1);
         assert!(plan.team.players[0].deleted);
@@ -539,12 +605,24 @@ mod tests {
     #[test]
     fn team_b_only_a_name() {
         let a = ours("Wien", 2021, &[]);
-        let plan =
-            opponent_plan(&with_visiting(), Side::Home, &a, OpponentChoice::Name).expect("team B");
+        let plan = opponent_plan(
+            &with_visiting(),
+            Side::Home,
+            &a,
+            OpponentChoice::Name,
+            &sequence(),
+        )
+        .expect("team B");
         assert!(plan.team().is_none());
         assert_eq!(plan.name(), "Ljubljana");
-        let plan = opponent_plan(&with_visiting(), Side::Visiting, &a, OpponentChoice::Name)
-            .expect("team B");
+        let plan = opponent_plan(
+            &with_visiting(),
+            Side::Visiting,
+            &a,
+            OpponentChoice::Name,
+            &sequence(),
+        )
+        .expect("team B");
         assert_eq!(plan.name(), "Volley Wien");
     }
 
@@ -558,8 +636,14 @@ mod tests {
             country: CountryCode::parse("AT"),
             ..ours("Wien", 2022, &[])
         };
-        let plan =
-            opponent_plan(&with_visiting(), Side::Home, &a, OpponentChoice::New).expect("team B");
+        let plan = opponent_plan(
+            &with_visiting(),
+            Side::Home,
+            &a,
+            OpponentChoice::New,
+            &sequence(),
+        )
+        .expect("team B");
         let b = plan.team().expect("a team");
         assert!(b.new_team);
         assert_ne!(b.team.id, a.id);
@@ -585,7 +669,8 @@ mod tests {
                 &with_visiting(),
                 Side::Home,
                 &a,
-                OpponentChoice::Existing(&b)
+                OpponentChoice::Existing(&b),
+                &sequence()
             ),
             Err(TeamIssue::PlayerConflict { number: 5, .. })
         ));
@@ -595,6 +680,7 @@ mod tests {
             Side::Home,
             &a,
             OpponentChoice::Existing(&b),
+            &sequence(),
         )
         .expect("team B");
         let planned = plan.team().expect("a team");
@@ -608,7 +694,8 @@ mod tests {
                 &with_visiting(),
                 Side::Home,
                 &a,
-                OpponentChoice::Existing(&a)
+                OpponentChoice::Existing(&a),
+                &sequence()
             )
             .map(|p| p.name().to_string()),
             Err(TeamIssue::OpponentIsTeamA)
@@ -718,11 +805,22 @@ mod tests {
     fn the_surname_as_whole_words() {
         let chosen = ours("Wien", 2021, &[(16, "Sara Abaji")]);
         assert!(matches!(
-            team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)),
+            team_plan(
+                &wien(),
+                Side::Home,
+                TeamChoice::Existing(&chosen),
+                &sequence()
+            ),
             Err(TeamIssue::PlayerConflict { number: 16, .. })
         ));
         let chosen = ours("Wien", 2021, &[(16, "Baji")]);
-        let plan = team_plan(&wien(), Side::Home, TeamChoice::Existing(&chosen)).expect("a plan");
+        let plan = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&chosen),
+            &sequence(),
+        )
+        .expect("a plan");
         assert_eq!(plan.numbers.get(&16), Some(&chosen.players[0].id));
     }
 
@@ -741,7 +839,7 @@ mod tests {
                 player(6, "VOVK", "ANA MARIJA", None),
             ],
         );
-        let plan = team_plan(&f, Side::Home, new_team()).expect("a plan");
+        let plan = team_plan(&f, Side::Home, new_team(), &sequence()).expect("a plan");
         let names: Vec<&str> = plan.team.players.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(
             names,

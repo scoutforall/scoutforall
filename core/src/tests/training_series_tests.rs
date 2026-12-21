@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         errors::{AppError, TrainingError},
@@ -199,7 +200,7 @@ mod tests {
         status: SessionStatus,
     ) -> TrainingSession {
         TrainingSession {
-            id: Uuid::new_v4(),
+            id: new_id(),
             team_id: Uuid::nil(),
             microcycle_id: None,
             series_id: series,
@@ -217,7 +218,7 @@ mod tests {
 
     #[test]
     fn the_scope_picks_only_planned_sessions_of_the_series() {
-        let s = Uuid::new_v4();
+        let s = new_id();
         let list = [
             session_of(Some(s), at(2026, 11, 23, 20, 0), SessionStatus::Planned),
             session_of(Some(s), at(2026, 11, 30, 20, 0), SessionStatus::Completed),
@@ -225,7 +226,7 @@ mod tests {
             session_of(Some(s), at(2026, 12, 14, 20, 0), SessionStatus::Cancelled),
             session_of(Some(s), at(2026, 12, 21, 20, 0), SessionStatus::Planned),
             session_of(
-                Some(Uuid::new_v4()),
+                Some(new_id()),
                 at(2026, 12, 8, 20, 0),
                 SessionStatus::Planned,
             ),
@@ -451,7 +452,7 @@ mod tests {
         assert!(
             w.training
                 .create_series(
-                    &Uuid::new_v4(),
+                    &new_id(),
                     vec![input(day(2026, 11, 23), day(2026, 11, 25), mon_wed())],
                     true,
                 )
@@ -678,7 +679,7 @@ mod tests {
         );
         assert!(
             w.training
-                .remove_series(&Uuid::new_v4(), SeriesScope::All)
+                .remove_series(&new_id(), SeriesScope::All)
                 .await
                 .is_err()
         );

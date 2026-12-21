@@ -5,6 +5,7 @@
 //! the preview. Cut off while recording, it connects again and goes on in
 //! the same recording.
 
+use scout4all_core::ids::NewId;
 use scout4all_mobile::clock::Clock;
 use {
     super::{
@@ -431,6 +432,7 @@ pub enum Reading {
 pub(super) fn run(
     reading: Reading,
     clock: &dyn Clock,
+    new_id: &NewId,
     commands: Receiver<Command>,
     status: &Mutex<Status>,
 ) {
@@ -451,6 +453,7 @@ pub(super) fn run(
         let mut io = Io {
             commands: &commands,
             clock,
+            new_id,
             take: &mut take,
             preview: &mut preview,
             status,
@@ -466,7 +469,7 @@ pub(super) fn run(
                     }
                     Ok((url, Protocol::Onvif, in_url)) => {
                         let user = credentials(source, in_url.clone());
-                        match super::onvif::stream_uri(&url, user, io.clock).await {
+                        match super::onvif::stream_uri(&url, user, io.clock, io.new_id).await {
                             Ok(rtsp) => stream(rtsp, source, in_url, &mut io).await,
                             Err(problem) => Err(problem),
                         }
@@ -499,6 +502,7 @@ pub(super) fn run(
 pub(super) struct Io<'a> {
     commands: &'a Receiver<Command>,
     pub(super) clock: &'a dyn Clock,
+    new_id: &'a NewId,
     pub(super) take: &'a mut Option<Take>,
     pub(super) preview: &'a mut Pace,
     pub(super) status: &'a Mutex<Status>,
@@ -724,22 +728,26 @@ mod tests {
         let wrong = Capture::open(
             source("campo", "sbagliata"),
             std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+            scout4all_mobile::ids::random(),
         );
         assert!(wait(&wrong, &|s| s.problem == Some(Problem::Refused)));
         let hevc = Capture::open(
             source("campo265", "segreta"),
             std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+            scout4all_mobile::ids::random(),
         );
         assert!(wait(&hevc, &|s| s.problem == Some(Problem::Hevc)));
         let missing = Capture::open(
             source("nessuno", "segreta"),
             std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+            scout4all_mobile::ids::random(),
         );
         assert!(wait(&missing, &|s| s.problem == Some(Problem::NotFound)));
         let dir = tempfile::tempdir().unwrap();
         let capture = Capture::open(
             source("campo", "segreta"),
             std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+            scout4all_mobile::ids::random(),
         );
         assert!(wait(&capture, &|s| s.frame.is_some()));
         assert_eq!(capture.status().unwrap().size, Some((1280, 720)));
@@ -792,6 +800,7 @@ mod tests {
                     password: "segreta".into(),
                 }),
                 std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+                scout4all_mobile::ids::random(),
             )
         };
         // not trusted by the system, unless a test of the same run trusted
@@ -1020,6 +1029,7 @@ mod tests {
                 password: "segreta".into(),
             }),
             std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+            scout4all_mobile::ids::random(),
         );
         let seen = (0..150).any(|_| {
             std::thread::sleep(Duration::from_millis(100));

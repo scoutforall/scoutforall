@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::sequence;
     use crate::{
         errors::{AppError, IOError},
         legacy::migrate::unzip,
@@ -31,7 +32,7 @@ mod tests {
     /// Two teams and a removed one, a person in no team and a removed one,
     /// matches and sessions removed or not, a video shared by two matches.
     fn archive() -> Database {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         let (team, other, gone) = (id(1), id(2), id(3));
         let (m1, m2, m3) = (id(11), id(12), id(13));
         let sql = format!(
@@ -89,7 +90,7 @@ mod tests {
 
     #[test]
     fn an_empty_archive_holds_nothing() {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         assert_eq!(
             contents(&db, Path::new("/data")).unwrap(),
             Contents::default()
@@ -205,7 +206,7 @@ mod tests {
 
     #[test]
     fn every_table_of_the_schema_is_exported_or_left_on_purpose() {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         let tables: Vec<String> = db
             .read(|tx| {
                 Ok(tx
@@ -398,7 +399,7 @@ mod tests {
         let m = manifest(&archive).unwrap();
         assert_eq!((m.scope, m.exported_at), (Some(Scope::Archive), at));
         // the import of a team or a match refuses it the same way
-        let here = Database::new(crate::db::open_in_memory().unwrap());
+        let here = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         assert!(matches!(
             archive::import(&here, &archive, &Language::new(LanguageEnum::En)),
             Err(AppError::IO(IOError::DatabaseNewer { .. }))
@@ -446,16 +447,26 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let store = FsStore::new(data.path());
         let archive = exportable(json!({"country": "IT"}));
-        let made = import(&store, data.path(), &archive, " Season ", &english())
-            .await
-            .unwrap();
+        let made = import(
+            &store,
+            data.path(),
+            &archive,
+            " Season ",
+            &english(),
+            &sequence(),
+        )
+        .await
+        .unwrap();
         assert_eq!(made.name.as_deref(), Some("Season"));
         assert_eq!(
             local_archives::list(&store).await.unwrap(),
             std::slice::from_ref(&made)
         );
         let folder = data.path().join(layout::archive_folder(&made.id));
-        let db = Database::new(crate::db::open(&folder.join(layout::DATABASE)).unwrap());
+        let db = Database::new(
+            crate::db::open(&folder.join(layout::DATABASE)).unwrap(),
+            sequence(),
+        );
         // the files of the videos aren't there
         assert_eq!(contents(&db, &folder).unwrap(), contents_of_the_example());
         let config = std::fs::read(folder.join(layout::CONFIG)).unwrap();
@@ -476,7 +487,7 @@ mod tests {
         let store = FsStore::new(data.path());
         let preferences = serde_json::to_vec(&json!({"terms_version": 9})).unwrap();
         let archive = changed(&exportable(json!({})), PREFERENCES, preferences);
-        let made = import(&store, data.path(), &archive, "A", &english())
+        let made = import(&store, data.path(), &archive, "A", &english(), &sequence())
             .await
             .unwrap();
         let folder = data.path().join(layout::archive_folder(&made.id));
@@ -488,10 +499,20 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let store = FsStore::new(data.path());
         let archive = exportable(json!({}));
-        local_archives::create(&store, "Season").await.unwrap();
-        let taken = import(&store, data.path(), &archive, "season", &english()).await;
+        local_archives::create(&store, "Season", &sequence())
+            .await
+            .unwrap();
+        let taken = import(
+            &store,
+            data.path(),
+            &archive,
+            "season",
+            &english(),
+            &sequence(),
+        )
+        .await;
         assert!(matches!(taken, Err(LocalArchiveError::NameTaken)));
-        let empty = import(&store, data.path(), &archive, "  ", &english()).await;
+        let empty = import(&store, data.path(), &archive, "  ", &english(), &sequence()).await;
         assert!(matches!(empty, Err(LocalArchiveError::EmptyName)));
         assert_eq!(folders(data.path()).len(), 1);
     }
@@ -515,7 +536,7 @@ mod tests {
         for bad in [broken, team, b"not a zip".to_vec()] {
             assert!(check(&bad, &english()).is_err());
             assert!(
-                import(&store, data.path(), &bad, "A", &english())
+                import(&store, data.path(), &bad, "A", &english(), &sequence())
                     .await
                     .is_err()
             );
@@ -550,7 +571,7 @@ mod tests {
             said(check(old, &english()).map(drop)),
             labels.partial_archive_file
         );
-        let here = Database::new(crate::db::open_in_memory().unwrap());
+        let here = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         assert_eq!(
             said(legacy_archive::open(&here, &exportable(json!({})), labels).map(drop)),
             labels.whole_archive_file
@@ -578,9 +599,16 @@ mod tests {
         let other = data.path().join(layout::ARCHIVES).join("of others.part");
         std::fs::create_dir_all(&other).unwrap();
         assert!(local_archives::list(&store).await.unwrap().is_empty());
-        import(&store, data.path(), &exportable(json!({})), "A", &english())
-            .await
-            .unwrap();
+        import(
+            &store,
+            data.path(),
+            &exportable(json!({})),
+            "A",
+            &english(),
+            &sequence(),
+        )
+        .await
+        .unwrap();
         assert!(!stopped.exists());
         assert!(other.exists());
     }

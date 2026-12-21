@@ -6,6 +6,7 @@ mod tests {
         set::SetEntry,
         snapshot::Snapshot,
     };
+    use crate::tests::ids::new_id;
     use uuid::Uuid;
 
     fn make_empty_snapshot(
@@ -22,16 +23,9 @@ mod tests {
 
     #[test]
     fn get_role_rotation_0() {
-        let setter = Uuid::new_v4();
-        let lineup: [Uuid; 6] = [
-            setter,
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-        ];
-        let libero = Uuid::new_v4();
+        let setter = new_id();
+        let lineup: [Uuid; 6] = [setter, new_id(), new_id(), new_id(), new_id(), new_id()];
+        let libero = new_id();
         let snapshot = make_empty_snapshot(1, TeamSideEnum::Them, lineup, setter, libero);
         assert_eq!(
             snapshot
@@ -79,17 +73,10 @@ mod tests {
 
     #[test]
     fn get_role_rotation_5() {
-        let setter = Uuid::new_v4();
-        let lineup: [Uuid; 6] = [
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            setter,
-        ];
+        let setter = new_id();
+        let lineup: [Uuid; 6] = [new_id(), new_id(), new_id(), new_id(), new_id(), setter];
         let setter = lineup[5];
-        let libero = Uuid::new_v4();
+        let libero = new_id();
         let snapshot = make_empty_snapshot(1, TeamSideEnum::Them, lineup, setter, libero);
         assert_eq!(
             snapshot
@@ -137,13 +124,13 @@ mod tests {
 
     #[test]
     fn back_row_player_rotation_0() {
-        let setter = Uuid::new_v4();
-        let oh1 = Uuid::new_v4();
-        let mb2 = Uuid::new_v4();
-        let opposite = Uuid::new_v4();
-        let oh2 = Uuid::new_v4();
-        let mb1 = Uuid::new_v4();
-        let libero = Uuid::new_v4();
+        let setter = new_id();
+        let oh1 = new_id();
+        let mb2 = new_id();
+        let opposite = new_id();
+        let oh2 = new_id();
+        let mb1 = new_id();
+        let libero = new_id();
         let lineup: [Uuid; 6] = [
             setter,   // br
             oh1,      // fr
@@ -162,13 +149,13 @@ mod tests {
 
     #[test]
     fn back_row_player_rotation_5() {
-        let setter = Uuid::new_v4();
-        let oh1 = Uuid::new_v4();
-        let mb2 = Uuid::new_v4();
-        let opposite = Uuid::new_v4();
-        let oh2 = Uuid::new_v4();
-        let mb1 = Uuid::new_v4();
-        let libero = Uuid::new_v4();
+        let setter = new_id();
+        let oh1 = new_id();
+        let mb2 = new_id();
+        let opposite = new_id();
+        let oh2 = new_id();
+        let mb1 = new_id();
+        let libero = new_id();
         let lineup: [Uuid; 6] = [
             oh1,      // br
             mb2,      // fr

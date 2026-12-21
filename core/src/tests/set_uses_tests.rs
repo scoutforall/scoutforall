@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::{Event, Side, sql::Sql},
@@ -258,7 +259,7 @@ mod tests {
     async fn team(p: &Sqlite, name: &str) -> TeamEntry {
         let players = (1..=7)
             .map(|n| PlayerEntry {
-                id: Uuid::new_v4(),
+                id: new_id(),
                 name: format!("{name} {n}"),
                 number: n,
                 role: Some(match n {
@@ -267,7 +268,7 @@ mod tests {
                     3 | 6 => MiddleBlocker,
                     _ => OutsideHitter,
                 }),
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect();
         p.team_writer
@@ -380,7 +381,7 @@ mod tests {
                     insert_event(
                         tx,
                         &Event {
-                            id: Uuid::new_v4(),
+                            id: new_id(),
                             match_id,
                             set_number: 1,
                             seq: next_seq(tx, match_id, 1)?,
@@ -440,7 +441,7 @@ mod tests {
         // a match not saved: none
         assert_eq!(
             p.match_reader
-                .set_types_before(us.id, &Uuid::new_v4().to_string())
+                .set_types_before(us.id, &new_id().to_string())
                 .unwrap(),
             SetTypeCounts::new()
         );

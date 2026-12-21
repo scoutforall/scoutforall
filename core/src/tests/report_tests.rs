@@ -18,6 +18,7 @@ mod tests {
         team::TeamEntry,
     };
     use crate::tests::EN;
+    use crate::tests::ids::new_id;
     use crate::tests::logos::{image_count, logo};
     use EvalEnum::*;
     use EventTypeEnum::*;
@@ -38,14 +39,14 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                setter: Uuid::new_v4(),
-                oh1: Uuid::new_v4(),
-                mb2: Uuid::new_v4(),
-                opposite: Uuid::new_v4(),
-                oh2: Uuid::new_v4(),
-                mb1: Uuid::new_v4(),
-                libero: Uuid::new_v4(),
-                bench: Uuid::new_v4(),
+                setter: new_id(),
+                oh1: new_id(),
+                mb2: new_id(),
+                opposite: new_id(),
+                oh2: new_id(),
+                mb1: new_id(),
+                libero: new_id(),
+                bench: new_id(),
             }
         }
 
@@ -67,7 +68,7 @@ mod tests {
                 id: *id,
                 name: format!("player {}", i + 1),
                 number: i as u8 + 1,
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect()
         }

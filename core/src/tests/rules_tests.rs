@@ -10,6 +10,7 @@ mod tests {
         set::SetEntry,
         snapshot::{EventEntry, Snapshot},
     };
+    use crate::tests::ids::new_id;
     use EvalEnum::*;
     use EventTypeEnum::*;
     use TeamSideEnum::*;
@@ -27,8 +28,8 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                positions: [(); 6].map(|_| Uuid::new_v4()),
-                libero: Uuid::new_v4(),
+                positions: [(); 6].map(|_| new_id()),
+                libero: new_id(),
             }
         }
 

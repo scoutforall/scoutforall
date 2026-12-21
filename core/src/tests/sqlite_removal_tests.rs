@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod tests {
     use crate::shapes::r#match::MatchSummary;
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         analytics::queue::{PendingUpload, UploadQueue},
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -61,7 +62,7 @@ mod tests {
     }
 
     fn providers() -> P {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         let language = Language::default();
         P {
             teams: SqliteTeamReader::new(db.clone()),
@@ -90,7 +91,7 @@ mod tests {
         .into_iter()
         .zip(1..)
         .map(|(role, n)| PlayerEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: format!("{team} {n}"),
             role: Some(role),
             number: n,
@@ -243,7 +244,7 @@ mod tests {
                      event_type, player, eval)
                  VALUES (?1, ?2, 1, 2, 'b', ?3, 'P', ?4, '=')",
                 params![
-                    Sql(Uuid::new_v4()),
+                    Sql(new_id()),
                     m.id,
                     Sql(crate::tests::clock::now()),
                     Sql(ids[1])
@@ -410,10 +411,7 @@ mod tests {
                 ..TeamRemoval::default()
             }
         );
-        assert_eq!(
-            p.teams.removal(&Uuid::new_v4()).unwrap(),
-            TeamRemoval::default()
-        );
+        assert_eq!(p.teams.removal(&new_id()).unwrap(), TeamRemoval::default());
 
         let going = p.teams.removed_matches(&a.id).unwrap();
         assert_eq!(going.len(), 2);
@@ -473,7 +471,7 @@ mod tests {
         // removed again, or a team that isn't there: nothing happens
         let before = state(&p.db);
         p.team_writer.remove(&a.id).await.unwrap();
-        p.team_writer.remove(&Uuid::new_v4()).await.unwrap();
+        p.team_writer.remove(&new_id()).await.unwrap();
         assert_eq!(state(&p.db), before);
     }
 
@@ -1014,7 +1012,7 @@ mod tests {
         let before = state(&p.db);
         p.persons.remove(&gone).unwrap();
         assert_eq!(state(&p.db), before);
-        assert!(p.persons.remove(&Uuid::new_v4()).is_err());
+        assert!(p.persons.remove(&new_id()).is_err());
         assert_eq!(state(&p.db), before);
     }
 

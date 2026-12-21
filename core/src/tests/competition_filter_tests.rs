@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         analysis::{Period, Played, competitions_of},
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -69,7 +70,7 @@ mod tests {
 
     #[test]
     fn no_competition_chooses_every_match_as_before() {
-        let all = matches(Uuid::new_v4(), Uuid::new_v4());
+        let all = matches(new_id(), new_id());
         for period in [
             Period::LastMonth,
             Period::LastMatches(4),
@@ -88,7 +89,7 @@ mod tests {
 
     #[test]
     fn a_competition_chooses_only_its_matches() {
-        let (league, cup) = (Uuid::new_v4(), Uuid::new_v4());
+        let (league, cup) = (new_id(), new_id());
         let all = matches(league, cup);
         let month = Period::Between {
             from: NaiveDate::from_ymd_opt(2026, 10, 1).unwrap_or_default(),
@@ -100,18 +101,14 @@ mod tests {
         );
         assert_eq!(ids(month.select_in(&all, today(), Some(cup))), ["c1", "c2"]);
         // a competition with no matches: none, not all
-        assert!(
-            month
-                .select_in(&all, today(), Some(Uuid::new_v4()))
-                .is_empty()
-        );
+        assert!(month.select_in(&all, today(), Some(new_id())).is_empty());
     }
 
     /// The competition narrows the matches before the period counts them:
     /// the last two of the league, not the league ones among the last two.
     #[test]
     fn the_last_matches_are_the_last_of_the_competition() {
-        let (league, cup) = (Uuid::new_v4(), Uuid::new_v4());
+        let (league, cup) = (new_id(), new_id());
         let all = matches(league, cup);
         assert_eq!(
             ids(Period::LastMatches(2).select_in(&all, today(), Some(league))),
@@ -129,7 +126,7 @@ mod tests {
 
     #[test]
     fn the_days_of_the_period_follow_the_matches_of_the_competition() {
-        let (league, cup) = (Uuid::new_v4(), Uuid::new_v4());
+        let (league, cup) = (new_id(), new_id());
         let all = matches(league, cup);
         let chosen = Period::LastMatches(2).select_in(&all, today(), Some(cup));
         assert_eq!(
@@ -143,7 +140,7 @@ mod tests {
 
     #[test]
     fn the_matches_not_scouted_or_to_come_stay_out_of_the_competition() {
-        let league = Uuid::new_v4();
+        let league = new_id();
         let all = vec![
             summary("done", 1, 3, Some(league)),
             summary("empty", 2, 0, Some(league)),
@@ -162,7 +159,7 @@ mod tests {
 
     #[test]
     fn the_competitions_on_offer_are_those_of_the_matches_scouted() {
-        let (league, cup, unplayed) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (league, cup, unplayed) = (new_id(), new_id(), new_id());
         let mut all = matches(league, cup);
         // no sets, and to come: their competitions are not on offer
         all.push(summary("empty", 7, 0, Some(unplayed)));
@@ -180,7 +177,7 @@ mod tests {
 
     #[test]
     fn the_summary_seen_by_b_keeps_the_competition() {
-        let league = Uuid::new_v4();
+        let league = new_id();
         let seen = summary("m", 1, 3, Some(league)).seen_by_b(Uuid::nil(), "A".into(), false);
         assert_eq!(seen.competition_id, Some(league));
         assert_eq!(seen.competition(), Some(league));
@@ -188,7 +185,7 @@ mod tests {
 
     #[test]
     fn an_entry_and_a_reference_answer_as_the_summary_does() {
-        let league = Uuid::new_v4();
+        let league = new_id();
         let s = summary("m", 1, 3, Some(league));
         let by_ref = &s;
         assert_eq!(Played::competition(&by_ref), Some(league));
@@ -211,7 +208,7 @@ mod tests {
 
     #[test]
     fn a_summary_saved_without_the_competition_reads_as_none() {
-        let s = summary("m", 1, 3, Some(Uuid::new_v4()));
+        let s = summary("m", 1, 3, Some(new_id()));
         let mut json = serde_json::to_value(&s).unwrap();
         json.as_object_mut().unwrap().remove("competition_id");
         let read: MatchSummary = serde_json::from_value(json).unwrap();

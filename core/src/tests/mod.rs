@@ -44,6 +44,7 @@ mod fault_tests;
 mod finished_match_tests;
 mod flags_tests;
 mod freeball_tests;
+pub(crate) mod ids;
 mod language_tests;
 mod legacy_archive_tests;
 mod legacy_data_tests;
@@ -119,7 +120,10 @@ pub(crate) const EN: &Labels = labels(LanguageEnum::En);
 
 /// A database in memory, set up and migrated.
 pub(crate) fn database() -> Database {
-    Database::new(crate::db::open_in_memory().expect("a database in memory"))
+    Database::new(
+        crate::db::open_in_memory().expect("a database in memory"),
+        ids::sequence(),
+    )
 }
 
 /// The gym called "Gym" of the database: the one there, else a new one.

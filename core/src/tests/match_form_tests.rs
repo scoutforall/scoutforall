@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         domain::{Home, Match, ScoutingMode, TeamRef},
         match_form::{MatchForm, MatchFormError, MatchInput, RosterNumber},
@@ -71,7 +72,7 @@ mod tests {
                     number,
                     name: format!("player {number}"),
                     role: (number == 7).then_some(RoleEnum::Libero),
-                    ..PlayerEntry::default()
+                    ..PlayerEntry::new(new_id())
                 })
                 .collect(),
             ..TeamEntry::default()
@@ -86,9 +87,9 @@ mod tests {
         EventEntry {
             timestamp: crate::tests::clock::now(),
             event_type: EventTypeEnum::R,
-            player: Some(Uuid::new_v4()),
+            player: Some(new_id()),
             eval: None,
-            target_player: Some(Uuid::new_v4()),
+            target_player: Some(new_id()),
             technique: None,
             flags: Default::default(),
             attack: Default::default(),
@@ -147,7 +148,7 @@ mod tests {
         let scouting = |f: MatchForm| f.validate(&team(), None).map(|i| i.scouting);
         assert_eq!(scouting(both(None, true)), Ok(ScoutingMode::Both));
         assert_eq!(
-            scouting(both(Some(Uuid::new_v4()), false)),
+            scouting(both(Some(new_id()), false)),
             Ok(ScoutingMode::Both)
         );
         assert_eq!(scouting(form("6")), Ok(ScoutingMode::A));
@@ -426,7 +427,7 @@ mod tests {
         f.toggle(eight, &team, None);
         assert!(f.roster.clone().unwrap().contains(&eight));
         let before = f.roster.clone();
-        f.toggle(Uuid::new_v4(), &team, None);
+        f.toggle(new_id(), &team, None);
         assert_eq!(f.roster, before);
     }
 
@@ -536,7 +537,7 @@ mod tests {
         let m: MatchEntry = serde_json::from_str(old).unwrap();
         assert!(m.roster.is_empty());
         assert!(serde_json::to_value(&m).unwrap().get("roster").is_none());
-        let roster = vec![Uuid::new_v4()];
+        let roster = vec![new_id()];
         let declared = MatchEntry {
             roster: roster.clone(),
             ..m

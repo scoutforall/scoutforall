@@ -11,6 +11,7 @@ mod tests {
         stats::StatsFilter,
         team::TeamEntry,
     };
+    use crate::tests::ids::new_id;
     use crate::trend::Series;
     use EvalEnum::*;
     use EventTypeEnum::*;
@@ -25,8 +26,8 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                positions: std::array::from_fn(|_| Uuid::new_v4()),
-                libero: Uuid::new_v4(),
+                positions: std::array::from_fn(|_| new_id()),
+                libero: new_id(),
             }
         }
 

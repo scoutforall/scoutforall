@@ -8,6 +8,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         errors::{AppError, IOError},
         legacy::{
@@ -89,7 +90,7 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap())
+        Database::new(crate::db::open_in_memory().unwrap(), sequence())
     }
 
     /// Every file under the folder with its content, by path from it.
@@ -668,7 +669,7 @@ mod tests {
         let root = device.data();
         let before = data_files(&root);
         let file = db_file(&root);
-        let db = Database::new(crate::db::open(&file).unwrap());
+        let db = Database::new(crate::db::open(&file).unwrap(), sequence());
         // written in the database: its -wal is there too
         count(&db, "SELECT count(*) FROM teams");
         assert!(root.join("scout4all.db-wal").exists());
@@ -809,7 +810,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&descriptor).unwrap()).unwrap();
         json["name"] = "Renamed by the old version".into();
         let mut player = json["players"][0].clone();
-        player["id"] = Uuid::new_v4().to_string().into();
+        player["id"] = new_id().to_string().into();
         player["number"] = 77.into();
         json["players"].as_array_mut().unwrap().push(player);
         std::fs::write(&descriptor, serde_json::to_vec(&json).unwrap()).unwrap();
@@ -888,7 +889,7 @@ mod tests {
         })
         .unwrap();
         // an old version makes a new team with that player
-        let other = Uuid::new_v4().to_string();
+        let other = new_id().to_string();
         std::fs::create_dir(device.data().join(&other)).unwrap();
         std::fs::copy(
             fresh.data().join(&team).join("team.json"),
@@ -1376,7 +1377,10 @@ mod tests {
         copy_dir(Path::new(&source), &data);
         std::fs::create_dir(dir.path().join("backups")).unwrap();
         let expected = in_files(&data).await;
-        let db = Database::new(crate::db::open(&dir.path().join("scout4all.db")).unwrap());
+        let db = Database::new(
+            crate::db::open(&dir.path().join("scout4all.db")).unwrap(),
+            sequence(),
+        );
         let backup = Backup {
             day: crate::tests::clock::today(),
             dir: dir.path().join("backups"),

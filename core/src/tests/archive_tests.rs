@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         errors::{AppError, IOError},
         legacy::archive::{Archive, file_team_id, read_archive},
@@ -116,7 +117,7 @@ mod tests {
                     players: players
                         .into_iter()
                         .map(|mut p| {
-                            p.id = Uuid::new_v4();
+                            p.id = new_id();
                             p
                         })
                         .collect(),
@@ -207,7 +208,7 @@ mod tests {
             team.to_string()
         });
         let p = Providers::new();
-        let imported = p.import_team(&archive, Some(Uuid::new_v4())).await.unwrap();
+        let imported = p.import_team(&archive, Some(new_id())).await.unwrap();
         assert_eq!(imported.id.to_string(), TEAM_ID);
         let again = p.import_team(&archive, None).await.unwrap();
         assert_eq!(again, imported);
@@ -420,7 +421,7 @@ mod tests {
             .import_team(TEAM_UP_TO_V0_9_0, Uuid::parse_str(TEAM_ID).ok())
             .await
             .unwrap();
-        let stranger = Uuid::new_v4().to_string();
+        let stranger = new_id().to_string();
         let archive = edited(MATCH_UP_TO_V0_9_0, "set_1.csv", |csv| {
             csv.replace(&numbered(8).to_string(), &stranger)
         });
@@ -440,7 +441,7 @@ mod tests {
             .import_team(TEAM_UP_TO_V0_9_0, Uuid::parse_str(TEAM_ID).ok())
             .await
             .unwrap();
-        let roster: Vec<Uuid> = (1..=7).map(numbered).chain([Uuid::new_v4()]).collect();
+        let roster: Vec<Uuid> = (1..=7).map(numbered).chain([new_id()]).collect();
         let archive = edited(MATCH_UP_TO_V0_9_0, "match.json", |json| {
             with_roster(&json, &roster)
         });

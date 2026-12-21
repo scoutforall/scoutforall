@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::adapters::{EventRefs, SetRows, VideoRows},
@@ -51,7 +52,7 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap())
+        Database::new(crate::db::open_in_memory().unwrap(), sequence())
     }
 
     fn sqlite(db: &Database) -> Providers {
@@ -115,7 +116,7 @@ mod tests {
         .into_iter()
         .zip(1..)
         .map(|(role, n)| PlayerEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: format!("player {n}"),
             role: Some(role),
             number: n,
@@ -577,7 +578,7 @@ mod tests {
         for (team_id, match_id) in [
             (other.id, m.id.clone()),
             (team.id, theirs.id.clone()),
-            (team.id, Uuid::new_v4().to_string()),
+            (team.id, new_id().to_string()),
             (team.id, m.id.to_uppercase()),
             (team.id, "2025-11-08_cortona_volley".into()),
         ] {
@@ -872,8 +873,8 @@ mod tests {
     async fn the_adapter_on_rows_as_given() {
         let p = sqlite(&database());
         let (_, m) = scouted_match(&p).await;
-        let id = Uuid::new_v4();
-        let set = SetRows::of(&m.sets[0], id).unwrap();
+        let id = new_id();
+        let set = SetRows::of(&m.sets[0], id, &sequence()).unwrap();
         let events = EventRefs::of(std::slice::from_ref(&set));
         let mut rows = VideoRows::of(&profile(), id, &events).unwrap();
         assert_eq!(rows.profile(&events), profile());

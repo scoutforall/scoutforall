@@ -6,6 +6,7 @@
 //! - a logo keeps its proportions and its transparency (PNG);
 //! - a photo is a square PNG, so the transparent background is kept.
 
+use crate::ids::NewId;
 use crate::{
     errors::{AppError, IOError},
     providers::sqlite::Database,
@@ -16,7 +17,6 @@ use image::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::io::Cursor;
-use uuid::Uuid;
 
 /// The longest side of a logo, in pixels.
 pub const LOGO_MAX_SIDE: u32 = 256;
@@ -209,8 +209,13 @@ pub fn normalize_photo(bytes: &[u8]) -> Result<Image, AppError> {
 }
 
 /// Stores the image and returns its id.
-pub fn insert(db: &Connection, kind: AssetKind, image: &Image) -> Result<String, AppError> {
-    let id = Uuid::new_v4().to_string();
+pub fn insert(
+    db: &Connection,
+    new_id: &NewId,
+    kind: AssetKind,
+    image: &Image,
+) -> Result<String, AppError> {
+    let id = new_id().to_string();
     db.execute(
         "INSERT INTO assets (id, kind, mime, width, height, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
@@ -256,9 +261,15 @@ pub fn delete(db: &Connection, id: &str) -> Result<(), AppError> {
 
 /// The logo of a team: the new one replaces the previous (removed), `None`
 /// removes it. Nothing changes if the image isn't valid.
-pub fn set_team_logo(db: &Connection, team_id: &str, bytes: Option<&[u8]>) -> Result<(), AppError> {
+pub fn set_team_logo(
+    db: &Connection,
+    new_id: &NewId,
+    team_id: &str,
+    bytes: Option<&[u8]>,
+) -> Result<(), AppError> {
     replace(
         db,
+        new_id,
         "teams",
         "logo_asset_id",
         AssetKind::TeamLogo,
@@ -271,11 +282,13 @@ pub fn set_team_logo(db: &Connection, team_id: &str, bytes: Option<&[u8]>) -> Re
 /// cropped.
 pub fn set_person_photo(
     db: &Connection,
+    new_id: &NewId,
     person_id: &str,
     bytes: Option<&[u8]>,
 ) -> Result<(), AppError> {
     replace(
         db,
+        new_id,
         "persons",
         "photo_asset_id",
         AssetKind::PersonPhoto,
@@ -286,6 +299,7 @@ pub fn set_person_photo(
 
 fn replace(
     db: &Connection,
+    new_id: &NewId,
     table: &str,
     column: &str,
     kind: AssetKind,
@@ -302,10 +316,12 @@ fn replace(
         .optional()
         .map_err(|e| AppError::IO(e.into()))?
         .flatten();
-    let new_id = new.map(|image| insert(db, kind, &image)).transpose()?;
+    let new = new
+        .map(|image| insert(db, new_id, kind, &image))
+        .transpose()?;
     db.execute(
         &format!("UPDATE {table} SET {column} = ?1 WHERE id = ?2"),
-        params![new_id, owner],
+        params![new, owner],
     )
     .map_err(|e| AppError::IO(e.into()))?;
     previous.map(|id| delete(db, &id)).transpose().map(|_| ())
@@ -313,18 +329,21 @@ fn replace(
 
 /// The logo of the team, if it has one.
 pub fn team_logo(db: &Database, team_id: &str) -> Result<Option<Image>, AppError> {
-    db.read(|tx| {
-        let id: Option<String> = tx
-            .query_row(
-                "SELECT logo_asset_id FROM teams WHERE id = ?1",
-                [team_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| AppError::IO(e.into()))?
-            .flatten();
-        id.map(|id| load(tx, &id)).transpose().map(Option::flatten)
-    })
+    db.read(|tx| logo_of_team(tx, team_id))
+}
+
+/// `team_logo` where a connection is already open.
+pub(crate) fn logo_of_team(db: &Connection, team_id: &str) -> Result<Option<Image>, AppError> {
+    let id: Option<String> = db
+        .query_row(
+            "SELECT logo_asset_id FROM teams WHERE id = ?1",
+            [team_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| AppError::IO(e.into()))?
+        .flatten();
+    id.map(|id| load(db, &id)).transpose().map(Option::flatten)
 }
 
 /// The logo of the team `team_id` plays against in the match, if the
@@ -353,7 +372,7 @@ pub fn opponent_logo(
 
 /// `set_team_logo` in one transaction on the shared database.
 pub fn store_team_logo(db: &Database, team_id: &str, bytes: Option<&[u8]>) -> Result<(), AppError> {
-    db.write(|tx| set_team_logo(tx, team_id, bytes))
+    db.write(|tx| set_team_logo(tx, db.ids(), team_id, bytes))
 }
 
 /// The photo of the person (as PNG for new photos; old JPEGs remain readable), if they have one.
@@ -378,5 +397,5 @@ pub fn store_person_photo(
     person_id: &str,
     bytes: Option<&[u8]>,
 ) -> Result<(), AppError> {
-    db.write(|tx| set_person_photo(tx, person_id, bytes))
+    db.write(|tx| set_person_photo(tx, db.ids(), person_id, bytes))
 }

@@ -12,6 +12,7 @@ mod tests {
         stats::{DigsEnum, EvalSet, EventPick, Metric, StatsFilter},
     };
     use crate::tests::EN;
+    use crate::tests::ids::new_id;
     use EvalEnum::*;
     use EventTypeEnum::*;
 
@@ -41,7 +42,7 @@ mod tests {
 
     /// The set of `replay`, up to its first `count` events.
     fn replay_of(count: usize) -> Snapshot {
-        let p: Vec<Uuid> = (0..7).map(|_| Uuid::new_v4()).collect();
+        let p: Vec<Uuid> = (0..7).map(|_| new_id()).collect();
         let (setter, oh1, mb2, opposite, oh2) = (p[0], p[1], p[2], p[3], p[4]);
         let events: Vec<EventEntry> = vec![
             act(S, setter, Positive),

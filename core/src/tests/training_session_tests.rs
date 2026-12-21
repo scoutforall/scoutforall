@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         errors::AppError,
         providers::{
@@ -28,7 +29,7 @@ mod tests {
     }
 
     fn providers() -> P {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         P {
             teams: SqliteTeamWriter::new(db.clone()),
             training: SqliteTraining::new(db.clone()),
@@ -157,7 +158,7 @@ mod tests {
         p.db.write(|tx| {
             tx.execute(
                 "UPDATE training_sessions SET series_id = ?1",
-                [Uuid::new_v4().to_string()],
+                [new_id().to_string()],
             )
             .map_err(crate::providers::sqlite::sqlite)
         })
@@ -229,7 +230,7 @@ mod tests {
         let t = team(&p, "A").await;
         let missing = p
             .training
-            .create_session(&Uuid::new_v4(), input(at(23, 20, 0), None))
+            .create_session(&new_id(), input(at(23, 20, 0), None))
             .await;
         assert!(is_not_found(&missing.unwrap_err()));
         p.teams.remove(&t.id).await.unwrap();
@@ -246,7 +247,7 @@ mod tests {
         let p = providers();
         let a = team(&p, "A").await;
         let b = team(&p, "B").await;
-        let micro = Uuid::new_v4();
+        let micro = new_id();
         p.db.write(|tx| {
             tx.execute(
                 "INSERT INTO microcycles (id, team_id, start_date, weeks)

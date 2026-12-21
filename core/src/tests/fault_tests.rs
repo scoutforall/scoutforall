@@ -11,6 +11,7 @@ mod tests {
         snapshot::{EventEntry, Snapshot},
         stats::StatsFilter,
     };
+    use crate::tests::ids::new_id;
     use EvalEnum::*;
     use EventTypeEnum::*;
 
@@ -25,8 +26,8 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                positions: [(); 6].map(|_| Uuid::new_v4()),
-                libero: Uuid::new_v4(),
+                positions: [(); 6].map(|_| new_id()),
+                libero: new_id(),
             }
         }
 
@@ -134,7 +135,7 @@ mod tests {
                 .compute_snapshot(DEFAULT_MAX_SUBSTITUTIONS)
                 .is_err()
         };
-        assert!(refused(Uuid::new_v4()));
+        assert!(refused(new_id()));
         assert!(!refused(t.positions[1]));
     }
 

@@ -16,6 +16,7 @@ mod tests {
         technique::{ServeTypeEnum, SetTypeEnum, TechniqueEnum},
     };
     use crate::tests::EN;
+    use crate::tests::ids::new_id;
     use EvalEnum::*;
     use EventTypeEnum::*;
     use RoleEnum::*;
@@ -364,16 +365,16 @@ mod tests {
 
     #[test]
     fn preselected_serve_is_float_before_serving() {
-        let server = Uuid::new_v4();
+        let server = new_id();
         assert_eq!(ServeTypeEnum::preselected(&server, [].iter()), Float);
         // others' serves don't count
-        let events = [serve(Uuid::new_v4(), Some(TechniqueEnum::Serve(Spin)))];
+        let events = [serve(new_id(), Some(TechniqueEnum::Serve(Spin)))];
         assert_eq!(ServeTypeEnum::preselected(&server, events.iter()), Float);
     }
 
     #[test]
     fn preselected_serve_is_the_last_of_the_server() {
-        let (server, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (server, other) = (new_id(), new_id());
         let events = [
             serve(server, Some(TechniqueEnum::Serve(Float))),
             serve(server, Some(TechniqueEnum::Serve(Spin))),
@@ -386,7 +387,7 @@ mod tests {
     /// The serves scouted before the technique existed tell nothing.
     #[test]
     fn preselected_serve_skips_the_serves_without_technique() {
-        let server = Uuid::new_v4();
+        let server = new_id();
         let events = [
             serve(server, Some(TechniqueEnum::Serve(Spin))),
             serve(server, None),
@@ -631,13 +632,13 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                setter: Uuid::new_v4(),
-                oh1: Uuid::new_v4(),
-                mb2: Uuid::new_v4(),
-                opposite: Uuid::new_v4(),
-                oh2: Uuid::new_v4(),
-                mb1: Uuid::new_v4(),
-                libero: Uuid::new_v4(),
+                setter: new_id(),
+                oh1: new_id(),
+                mb2: new_id(),
+                opposite: new_id(),
+                oh2: new_id(),
+                mb1: new_id(),
+                libero: new_id(),
             }
         }
 
@@ -756,7 +757,7 @@ mod tests {
         assert!(s.available_set_types(&t.libero, None).is_empty());
         // not on court
         assert!(s.available_set_types(&t.mb1, None).is_empty());
-        assert!(s.available_set_types(&Uuid::new_v4(), None).is_empty());
+        assert!(s.available_set_types(&new_id(), None).is_empty());
         let s = t.setter_in_the_front_row(vec![act(P, t.libero, Positive, None)]);
         assert_eq!(
             s.available_set_types(&t.opposite, None),

@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         legacy::folder::read_folder,
         localization::Language,
@@ -41,7 +42,7 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap())
+        Database::new(crate::db::open_in_memory().unwrap(), sequence())
     }
 
     fn sqlite(db: &Database) -> Providers {
@@ -508,7 +509,7 @@ mod tests {
         let (team, m) = finished_match().await;
         // a team of its own each time, with the same persons
         let team = TeamEntry {
-            id: uuid::Uuid::new_v4(),
+            id: new_id(),
             ..team
         };
         let p = sqlite(db);

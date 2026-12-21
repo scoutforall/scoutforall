@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         legacy::folder::{profile_key, read_profile},
         shapes::{r#match::MatchEntry, team::TeamEntry},
@@ -475,7 +476,7 @@ mod tests {
     #[tokio::test]
     async fn the_profile_saved_is_read() {
         let store = MemoryStore::new();
-        let team = Uuid::new_v4();
+        let team = new_id();
         assert_eq!(
             read_profile(&store, &team, MATCH_ID).await.unwrap(),
             StoredProfile::Missing
@@ -507,7 +508,7 @@ mod tests {
     #[tokio::test]
     async fn a_newer_profile_is_left_as_it_is() {
         let store = MemoryStore::new();
-        let team = Uuid::new_v4();
+        let team = new_id();
         let key = profile_key(&team, MATCH_ID);
         let newer = VIDEO_PROFILE_VERSION + 1;
         let json = format!(r#"{{"version": {newer}, "streams": [{{"url": "rtsp://cam"}}]}}"#);

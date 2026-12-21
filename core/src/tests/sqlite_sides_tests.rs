@@ -5,6 +5,7 @@
 //! the stream projected on its side.
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         analysis::match_stats,
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -63,7 +64,7 @@ mod tests {
     async fn team_of(p: &Sqlite, name: &str, last: u8) -> TeamEntry {
         let players = (1..=last)
             .map(|n| PlayerEntry {
-                id: Uuid::new_v4(),
+                id: new_id(),
                 name: format!("{name} {n}"),
                 number: n,
                 role: Some(match n {
@@ -71,7 +72,7 @@ mod tests {
                     1 => RoleEnum::Setter,
                     _ => RoleEnum::OutsideHitter,
                 }),
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect();
         p.team_writer
@@ -166,7 +167,7 @@ mod tests {
                     insert_event(
                         tx,
                         &Event {
-                            id: Uuid::new_v4(),
+                            id: new_id(),
                             match_id,
                             set_number: 1,
                             seq: next_seq(tx, match_id, 1)?,
@@ -1621,11 +1622,11 @@ mod tests {
         let (_, b, m) = set_one(&p, true).await;
         let mut b = b;
         b.players.push(PlayerEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: "Bench".into(),
             number: 8,
             role: Some(RoleEnum::OutsideHitter),
-            ..PlayerEntry::default()
+            ..PlayerEntry::new(new_id())
         });
         let b = p.team_writer.save(TeamInput::Existing(b)).await.unwrap();
         let bench = b.players[7].id;
@@ -1640,7 +1641,7 @@ mod tests {
         p.match_writer.save_roster_of_b(&m, &all).await.unwrap();
         let match_id = Uuid::parse_str(&m.id).unwrap();
         let touch = |deleted: bool, target: bool| Event {
-            id: Uuid::new_v4(),
+            id: new_id(),
             match_id,
             set_number: 1,
             side: Side::B,
@@ -1681,7 +1682,7 @@ mod tests {
         p.match_writer.save_roster_of_b(&m, &all).await.unwrap();
         // a live touch does, as the player or as the target
         for target in [false, true] {
-            let id = Uuid::new_v4();
+            let id = new_id();
             write(Event {
                 id,
                 ..touch(false, target)
@@ -1717,11 +1718,11 @@ mod tests {
         let (a, b, m) = set_one(&p, true).await;
         let mut b = b;
         b.players.push(PlayerEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: "Bench".into(),
             number: 8,
             role: Some(RoleEnum::OutsideHitter),
-            ..PlayerEntry::default()
+            ..PlayerEntry::new(new_id())
         });
         let b = p.team_writer.save(TeamInput::Existing(b)).await.unwrap();
         p.match_writer
