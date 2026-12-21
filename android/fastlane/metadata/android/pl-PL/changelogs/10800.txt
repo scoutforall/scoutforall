@@ -1,0 +1,2 @@
+- Statystyki meczów: gdy wysyłanie jest włączone, obejmują też strefę wyjścia ataku, sygnał rozgrywającego i rodzaj uderzenia.
+- Poprawki i ulepszenia.

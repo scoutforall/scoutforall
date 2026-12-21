@@ -1,0 +1,2 @@
+- Estatísticas das partidas: se o envio estiver ativo, incluem também a zona de partida do ataque, a chamada do levantador e o tipo de golpe.
+- Correções e melhorias.
