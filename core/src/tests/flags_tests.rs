@@ -411,10 +411,10 @@ mod tests {
         assert_eq!(path("2B", &[Right; 5]), "4C");
     }
 
-    /// Saved last, after the technique, and read back; a row of v0.10.1 or
+    /// Saved after the technique, before the details of an attack, and read back; a row of v0.10.1 or
     /// older, without the column, has none.
     #[test]
-    fn saved_as_the_last_column() {
+    fn saved_after_the_technique() {
         let flags = EventFlags::default().with_reception(ReceptionSchemeEnum::Four);
         let events = [event(flags), event(EventFlags::default())];
         let csv = to_csv(&events);
@@ -422,8 +422,8 @@ mod tests {
         assert_eq!(
             csv,
             format!(
-                "2026-10-29T20:00:00Z,P,{nil},+,,,2\n\
-                 2026-10-29T20:00:00Z,P,{nil},+,,,\n"
+                "2026-10-29T20:00:00Z,P,{nil},+,,,2,,,\n\
+                 2026-10-29T20:00:00Z,P,{nil},+,,,,,,\n"
             )
         );
         let read = from_csv(&csv).unwrap();
