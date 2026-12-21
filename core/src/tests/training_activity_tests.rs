@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         errors::AppError,
         localization::labels,
@@ -34,7 +35,7 @@ mod tests {
     }
 
     fn providers() -> P {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         P {
             teams: SqliteTeamWriter::new(db.clone()),
             training: SqliteTraining::new(db.clone()),
@@ -166,8 +167,8 @@ mod tests {
     #[test]
     fn editing_and_copying_start_from_what_is_there() {
         let activity = Activity {
-            id: Uuid::new_v4(),
-            session_id: Uuid::new_v4(),
+            id: new_id(),
+            session_id: new_id(),
             position: 3,
             name: "Dig".into(),
             description: "d".into(),
@@ -183,7 +184,7 @@ mod tests {
             name: "Dig".into(),
             description: "d".into(),
             planned_min: Some(15),
-            team_id: Uuid::new_v4(),
+            team_id: new_id(),
             team_name: "A".into(),
             session_start: at(1),
         };
@@ -307,7 +308,7 @@ mod tests {
         let s = session(&p, &t, 23).await;
         let one = add(&p, &s, "one").await;
         let input = form("x").validate().unwrap();
-        let nobody = Uuid::new_v4();
+        let nobody = new_id();
         assert!(is_not_found(
             &p.training
                 .add_activity(&nobody, input.clone())

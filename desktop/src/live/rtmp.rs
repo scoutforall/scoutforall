@@ -3,6 +3,7 @@
 //! computer is the server, the app given its address and a key. The H.264
 //! in it (FLV video tags) recorded as it is, as RTSP's; the audio left.
 
+use scout4all_core::ids::NewId;
 use {
     super::network::{
         ANSWER_WITHIN, Asked, Io, LOOK_EVERY, Problem, frame_annex_b, length_size,
@@ -106,13 +107,8 @@ pub fn qr_rgba(text: &str, scale: usize) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 /// A key not guessed: eight letters and digits.
-pub fn new_key() -> String {
-    uuid::Uuid::new_v4()
-        .simple()
-        .to_string()
-        .chars()
-        .take(8)
-        .collect()
+pub fn new_key(new_id: &NewId) -> String {
+    new_id().simple().to_string().chars().take(8).collect()
 }
 
 /// The address of this computer on its network (the one the way out
@@ -698,6 +694,7 @@ async fn publisher(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use scout4all_core::ids::in_sequence;
     use {
         super::*,
         crate::live::capture::{Capture, Source, Status},
@@ -897,6 +894,7 @@ pub(crate) mod tests {
                     ..Default::default()
                 }),
                 std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+                scout4all_mobile::ids::random(),
             )
         };
         // without the user: refused (mediamtx 1.21 says so)
@@ -922,7 +920,7 @@ pub(crate) mod tests {
     fn rtmp_received_from_an_app() {
         let receiver = Receiver {
             port: 19351,
-            key: new_key(),
+            key: new_key(&in_sequence()),
         };
         let bframes = std::env::var("S4A_BFRAMES").unwrap_or_else(|_| "3".into());
         let send_as = |key: &str, codec: &str| {
@@ -941,6 +939,7 @@ pub(crate) mod tests {
         let capture = Capture::open(
             Source::Receiver(receiver.clone()),
             std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+            scout4all_mobile::ids::random(),
         );
         std::thread::sleep(Duration::from_millis(500));
         let mut wrong = send("sbagliata");
@@ -1059,10 +1058,10 @@ pub(crate) mod tests {
     fn the_receiver_said() {
         let r = Receiver {
             port: 1935,
-            key: new_key(),
+            key: new_key(&in_sequence()),
         };
         assert_eq!(r.key.len(), 8);
-        assert_ne!(r.key, new_key());
+        assert_ne!(r.key, new_key(&in_sequence()));
         assert_eq!(
             r.address("192.168.1.5"),
             format!("rtmp://192.168.1.5:1935/live/{}", r.key)

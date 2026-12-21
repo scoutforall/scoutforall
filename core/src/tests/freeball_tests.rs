@@ -12,6 +12,7 @@ mod tests {
         snapshot::{EventEntry, Snapshot},
         stats::StatsFilter,
     };
+    use crate::tests::ids::new_id;
     use EvalEnum::*;
     use EventTypeEnum::*;
 
@@ -31,13 +32,13 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                setter: Uuid::new_v4(),
-                oh1: Uuid::new_v4(),
-                mb2: Uuid::new_v4(),
-                opposite: Uuid::new_v4(),
-                oh2: Uuid::new_v4(),
-                mb1: Uuid::new_v4(),
-                libero: Uuid::new_v4(),
+                setter: new_id(),
+                oh1: new_id(),
+                mb2: new_id(),
+                opposite: new_id(),
+                oh2: new_id(),
+                mb1: new_id(),
+                libero: new_id(),
             }
         }
 
@@ -500,7 +501,7 @@ mod tests {
                 ev(FB, Some(t.setter), Some(Positive)),
                 "unexpected evaluation",
             ),
-            (fb_named(Uuid::new_v4()), "can't play it"),
+            (fb_named(new_id()), "can't play it"),
         ];
         for (event, expected) in cases {
             let reason = t.rejected(TeamSideEnum::Them, vec![reception.clone(), event]);
@@ -1145,7 +1146,7 @@ mod tests {
                 id: *id,
                 name: format!("player {}", i + 1),
                 number: i as u8 + 1,
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect();
         // break: their freeball exploited, our freeball, their freeball

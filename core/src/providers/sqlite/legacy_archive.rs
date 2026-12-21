@@ -192,7 +192,7 @@ pub fn import_legacy_match(
     let (entry, id) = db.read(|tx| {
         let entry = whole_team(tx, team)?;
         // the same match again keeps its id: here, or removed here
-        let id = here(tx, team, &archived)?.map_or_else(Uuid::new_v4, |(id, _)| id);
+        let id = here(tx, team, &archived)?.map_or_else(|| db.new_id(), |(id, _)| id);
         Ok((entry, id))
     })?;
     match is_match_of(&archived, &entry) {
@@ -203,7 +203,7 @@ pub fn import_legacy_match(
         roster: roster_for(&archived, &entry),
         ..archived
     };
-    let rows = match_rows(&entry, &m, id, Some(legacy_id(team, &m)))?;
+    let rows = match_rows(&entry, &m, id, Some(legacy_id(team, &m)), db.ids())?;
     let mut staging = db.read(|local| {
         staged(|tx| {
             copy_team(local, tx, team)?;

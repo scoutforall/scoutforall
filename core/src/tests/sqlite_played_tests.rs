@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::{Home, sql::Sql},
@@ -48,7 +49,7 @@ mod tests {
     }
 
     fn providers() -> P {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         let language = Language::default();
         P {
             teams: SqliteTeamReader::new(db.clone()),
@@ -74,11 +75,11 @@ mod tests {
         .into_iter()
         .zip(1..)
         .map(|(role, n)| PlayerEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: format!("{team} {n}"),
             role: Some(role),
             number: n,
-            ..PlayerEntry::default()
+            ..PlayerEntry::new(new_id())
         })
         .collect()
     }

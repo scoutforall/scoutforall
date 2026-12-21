@@ -10,6 +10,7 @@
 //! No two archives have the same name, whatever the case: the one of the
 //! default archive is taken too, in every language of the app.
 
+use crate::ids::NewId;
 use crate::{
     errors::{AppError, IOError},
     localization::{Labels, labels},
@@ -89,10 +90,14 @@ pub async fn list(store: &dyn Store) -> Result<Vec<LocalArchive>, AppError> {
 }
 
 /// A new empty archive.
-pub async fn create(store: &dyn Store, name: &str) -> Result<LocalArchive, LocalArchiveError> {
+pub async fn create(
+    store: &dyn Store,
+    name: &str,
+    new_id: &NewId,
+) -> Result<LocalArchive, LocalArchiveError> {
     let name = trimmed(name)?;
     free(store, &name, None).await?;
-    let id = Uuid::new_v4();
+    let id = new_id();
     write(
         store,
         &id,

@@ -21,6 +21,7 @@
 //!   reference to an event no longer among them (undone, of a removed set,
 //!   of B) is left out: the anchor keeps its time, the correction goes.
 
+use crate::ids::NewId;
 use crate::{
     domain::{
         Event, Home, LegacyId, Match, MatchSet, MatchVideo, MatchVideoFile, Membership, Person,
@@ -176,6 +177,7 @@ impl MatchRows {
         id: Uuid,
         team_b: TeamRef,
         legacy: Option<LegacyId>,
+        new_id: &NewId,
     ) -> Result<Self, AppError> {
         let team = &entry.team;
         let roster: Vec<Uuid> = match entry.roster.as_slice() {
@@ -204,7 +206,7 @@ impl MatchRows {
         let sets = entry
             .sets
             .iter()
-            .map(|s| SetRows::of(s, id))
+            .map(|s| SetRows::of(s, id, new_id))
             .collect::<Result<_, _>>()?;
         Ok(MatchRows {
             row: Match {
@@ -397,7 +399,7 @@ pub struct SetRows {
 impl SetRows {
     /// A set of match `match_id` from A's side: its lineup is A's, its
     /// events too, each with an id of its own.
-    pub fn of(set: &SetEntry, match_id: Uuid) -> Result<Self, AppError> {
+    pub fn of(set: &SetEntry, match_id: Uuid, new_id: &NewId) -> Result<Self, AppError> {
         let events = set
             .events
             .iter()
@@ -405,7 +407,7 @@ impl SetRows {
             .map(|(i, e)| {
                 u32::try_from(i)
                     .map(|seq| Event {
-                        id: Uuid::new_v4(),
+                        id: new_id(),
                         match_id,
                         set_number: set.set_number,
                         seq,
@@ -447,6 +449,7 @@ impl SetRows {
         b: &SetEntry,
         touches: &[(Side, EventEntry)],
         match_id: Uuid,
+        new_id: &NewId,
     ) -> Result<Self, AppError> {
         let of_a = SetRows::of(
             &SetEntry {
@@ -454,6 +457,7 @@ impl SetRows {
                 ..a.clone()
             },
             match_id,
+            new_id,
         )?;
         let lineup_b = SetLineup {
             side: Side::B,
@@ -471,7 +475,7 @@ impl SetRows {
             .map(|(i, (side, e))| {
                 u32::try_from(i)
                     .map(|seq| Event {
-                        id: Uuid::new_v4(),
+                        id: new_id(),
                         match_id,
                         set_number: a.set_number,
                         seq,

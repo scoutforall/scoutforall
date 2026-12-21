@@ -27,6 +27,7 @@
 //!   saved, or left out by the current rules) isn't moved; the anchor
 //!   keeps its time.
 
+use crate::ids::NewId;
 use crate::{
     domain::{
         LegacyId, Person, TeamRef,
@@ -125,6 +126,7 @@ pub fn match_rows(
     m: &MatchEntry,
     id: Uuid,
     legacy: Option<LegacyId>,
+    new_id: &NewId,
 ) -> Result<MatchRows, AppError> {
     let played = m.played();
     let mut strangers: Vec<&Uuid> = played
@@ -144,7 +146,13 @@ pub fn match_rows(
                 roster,
                 ..m.clone()
             };
-            MatchRows::of(&entry, id, TeamRef::Name(m.opponent.clone()), legacy)
+            MatchRows::of(
+                &entry,
+                id,
+                TeamRef::Name(m.opponent.clone()),
+                legacy,
+                new_id,
+            )
         }
     }
 }
@@ -216,7 +224,7 @@ pub struct FolderRows {
 
 /// The rows of the teams of a data folder (see `folder::read_folder`) and
 /// of their matches, each with a new id.
-pub fn folder_rows(teams: &[LegacyTeam]) -> Result<FolderRows, AppError> {
+pub fn folder_rows(teams: &[LegacyTeam], new_id: &NewId) -> Result<FolderRows, AppError> {
     let entries: Vec<TeamEntry> = teams.iter().map(|t| t.team.clone()).collect();
     let matches = teams
         .iter()
@@ -227,7 +235,7 @@ pub fn folder_rows(teams: &[LegacyTeam]) -> Result<FolderRows, AppError> {
                     id: m.id.clone(),
                     team: team.id,
                 };
-                match_rows(team, &m, Uuid::new_v4(), Some(legacy)).map_err(|e| NotRead {
+                match_rows(team, &m, new_id(), Some(legacy), new_id).map_err(|e| NotRead {
                     folder: layout::match_folder(&team.id, &m.id),
                     reason: e.to_string(),
                 })

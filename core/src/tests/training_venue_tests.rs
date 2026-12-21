@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         db::{self, MIGRATIONS},
         match_form::MatchForm,
@@ -357,7 +358,7 @@ mod tests {
                 .is_err()
         );
         assert!(w.venues.remove(&made.id).is_err());
-        assert!(w.venues.venue(&Uuid::new_v4()).is_err());
+        assert!(w.venues.venue(&new_id()).is_err());
     }
 
     #[test]
@@ -379,7 +380,7 @@ mod tests {
         );
         w.venues.set_pinned(&b.id, false).unwrap();
         assert!(w.venues.venues().unwrap().iter().all(|v| !v.pinned));
-        assert!(w.venues.set_pinned(&Uuid::new_v4(), true).is_err());
+        assert!(w.venues.set_pinned(&new_id(), true).is_err());
     }
 
     #[tokio::test]

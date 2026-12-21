@@ -6,6 +6,7 @@
 //! drops them.
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         db,
@@ -262,7 +263,7 @@ mod tests {
 
     fn append(db: &Database, entry: EventEntry) -> Result<Uuid, AppError> {
         let match_id = Uuid::parse_str(MATCH).unwrap();
-        let id = Uuid::new_v4();
+        let id = new_id();
         db.write(|tx| {
             insert_event(
                 tx,
@@ -410,7 +411,7 @@ mod tests {
         ))
         .unwrap();
         drop(old);
-        let db = Database::new(db::open(&path).unwrap());
+        let db = Database::new(db::open(&path).unwrap(), sequence());
         let read = read(&db).unwrap();
         let kept: Vec<(EventTypeEnum, String, u16, bool)> = read
             .iter()
@@ -443,16 +444,9 @@ mod tests {
             call: Some(SetterCallEnum::NoQuick),
             hit: Some(AttackHitEnum::Soft),
         };
-        let positions: [Uuid; 6] = std::array::from_fn(|_| Uuid::new_v4());
-        let set = SetEntry::new(
-            1,
-            TeamSideEnum::Us,
-            positions,
-            Uuid::new_v4(),
-            None,
-            positions[0],
-        )
-        .unwrap();
+        let positions: [Uuid; 6] = std::array::from_fn(|_| new_id());
+        let set =
+            SetEntry::new(1, TeamSideEnum::Us, positions, new_id(), None, positions[0]).unwrap();
         let draft = Draft {
             before: Snapshot::new(&set, DEFAULT_MAX_SUBSTITUTIONS).unwrap(),
             event: EventEntry {
@@ -478,7 +472,7 @@ mod tests {
         let db = database();
         let players: Vec<PlayerEntry> = (1..=7)
             .map(|n| PlayerEntry {
-                id: Uuid::new_v4(),
+                id: new_id(),
                 name: format!("p{n}"),
                 number: n,
                 role: Some(match n {
@@ -486,7 +480,7 @@ mod tests {
                     7 => RoleEnum::Libero,
                     _ => RoleEnum::OutsideHitter,
                 }),
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect();
         let team = SqliteTeamWriter::new(db.clone())

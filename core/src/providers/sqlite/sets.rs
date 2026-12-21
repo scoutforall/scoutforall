@@ -1,3 +1,4 @@
+use crate::ids::NewId;
 use crate::{
     domain::{
         Event, Side,
@@ -143,8 +144,9 @@ fn append(
     match_id: Uuid,
     set_number: u8,
     entries: &[EventEntry],
+    new_id: &NewId,
 ) -> Result<(), AppError> {
-    append_of(tx, match_id, set_number, Side::A, entries)
+    append_of(tx, match_id, set_number, Side::A, entries, new_id)
 }
 
 /// The events of `side`, appended after the last place of the set.
@@ -154,13 +156,14 @@ fn append_of(
     set_number: u8,
     side: Side,
     entries: &[EventEntry],
+    new_id: &NewId,
 ) -> Result<(), AppError> {
     let first = next_seq(tx, match_id, set_number)?;
     entries.iter().zip(first..).try_for_each(|(entry, seq)| {
         insert_event(
             tx,
             &Event {
-                id: Uuid::new_v4(),
+                id: new_id(),
                 match_id,
                 set_number,
                 seq,
@@ -302,14 +305,14 @@ impl SetWriter for SqliteSetWriter {
                 setter,
             )?
         };
-        let rows = SetRows::of(&set, id)?;
+        let rows = SetRows::of(&set, id, self.db.ids())?;
         self.db.write(|tx| match saved(tx, id, set_number)? {
             Some(false) => Err(AppError::IO(IOError::Msg(
                 self.language.labels().match_already_exists.to_string(),
             ))),
             _ => {
                 write_set(tx, &rows)?;
-                append(tx, id, set_number, &set.events)?;
+                append(tx, id, set_number, &set.events, self.db.ids())?;
                 refresh(tx, id)
             }
         })?;
@@ -323,7 +326,7 @@ impl SetWriter for SqliteSetWriter {
         b: &SetEntry,
     ) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
-        let rows = SetRows::of_both(a, b, &[], id)?;
+        let rows = SetRows::of_both(a, b, &[], id, self.db.ids())?;
         self.db.write(|tx| match saved(tx, id, a.set_number)? {
             Some(false) => Err(AppError::IO(IOError::Msg(
                 self.language.labels().match_already_exists.to_string(),
@@ -346,7 +349,13 @@ impl SetWriter for SqliteSetWriter {
             played(tx, id, set_number)?;
             of_a_only(tx, id, set_number)?;
             upgrade(tx, id, set_number)?;
-            append(tx, id, set_number, std::slice::from_ref(event))?;
+            append(
+                tx,
+                id,
+                set_number,
+                std::slice::from_ref(event),
+                self.db.ids(),
+            )?;
             refresh(tx, id)
         })
     }
@@ -362,7 +371,14 @@ impl SetWriter for SqliteSetWriter {
         self.db.write(|tx| {
             played(tx, id, set_number)?;
             on_both(tx, id, set_number)?;
-            append_of(tx, id, set_number, side, std::slice::from_ref(event))?;
+            append_of(
+                tx,
+                id,
+                set_number,
+                side,
+                std::slice::from_ref(event),
+                self.db.ids(),
+            )?;
             refresh(tx, id)
         })
     }
@@ -410,7 +426,7 @@ impl SetWriter for SqliteSetWriter {
     /// updated in its row, the ones beyond removed or appended.
     async fn update(&self, m: &MatchEntry, set: &SetEntry) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
-        let rows = SetRows::of(set, id)?;
+        let rows = SetRows::of(set, id, self.db.ids())?;
         self.db.write(|tx| {
             of_a_only(tx, id, set.set_number)?;
             let saved = events_of_a(tx, id, set.set_number)?;
@@ -436,13 +452,14 @@ impl SetWriter for SqliteSetWriter {
         let rows = match (b, touches.iter().all(|(side, _)| *side == Side::A)) {
             (Some(b), _) => replay(a, b, touches, m.max_substitutions)
                 .map_err(|e| not_coherent(e.to_string()))
-                .and_then(|_| SetRows::of_both(a, b, touches, id)),
+                .and_then(|_| SetRows::of_both(a, b, touches, id, self.db.ids())),
             (None, true) => SetRows::of(
                 &SetEntry {
                     events: touches.iter().map(|(_, e)| e.clone()).collect(),
                     ..a.clone()
                 },
                 id,
+                self.db.ids(),
             ),
             (None, false) => Err(not_coherent("touches of B without its lineup".into())),
         }?;

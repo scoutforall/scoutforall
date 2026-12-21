@@ -58,6 +58,7 @@ mod venues;
 mod video;
 mod video_removal;
 
+use scout4all_core::ids::NewId;
 use scout4all_mobile::clock::{Clock, ClockExt, SystemClock};
 use {
     game::MatchScreen,
@@ -96,8 +97,8 @@ fn data_dir() -> Option<PathBuf> {
 
 /// A new empty folder for the data when theirs can't be opened, gone at
 /// the next start of the system.
-fn empty_data_dir() -> PathBuf {
-    let unique = uuid::Uuid::new_v4().simple();
+fn empty_data_dir(new_id: &NewId) -> PathBuf {
+    let unique = new_id().simple();
     std::env::temp_dir().join(format!("scout4all-{}-{unique}", std::process::id()))
 }
 
@@ -494,7 +495,9 @@ impl App {
             // something in it: the start moves it into a database): the
             // error tells why
             Err(e) => match Scout4All::with_clock(
-                empty_data_dir().to_string_lossy().into_owned(),
+                empty_data_dir(&scout4all_mobile::ids::random())
+                    .to_string_lossy()
+                    .into_owned(),
                 language.to_string(),
                 clock,
             ) {
@@ -725,6 +728,7 @@ impl App {
                         self.dir.clone(),
                         core.archive_folder().to_path_buf(),
                         core.clock(),
+                        core.new_id(),
                     )))
                 }),
             },

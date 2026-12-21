@@ -207,7 +207,7 @@ pub async fn migrate(
     let FolderRows {
         teams: shared,
         matches,
-    } = folder_rows(&teams)?;
+    } = folder_rows(&teams, db.ids())?;
     let mut folders: Vec<(String, FolderVideo)> = Vec::new();
     for t in &teams {
         for m in &t.matches {

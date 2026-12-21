@@ -1121,6 +1121,7 @@ seg43.mp4
                     password: password.into(),
                 }),
                 std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+                scout4all_mobile::ids::random(),
             )
         };
         let wait = |capture: &Capture, until: &dyn Fn(&Status) -> bool| {
@@ -1188,6 +1189,7 @@ seg43.mp4
                 password: "segreta".into(),
             }),
             std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+            scout4all_mobile::ids::random(),
         );
         let size = |wanted: (u32, u32)| {
             (0..300).any(|_| {

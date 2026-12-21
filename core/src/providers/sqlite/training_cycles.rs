@@ -4,6 +4,7 @@
 //! errors that say which; the database only checks that parent and child
 //! are of the same team.
 
+use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
     errors::{AppError, TrainingError},
@@ -298,8 +299,9 @@ fn insert_cycle(
     parent_id: Option<&Uuid>,
     input: &CycleInput,
     window: &Window,
+    new_id: &NewId,
 ) -> Result<Uuid, AppError> {
-    let id = Uuid::new_v4();
+    let id = new_id();
     match (level, input.span) {
         (Level::Program, Span::Until(_)) => execute(
             tx,
@@ -415,7 +417,15 @@ impl TrainingCycles for SqliteTraining {
                 true => check_cycle(tx, level, team_id, None, &window, parent_id.as_ref()),
                 false => Err(not_found(&format!("team {team_id}"))),
             }?;
-            let id = insert_cycle(tx, level, team_id, parent_id.as_ref(), &input, &window)?;
+            let id = insert_cycle(
+                tx,
+                level,
+                team_id,
+                parent_id.as_ref(),
+                &input,
+                &window,
+                self.db().ids(),
+            )?;
             let cycle = read_cycle(tx, level, &id)?;
             attach(tx, &cycle, &children)?;
             Ok(cycle)
@@ -614,6 +624,7 @@ impl TrainingCycles for SqliteTraining {
                             notes: String::new(),
                         },
                         window,
+                        self.db().ids(),
                     )?;
                     sessions.iter().try_for_each(|s| {
                         let start = s
@@ -639,9 +650,10 @@ impl TrainingCycles for SqliteTraining {
                                 final_remarks: String::new(),
                                 status: SessionStatus::Planned,
                             },
+                            self.db().ids(),
                         )?;
                         match input.copy_activities {
-                            true => copy_activities(tx, &s.id, &copy.id),
+                            true => copy_activities(tx, &s.id, &copy.id, self.db().ids()),
                             false => Ok(()),
                         }
                     })?;

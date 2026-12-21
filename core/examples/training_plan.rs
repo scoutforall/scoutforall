@@ -314,7 +314,7 @@ fn fail(e: AppError) -> String {
 }
 
 // a program run by hand, the edge as the clock of the apps: it reads the
-// time of the system (see clippy.toml)
+// time of the system and makes the ids at random (see clippy.toml)
 #[allow(clippy::disallowed_methods)]
 async fn plan(
     data: PathBuf,
@@ -324,7 +324,7 @@ async fn plan(
 ) -> Result<(), String> {
     let connection = db::open(&data.join("scout4all.db")).map_err(fail)?;
     let match_days = match_days(&connection, &team_id).map_err(|e| e.to_string())?;
-    let database = Database::new(connection);
+    let database = Database::new(connection, std::sync::Arc::new(Uuid::new_v4));
     let team = SqliteTeamReader::new(database.clone())
         .read_single(&team_id)
         .await

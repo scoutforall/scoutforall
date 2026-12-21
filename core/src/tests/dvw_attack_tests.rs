@@ -12,6 +12,7 @@ mod tests {
         translate::{Us, attack_details, set_type, setter_call, translate_lined},
     };
     use crate::shapes::{enums::EventTypeEnum, snapshot::EventEntry, technique::TechniqueEnum};
+    use crate::tests::ids::new_id;
     use chrono::NaiveTime;
     use std::collections::HashMap;
     use uuid::Uuid;
@@ -156,7 +157,7 @@ mod tests {
             let players: HashMap<u8, Uuid> = file
                 .players(side)
                 .iter()
-                .map(|p| (p.number, Uuid::new_v4()))
+                .map(|p| (p.number, new_id()))
                 .collect();
             let liberos: Vec<u8> = file
                 .players(side)

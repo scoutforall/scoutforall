@@ -24,6 +24,7 @@
 //!   (derived), the terms, the choice about the statistics and the other
 //!   settings of the user.
 
+use crate::ids::NewId;
 use crate::{
     db::{self, MIGRATIONS},
     errors::{AppError, IOError},
@@ -322,11 +323,12 @@ pub async fn import(
     archive: &[u8],
     name: &str,
     language: &Language,
+    new_id: &NewId,
 ) -> Result<LocalArchive, LocalArchiveError> {
     let name = local_archives::trimmed(name)?;
     local_archives::free(store, &name, None).await?;
     let staged = check(archive, language)?;
-    import_staged(store, data_dir, &staged, &name).await
+    import_staged(store, data_dir, &staged, &name, new_id).await
 }
 
 /// As `import`, with the archive already `check`ed: the file isn't read
@@ -336,11 +338,12 @@ pub async fn import_staged(
     data_dir: &Path,
     staged: &Staged,
     name: &str,
+    new_id: &NewId,
 ) -> Result<LocalArchive, LocalArchiveError> {
     let name = local_archives::trimmed(name)?;
     local_archives::free(store, &name, None).await?;
     remove_stopped(store).await?;
-    let id = Uuid::new_v4();
+    let id = new_id();
     let folder = layout::archive_folder(&id);
     let part = format!("{folder}{}", layout::ARCHIVE_PART_SUFFIX);
     let built = async {

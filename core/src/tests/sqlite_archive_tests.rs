@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         errors::{AppError, IOError},
@@ -53,7 +54,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap())
+        Database::new(crate::db::open_in_memory().unwrap(), sequence())
     }
 
     /// The data folder of a version of the legacy fixtures, migrated.
@@ -324,7 +325,7 @@ pub(crate) mod tests {
         .into_iter()
         .zip(1..)
         .map(|(role, n)| PlayerEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: format!("player {n}"),
             role: Some(role),
             number: n,
@@ -1061,7 +1062,7 @@ pub(crate) mod tests {
             })
             .await
             .unwrap();
-        let competition = Uuid::new_v4();
+        let competition = new_id();
         execute(
             &s.db,
             &format!(
@@ -1151,10 +1152,10 @@ pub(crate) mod tests {
             .unwrap();
         let removed = Uuid::parse_str(&removed).unwrap();
         for subject in [
-            Subject::Match(Uuid::new_v4()),
+            Subject::Match(new_id()),
             Subject::Match(removed),
-            Subject::Team(Uuid::new_v4()),
-            Subject::TeamWithMatches(Uuid::new_v4()),
+            Subject::Team(new_id()),
+            Subject::TeamWithMatches(new_id()),
         ] {
             let e = message(export(&s.db, subject, crate::tests::clock::now()).unwrap_err());
             assert!(e.starts_with("not found"), "{subject:?}: {e}");
@@ -1172,7 +1173,7 @@ pub(crate) mod tests {
             "manifest.json".into(),
             serde_json::to_value(Manifest {
                 contents: None,
-                id: Uuid::new_v4(),
+                id: new_id(),
                 ..serde_json::from_value(changed["manifest.json"].clone()).unwrap()
             })
             .unwrap(),
@@ -1404,7 +1405,7 @@ pub(crate) mod tests {
             let rally = events.clone();
             for seq in 2..80 {
                 let mut event = rally[seq % 2].clone();
-                event["id"] = Json::from(Uuid::new_v4().to_string());
+                event["id"] = Json::from(new_id().to_string());
                 event["seq"] = Json::from(seq);
                 events.push(event);
             }
@@ -1425,7 +1426,7 @@ pub(crate) mod tests {
             )
             .unwrap(),
         );
-        let new_id = Json::from(Uuid::new_v4().to_string());
+        let new_id = Json::from(new_id().to_string());
         for name in ["match_roster", "sets", "set_lineups", "events"] {
             for row in table(&mut changed, name) {
                 row["match_id"] = new_id.clone();

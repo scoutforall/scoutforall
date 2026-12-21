@@ -11,6 +11,7 @@ mod tests {
         set::SetEntry,
         snapshot::{EventEntry, Snapshot},
     };
+    use crate::tests::ids::new_id;
     use EvalEnum::*;
     use EventTypeEnum::*;
 
@@ -31,15 +32,15 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                setter: Uuid::new_v4(),
-                oh1: Uuid::new_v4(),
-                mb2: Uuid::new_v4(),
-                opposite: Uuid::new_v4(),
-                oh2: Uuid::new_v4(),
-                mb1: Uuid::new_v4(),
-                libero: Uuid::new_v4(),
-                fallback_libero: Uuid::new_v4(),
-                subs: [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()],
+                setter: new_id(),
+                oh1: new_id(),
+                mb2: new_id(),
+                opposite: new_id(),
+                oh2: new_id(),
+                mb1: new_id(),
+                libero: new_id(),
+                fallback_libero: new_id(),
+                subs: [new_id(), new_id(), new_id()],
             }
         }
 
@@ -335,7 +336,7 @@ mod tests {
     #[test]
     fn player_not_on_court() {
         let t = Team::new();
-        for player in [t.subs[0], t.fallback_libero, Uuid::new_v4()] {
+        for player in [t.subs[0], t.fallback_libero, new_id()] {
             assert_invalid(t.receiving(vec![act(P, player, Perfect)]), "can't play it");
             assert_invalid(
                 t.receiving(vec![ev(F, Some(player), None, None)]),

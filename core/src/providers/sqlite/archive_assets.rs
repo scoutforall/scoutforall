@@ -6,6 +6,7 @@
 //! Importing, the image of a team or a person is taken only when the one
 //! here has none: the local data win.
 
+use crate::ids::NewId;
 use crate::{
     assets::{self, AssetKind},
     errors::{AppError, IOError},
@@ -187,6 +188,7 @@ pub(crate) fn adopt(
     tx: &Connection,
     staging: &Connection,
     links: &[(String, String, String)],
+    new_id: &NewId,
 ) -> Result<(), AppError> {
     links.iter().try_for_each(|(table, owner, image)| {
         let Some((column, kind)) = link(table) else {
@@ -202,7 +204,7 @@ pub(crate) fn adopt(
             .map_err(sqlite)?;
         match (here, assets::load(staging, image)?) {
             (Some(None), Some(found)) => {
-                let id = assets::insert(tx, kind, &found)?;
+                let id = assets::insert(tx, new_id, kind, &found)?;
                 tx.execute(
                     &format!("UPDATE {table} SET {column} = ?1 WHERE id = ?2"),
                     params![id, owner],

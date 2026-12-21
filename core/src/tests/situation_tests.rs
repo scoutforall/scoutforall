@@ -12,6 +12,7 @@ mod tests {
         stats::{EvalSet, RoleSet, RotationSet, SetTypeSet, SituationFilter, StatsFilter},
         technique::{SetTypeEnum, TechniqueEnum},
     };
+    use crate::tests::ids::new_id;
     use EvalEnum::*;
     use EventTypeEnum::*;
 
@@ -30,13 +31,13 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                setter: Uuid::new_v4(),
-                oh1: Uuid::new_v4(),
-                mb2: Uuid::new_v4(),
-                opposite: Uuid::new_v4(),
-                oh2: Uuid::new_v4(),
-                mb1: Uuid::new_v4(),
-                libero: Uuid::new_v4(),
+                setter: new_id(),
+                oh1: new_id(),
+                mb2: new_id(),
+                opposite: new_id(),
+                oh2: new_id(),
+                mb1: new_id(),
+                libero: new_id(),
             }
         }
 

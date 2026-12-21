@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::sql::Sql,
@@ -102,7 +103,7 @@ mod tests {
                 tx.execute(
                     "INSERT INTO events (id, match_id, set_number, seq, side, timestamp, event_type)
                      VALUES (?1, ?2, 1, ?3, 'a', ?4, 'serve')",
-                    rusqlite::params![Sql(Uuid::new_v4()), Sql(m), seq, ts],
+                    rusqlite::params![Sql(new_id()), Sql(m), seq, ts],
                 )
                 .map(|_| ())
                 .map_err(sqlite)
@@ -221,7 +222,7 @@ mod tests {
 
     fn match_item(friendly: bool, played: bool) -> AgendaItem {
         AgendaItem::Match {
-            id: Uuid::new_v4(),
+            id: new_id(),
             opponent: "Others".into(),
             opponent_team: None,
             state: match played {
@@ -234,7 +235,7 @@ mod tests {
 
     fn training() -> AgendaItem {
         AgendaItem::Session {
-            id: Uuid::new_v4(),
+            id: new_id(),
             title: "Serve".into(),
             status: SessionStatus::Planned,
             to_close: false,

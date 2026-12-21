@@ -3,6 +3,7 @@
 //! importing they're found again with `relink`.
 
 use crate::{ExportedArchive, MobileError, Scout4All, clock::ClockExt, count_of};
+use scout4all_core::ids::NewId;
 use scout4all_core::local_archives::LocalArchiveError;
 use scout4all_core::localization::Language;
 use scout4all_core::logging::logger::log_error;
@@ -93,6 +94,7 @@ impl Scout4All {
             store: self.store.clone(),
             data_dir: self.data_dir.clone(),
             language: self.language.clone(),
+            new_id: self.new_id.clone(),
             staged: Mutex::new(whole_archive::check(&bytes, &self.language)?),
         }))
     }
@@ -105,6 +107,7 @@ pub struct CheckedArchive {
     store: Arc<dyn Store>,
     data_dir: PathBuf,
     language: Language,
+    new_id: NewId,
     staged: Mutex<whole_archive::Staged>,
 }
 
@@ -121,6 +124,7 @@ impl CheckedArchive {
                 &self.data_dir,
                 &staged,
                 &name,
+                &self.new_id,
             ))
             .map(|archive| archive.id.to_string())
             .map_err(|e| {

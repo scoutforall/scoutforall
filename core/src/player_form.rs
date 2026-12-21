@@ -164,11 +164,10 @@ impl PlayerForm {
                         ..player.clone()
                     })),
                     (None, Some(person)) => PlayerInput::Existing(details.given_to(PlayerEntry {
-                        id: person,
                         name,
                         role: Some(role),
                         number,
-                        ..PlayerEntry::default()
+                        ..PlayerEntry::new(person)
                     })),
                     (None, None) => PlayerInput::New {
                         name,

@@ -21,6 +21,7 @@ mod tests {
         stats::StatsFilter,
     };
     use crate::tests::EN;
+    use crate::tests::ids::new_id;
     use EventTypeEnum::*;
 
     use csv::WriterBuilder;
@@ -45,16 +46,16 @@ mod tests {
     impl Players {
         fn new() -> Self {
             Players {
-                setter: Uuid::new_v4(),
-                oh1: Uuid::new_v4(),
-                mb2: Uuid::new_v4(),
-                opposite: Uuid::new_v4(),
-                oh2: Uuid::new_v4(),
-                mb1: Uuid::new_v4(),
-                libero: Uuid::new_v4(),
-                fallback_libero: Uuid::new_v4(),
-                bench: Uuid::new_v4(),
-                bench2: Uuid::new_v4(),
+                setter: new_id(),
+                oh1: new_id(),
+                mb2: new_id(),
+                opposite: new_id(),
+                oh2: new_id(),
+                mb1: new_id(),
+                libero: new_id(),
+                fallback_libero: new_id(),
+                bench: new_id(),
+                bench2: new_id(),
             }
         }
 

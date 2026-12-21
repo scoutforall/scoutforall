@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::{CompetitionFormat, Home, ScoutingMode, Stage, TeamRef},
@@ -34,7 +35,7 @@ mod tests {
     fn players() -> Vec<PlayerEntry> {
         (1..=7)
             .map(|n| PlayerEntry {
-                id: Uuid::new_v4(),
+                id: new_id(),
                 name: format!("player {n}"),
                 number: n,
                 role: Some(match n {
@@ -42,7 +43,7 @@ mod tests {
                     1 => RoleEnum::Setter,
                     _ => RoleEnum::OutsideHitter,
                 }),
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect()
     }
@@ -192,7 +193,7 @@ mod tests {
                 .map_err(crate::providers::sqlite::sqlite)
         })
         .unwrap();
-        for missing in [b.id, Uuid::new_v4(), a.id] {
+        for missing in [b.id, new_id(), a.id] {
             assert!(
                 p.match_writer
                     .create(&a, input(Opponent::Team(missing)))
@@ -206,7 +207,7 @@ mod tests {
     #[test]
     fn the_form_refuses_team_a_as_team_b() {
         let a = TeamEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             players: players(),
             ..TeamEntry::default()
         };

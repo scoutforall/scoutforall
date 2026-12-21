@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         assets::{self, AssetKind},
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -78,7 +79,7 @@ mod tests {
                     7 | 8 => RoleEnum::Libero,
                     _ => RoleEnum::OutsideHitter,
                 }),
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect();
         p.team_writer
@@ -331,8 +332,8 @@ mod tests {
                 .write_to(&mut drawn, image::ImageFormat::Png)
                 .unwrap();
             let png = assets::normalize_logo(drawn.get_ref()).unwrap();
-            let crest = assets::insert(tx, AssetKind::TeamLogo, &png)?;
-            let photo = assets::insert(tx, AssetKind::PersonPhoto, &png)?;
+            let crest = assets::insert(tx, &sequence(), AssetKind::TeamLogo, &png)?;
+            let photo = assets::insert(tx, &sequence(), AssetKind::PersonPhoto, &png)?;
             tx.execute(
                 "UPDATE teams SET logo_asset_id = ?1 WHERE id = ?2",
                 [crest, team.to_string()],
@@ -426,11 +427,19 @@ mod tests {
     async fn imported(archive: &[u8]) -> (tempfile::TempDir, LocalArchive, Database) {
         let data = tempfile::tempdir().unwrap();
         let store = FsStore::new(data.path());
-        let made = import(&store, data.path(), archive, "Season", &english())
-            .await
-            .unwrap();
+        let made = import(
+            &store,
+            data.path(),
+            archive,
+            "Season",
+            &english(),
+            &sequence(),
+        )
+        .await
+        .unwrap();
         let db = Database::new(
             crate::db::open(&folder(data.path(), &made).join(layout::DATABASE)).unwrap(),
+            sequence(),
         );
         (data, made, db)
     }
@@ -711,7 +720,7 @@ mod tests {
         for bad in damaged {
             let data = tempfile::tempdir().unwrap();
             let store = FsStore::new(data.path());
-            let made = import(&store, data.path(), &bad, "A", &english()).await;
+            let made = import(&store, data.path(), &bad, "A", &english(), &sequence()).await;
             let listed = local_archives::list(&store).await.unwrap();
             let left = fs::read_dir(data.path().join(layout::ARCHIVES))
                 .map_or(0, |entries| entries.count());
@@ -721,7 +730,10 @@ mod tests {
                     assert_eq!(listed, std::slice::from_ref(&made));
                     assert_eq!(left, 1);
                     let there = folder(data.path(), &made);
-                    let db = Database::new(crate::db::open(&there.join(layout::DATABASE)).unwrap());
+                    let db = Database::new(
+                        crate::db::open(&there.join(layout::DATABASE)).unwrap(),
+                        sequence(),
+                    );
                     contents(&db, &there).unwrap();
                     let broken = texts(&db, "SELECT \"table\" FROM pragma_foreign_key_check");
                     assert_eq!(broken, Vec::<String>::new());
@@ -749,7 +761,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let store = FsStore::new(data.path());
         let elsewhere = data.path().join("elsewhere");
-        let failed = import(&store, &elsewhere, &archive, "A", &english()).await;
+        let failed = import(&store, &elsewhere, &archive, "A", &english(), &sequence()).await;
         assert!(failed.is_err());
         assert!(local_archives::list(&store).await.unwrap().is_empty());
         let left =

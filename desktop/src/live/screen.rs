@@ -6,6 +6,7 @@
 //! and seen; or where the app sends, and its key, the
 //! video seen as it comes; then recording.
 
+use scout4all_core::ids::NewId;
 use scout4all_mobile::clock::Clock;
 use {
     super::{
@@ -113,6 +114,8 @@ pub struct LiveScreen {
     archive: PathBuf,
     /// what time it is, for the sources that tell theirs
     clock: Arc<dyn Clock>,
+    /// for the key of the app sending and the requests to the cameras
+    new_id: NewId,
     config: LiveConfig,
     step: Step,
     /// in the first step, the kind of source chosen
@@ -227,6 +230,7 @@ impl LiveScreen {
         dir: PathBuf,
         archive: PathBuf,
         clock: Arc<dyn Clock>,
+        new_id: NewId,
     ) -> LiveScreen {
         let config = LiveConfig::read(&dir);
         let free = disk::free(&config.folder(&archive));
@@ -237,6 +241,7 @@ impl LiveScreen {
             dir,
             archive,
             clock,
+            new_id,
             config,
             step: Step::Source,
             kind: Kind::Camera,
@@ -351,7 +356,7 @@ impl LiveScreen {
             .clone()
             .unwrap_or_else(|| SavedReceiver {
                 port: rtmp::RTMP_PORT,
-                key: rtmp::new_key(),
+                key: rtmp::new_key(&self.new_id),
             })
     }
 
@@ -433,7 +438,11 @@ impl LiveScreen {
             }
             Source::Camera(_) => {}
         }
-        self.capture = Some(Capture::open(source, self.clock.clone()));
+        self.capture = Some(Capture::open(
+            source,
+            self.clock.clone(),
+            self.new_id.clone(),
+        ));
     }
 
     /// Whether what's on screen is the source written: then Enter records.
@@ -531,9 +540,12 @@ impl LiveScreen {
         let (send, answers) = std::sync::mpsc::channel();
         // the tests choose what's found (`found`): nothing asked of the network
         #[cfg(not(test))]
-        std::thread::spawn(move || {
-            let _ = send.send(onvif::discover(onvif::SEARCH_WITHIN));
-        });
+        {
+            let new_id = self.new_id.clone();
+            std::thread::spawn(move || {
+                let _ = send.send(onvif::discover(onvif::SEARCH_WITHIN, &new_id));
+            });
+        }
         #[cfg(test)]
         drop(send);
         self.searching = Some(answers);
@@ -624,7 +636,11 @@ impl LiveScreen {
             self.preview.clear();
             self.config.camera = Some(camera.name.clone());
             self.save_config();
-            self.capture = Some(Capture::open(Source::Camera(camera), self.clock.clone()));
+            self.capture = Some(Capture::open(
+                Source::Camera(camera),
+                self.clock.clone(),
+                self.new_id.clone(),
+            ));
         }
     }
 
@@ -1267,6 +1283,7 @@ impl LiveScreen {
 
 #[cfg(test)]
 mod tests {
+    use scout4all_core::ids::in_sequence;
     use {
         super::*, scout4all_core::shapes::enums::LanguageEnum, scout4all_mobile::clock::TestClock,
     };
@@ -1285,6 +1302,7 @@ mod tests {
             dir.path().to_path_buf(),
             dir.path().to_path_buf(),
             Arc::new(TestClock::new()),
+            in_sequence(),
         )
     }
 
@@ -1768,6 +1786,7 @@ mod tests {
             dir.path().into(),
             dir.path().into(),
             Arc::new(TestClock::new()),
+            in_sequence(),
         );
         assert_eq!(again.config.quality(), Quality::Low);
         assert_eq!(again.config.folder(dir.path()), dir.path().join("rec"));

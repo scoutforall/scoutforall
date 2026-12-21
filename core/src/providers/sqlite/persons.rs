@@ -102,7 +102,7 @@ impl SqlitePersons {
             ))),
             false => self.0.write(|tx| {
                 let person = Person {
-                    id: Uuid::new_v4(),
+                    id: self.0.new_id(),
                     name,
                     birth_date: None,
                     height_cm: None,
@@ -143,7 +143,7 @@ impl SqlitePersons {
                 _ => Ok(()),
             }?;
             // their photo goes with them
-            crate::assets::set_person_photo(tx, &person_id.to_string(), None)?;
+            crate::assets::set_person_photo(tx, self.0.ids(), &person_id.to_string(), None)?;
             tx.execute(
                 "UPDATE team_members SET deleted = 1 WHERE person_id = ?1",
                 [id],

@@ -2,6 +2,7 @@
 //! a column, the same on every device. The sessions and matches that hold a
 //! gym are read here too, to tell the clashes of two teams in the same one.
 
+use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
     dvw::import::normalized,
@@ -55,8 +56,8 @@ pub(crate) fn read_venue(tx: &Transaction, id: &Uuid) -> Result<Venue, AppError>
     })
 }
 
-fn insert_venue(tx: &Transaction, input: &VenueInput) -> Result<Venue, AppError> {
-    let id = Uuid::new_v4();
+fn insert_venue(tx: &Transaction, input: &VenueInput, new_id: &NewId) -> Result<Venue, AppError> {
+    let id = new_id();
     tx.execute(
         "INSERT INTO venues (id, name, address, map_url, latitude, longitude, notes, pinned)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -82,6 +83,7 @@ pub(crate) fn find_or_create(
     tx: &Transaction,
     name: &str,
     address: &str,
+    new_id: &NewId,
 ) -> Result<Venue, AppError> {
     let wanted = normalized(name);
     let found = tx
@@ -107,6 +109,7 @@ pub(crate) fn find_or_create(
                 notes: String::new(),
                 pinned: false,
             },
+            new_id,
         ),
     }
 }
@@ -240,7 +243,7 @@ impl SqliteVenues {
     }
 
     pub fn create(&self, input: VenueInput) -> Result<Venue, AppError> {
-        self.0.write(|tx| insert_venue(tx, &input))
+        self.0.write(|tx| insert_venue(tx, &input, self.0.ids()))
     }
 
     pub fn update(&self, id: &Uuid, input: VenueInput) -> Result<Venue, AppError> {

@@ -24,6 +24,7 @@ mod tests {
             StatsFilter,
         },
     };
+    use crate::tests::ids::new_id;
     use crate::trend::{RECENT_TOUCHES, Replay, Series, trend};
     use EvalEnum::*;
     use EventTypeEnum::*;
@@ -43,13 +44,13 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                setter: Uuid::new_v4(),
-                oh1: Uuid::new_v4(),
-                mb2: Uuid::new_v4(),
-                opposite: Uuid::new_v4(),
-                oh2: Uuid::new_v4(),
-                mb1: Uuid::new_v4(),
-                libero: Uuid::new_v4(),
+                setter: new_id(),
+                oh1: new_id(),
+                mb2: new_id(),
+                opposite: new_id(),
+                oh2: new_id(),
+                mb1: new_id(),
+                libero: new_id(),
             }
         }
 
@@ -858,7 +859,7 @@ mod tests {
     #[test]
     fn zone_distribution() {
         let mut stats = Stats::new();
-        let player = Uuid::new_v4();
+        let player = new_id();
         let mut attack = |zone, eval| {
             stats.attacks.add(AttackKey {
                 phase: PhaseEnum::SideOut,
@@ -901,7 +902,7 @@ mod tests {
             SetTypeEnum::Overpass,
         ] {
             let mut stats = Stats::new();
-            let player = Uuid::new_v4();
+            let player = new_id();
             let mut attack = |zone, eval, prev_type, set_type| {
                 stats.attacks.add(AttackKey {
                     phase: PhaseEnum::SideOut,
@@ -960,7 +961,7 @@ mod tests {
     #[test]
     fn zone_attacks() {
         let mut stats = Stats::new();
-        let player = Uuid::new_v4();
+        let player = new_id();
         let mut attack = |zone, eval, prev_type| {
             stats.attacks.add(AttackKey {
                 phase: PhaseEnum::SideOut,
@@ -3096,7 +3097,7 @@ mod tests {
                 id: *id,
                 name: format!("player {}", i + 1),
                 number: i as u8 + 1,
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect();
         let set = SetEntry {
@@ -3160,7 +3161,7 @@ mod tests {
                 id: *id,
                 name: format!("player {}", i + 1),
                 number: i as u8 + 1,
-                ..PlayerEntry::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect();
         // an error in side out, setter in 1, then one in break, setter in 6

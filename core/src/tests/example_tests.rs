@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::sequence;
     use crate::{
         example::{
             add_example_team_if_new, example_team, is_new_installation, tutorial_lineup,
@@ -33,7 +34,7 @@ mod tests {
     /// The database of an installation, with its reader and writer of the
     /// teams.
     fn database() -> (SqliteTeamReader, SqliteTeamWriter) {
-        let db = Database::new(crate::db::open_in_memory().unwrap());
+        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
         (SqliteTeamReader::new(db.clone()), SqliteTeamWriter::new(db))
     }
 
@@ -68,7 +69,10 @@ mod tests {
         // a team in the database, a removed one too: its folder moved
         // there, the settings never written (the terms not accepted yet)
         let empty = store();
-        let team = writer.save(example_team(EN, 2026)).await.unwrap();
+        let team = writer
+            .save(example_team(EN, 2026, &sequence()))
+            .await
+            .unwrap();
         assert!(!is_new_installation(empty.as_ref(), &teams).await.unwrap());
         writer.remove(&team.id).await.unwrap();
         assert!(!is_new_installation(empty.as_ref(), &teams).await.unwrap());
@@ -84,6 +88,7 @@ mod tests {
             &writer,
             EN,
             crate::tests::clock::this_year(),
+            &sequence(),
         )
         .await
         .unwrap();
@@ -94,6 +99,7 @@ mod tests {
             &writer,
             EN,
             crate::tests::clock::this_year(),
+            &sequence(),
         )
         .await
         .unwrap();
@@ -139,6 +145,7 @@ mod tests {
             &writer,
             EN,
             crate::tests::clock::this_year(),
+            &sequence(),
         )
         .await
         .unwrap();
@@ -158,6 +165,7 @@ mod tests {
                 &writer,
                 labels(LanguageEnum::It),
                 crate::tests::clock::this_year(),
+                &sequence(),
             )
             .await
             .unwrap()
@@ -173,7 +181,7 @@ mod tests {
     }
 
     fn team() -> crate::shapes::team::TeamEntry {
-        match example_team(EN, 2026) {
+        match example_team(EN, 2026, &sequence()) {
             TeamInput::New {
                 players,
                 name,

@@ -41,18 +41,38 @@ pub mod venues;
 pub mod video;
 pub mod whole_archive;
 
-use crate::errors::{AppError, IOError};
+use crate::{
+    errors::{AppError, IOError},
+    ids::NewId,
+};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
-/// The database the providers share.
+/// The database the providers share, with what gives an id to the new rows.
 #[derive(Clone)]
-pub struct Database(Arc<Mutex<Connection>>);
+pub struct Database {
+    connection: Arc<Mutex<Connection>>,
+    new_id: NewId,
+}
 
 impl Database {
     /// `connection` opened by `db::open`: set up and migrated.
-    pub fn new(connection: Connection) -> Self {
-        Self(Arc::new(Mutex::new(connection)))
+    pub fn new(connection: Connection, new_id: NewId) -> Self {
+        Self {
+            connection: Arc::new(Mutex::new(connection)),
+            new_id,
+        }
+    }
+
+    /// The id of a new row.
+    pub(crate) fn new_id(&self) -> Uuid {
+        (self.new_id)()
+    }
+
+    /// The generator, for the functions that make more than a row.
+    pub(crate) fn ids(&self) -> &NewId {
+        &self.new_id
     }
 
     /// Reads in one transaction: what's read is consistent, also with
@@ -79,7 +99,7 @@ impl Database {
         f: impl FnOnce(&Transaction) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         let mut connection = self
-            .0
+            .connection
             .lock()
             .map_err(|_| AppError::IO(IOError::Msg("database lock poisoned".into())))?;
         let tx = connection

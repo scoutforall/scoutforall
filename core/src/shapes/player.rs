@@ -43,10 +43,11 @@ pub struct PlayerEntry {
     pub birth_place: String,
 }
 
-impl Default for PlayerEntry {
-    fn default() -> Self {
+impl PlayerEntry {
+    /// Player `id` with nothing said of them yet.
+    pub fn new(id: Uuid) -> Self {
         Self {
-            id: Uuid::new_v4(),
+            id,
             name: String::new(),
             role: None,
             number: 0,

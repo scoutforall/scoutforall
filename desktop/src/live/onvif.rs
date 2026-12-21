@@ -5,6 +5,7 @@
 //! camera found is kept as its ONVIF address (`http://…/onvif/…`): its
 //! RTSP address asked again at each connection, as the camera says it.
 
+use scout4all_core::ids::NewId;
 use scout4all_mobile::clock::Clock;
 use {
     super::network::{ANSWER_WITHIN, Problem, problem_of},
@@ -48,7 +49,7 @@ pub fn is_onvif(url: &url::Url) -> bool {
 
 /// The cameras on the networks of this computer that answer within
 /// `within`: each once, in the order they answered.
-pub fn discover(within: Duration) -> Vec<Found> {
+pub fn discover(within: Duration, new_id: &NewId) -> Vec<Found> {
     let sockets: Vec<UdpSocket> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
@@ -58,7 +59,7 @@ pub fn discover(within: Duration) -> Vec<Found> {
             std::net::IpAddr::V6(_) => None,
         })
         .collect();
-    let message = probe_message(&uuid::Uuid::new_v4().to_string());
+    let message = probe_message(&new_id().to_string());
     let sent: Vec<UdpSocket> = sockets
         .into_iter()
         .filter(|s| s.send_to(message.as_bytes(), DISCOVERY).is_ok())
@@ -155,6 +156,7 @@ pub async fn stream_uri(
     device: &url::Url,
     user: Option<(String, String)>,
     clock: &dyn Clock,
+    new_id: &NewId,
 ) -> Result<url::Url, Problem> {
     let client = reqwest::Client::builder()
         .timeout(ANSWER_WITHIN)
@@ -164,8 +166,9 @@ pub async fn stream_uri(
         client,
         user,
         // the camera's clock, for the digest: it refuses one too far off
-        offset: camera_clock(&Soap::anonymous(clock), device).await,
+        offset: camera_clock(&Soap::anonymous(clock, new_id), device).await,
         clock,
+        new_id,
     };
     let capabilities = soap
         .call(
@@ -279,10 +282,12 @@ struct Soap<'a> {
     user: Option<(String, String)>,
     offset: TimeDelta,
     clock: &'a dyn Clock,
+    /// for the nonce of each request
+    new_id: &'a NewId,
 }
 
 impl Soap<'_> {
-    fn anonymous(clock: &dyn Clock) -> Soap<'_> {
+    fn anonymous<'a>(clock: &'a dyn Clock, new_id: &'a NewId) -> Soap<'a> {
         Soap {
             client: reqwest::Client::builder()
                 .timeout(ANSWER_WITHIN)
@@ -291,6 +296,7 @@ impl Soap<'_> {
             user: None,
             offset: TimeDelta::zero(),
             clock,
+            new_id,
         }
     }
 
@@ -300,7 +306,7 @@ impl Soap<'_> {
             Some((name, password)) if !name.is_empty() => security(
                 name,
                 password,
-                uuid::Uuid::new_v4().as_bytes(),
+                (self.new_id)().as_bytes(),
                 DateTime::<Utc>::from(self.clock.utc_now()) + self.offset,
             ),
             _ => String::new(),
@@ -440,6 +446,7 @@ fn escaped(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use scout4all_core::ids::in_sequence;
     use {
         super::*,
         tokio::{
@@ -675,19 +682,19 @@ mod tests {
             let device =
                 url::Url::parse(&format!("http://127.0.0.1:{port}/onvif/device_service")).unwrap();
             let user = |password: &str| Some(("admin".to_string(), password.to_string()));
-            let uri = stream_uri(&device, user("segreta"), &scout4all_mobile::clock::TestClock::new()).await.unwrap();
+            let uri = stream_uri(&device, user("segreta"), &scout4all_mobile::clock::TestClock::new(), &in_sequence()).await.unwrap();
             assert_eq!(
                 uri.as_str(),
                 "rtsp://127.0.0.1:554/Streaming/Channels/101?transportmode=unicast&profile=Profile_1"
             );
             assert_eq!(
-                stream_uri(&device, user("sbagliata"), &scout4all_mobile::clock::TestClock::new()).await,
+                stream_uri(&device, user("sbagliata"), &scout4all_mobile::clock::TestClock::new(), &in_sequence()).await,
                 Err(Problem::Refused)
             );
-            assert_eq!(stream_uri(&device, None, &scout4all_mobile::clock::TestClock::new()).await, Err(Problem::Refused));
+            assert_eq!(stream_uri(&device, None, &scout4all_mobile::clock::TestClock::new(), &in_sequence()).await, Err(Problem::Refused));
             let nobody = url::Url::parse("http://127.0.0.1:9/onvif/device_service").unwrap();
             assert_eq!(
-                stream_uri(&nobody, user("segreta"), &scout4all_mobile::clock::TestClock::new()).await,
+                stream_uri(&nobody, user("segreta"), &scout4all_mobile::clock::TestClock::new(), &in_sequence()).await,
                 Err(Problem::Unreachable)
             );
         });
@@ -704,7 +711,7 @@ mod tests {
             capture::{Capture, Source},
             network::NetworkSource,
         };
-        let found = discover(SEARCH_WITHIN);
+        let found = discover(SEARCH_WITHIN, &in_sequence());
         let camera = found.first().expect("no camera answered").clone();
         let capture = Capture::open(
             Source::Network(NetworkSource {
@@ -713,6 +720,7 @@ mod tests {
                 password: "segreta".into(),
             }),
             std::sync::Arc::new(scout4all_mobile::clock::SystemClock),
+            scout4all_mobile::ids::random(),
         );
         let seen = (0..150).any(|_| {
             std::thread::sleep(Duration::from_millis(100));

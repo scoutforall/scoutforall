@@ -2077,7 +2077,7 @@ pub(crate) mod tests {
         let paths: Vec<String> = review.files().into_iter().map(|f| f.path).collect();
         // its own doesn't count
         assert_eq!(app.shared_videos(m, paths.clone()).unwrap(), []);
-        let other = Uuid::new_v4().to_string();
+        let other = scout4all_core::ids::in_sequence()().to_string();
         let shared = app
             .shared_videos(other, [paths.clone(), vec!["c.mp4".into()]].concat())
             .unwrap();

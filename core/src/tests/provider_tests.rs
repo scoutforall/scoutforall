@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::{new_id, sequence};
     use crate::{
         analytics::queue::UploadQueue,
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -50,7 +51,7 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap())
+        Database::new(crate::db::open_in_memory().unwrap(), sequence())
     }
 
     fn sqlite(db: &Database) -> Providers {
@@ -81,7 +82,7 @@ mod tests {
         .into_iter()
         .zip(1..)
         .map(|(role, n)| PlayerEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: format!("player {n}"),
             role: Some(role),
             number: n,
@@ -203,7 +204,7 @@ mod tests {
         assert_eq!(teams.len(), 1);
         assert_eq!(teams[0].as_ref().unwrap(), &team);
         assert!(p.team_reader.exists(&team.id).await.unwrap());
-        assert!(!p.team_reader.exists(&Uuid::new_v4()).await.unwrap());
+        assert!(!p.team_reader.exists(&new_id()).await.unwrap());
         let matches = p.match_reader.read_all(&team).await.unwrap();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].as_ref().unwrap(), &m);

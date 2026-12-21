@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         player_form::{
             Contacts, PhoneContact, PlayerForm, PlayerFormError, dial_code, namesake,
@@ -23,7 +24,7 @@ mod tests {
             role: Some(RoleEnum::Setter),
             number,
             deleted,
-            ..Default::default()
+            ..PlayerEntry::new(new_id())
         }
     }
 
@@ -326,7 +327,7 @@ mod tests {
             Ok(PlayerInput::Existing(updated)) => assert_eq!(updated, anna),
             _ => unreachable!("expected the existing player"),
         }
-        let person = uuid::Uuid::new_v4();
+        let person = new_id();
         let joining = PlayerForm {
             person: Some(person),
             number: "12".into(),

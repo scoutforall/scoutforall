@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         analytics::{
             queue::{PendingUpload, UploadQueue},
@@ -671,7 +672,7 @@ mod tests {
                 country: None,
                 players: (1..=7)
                     .map(|n| PlayerEntry {
-                        id: Uuid::new_v4(),
+                        id: new_id(),
                         name: format!("b {n}"),
                         role: None,
                         number: n,

@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         errors::AppError,
         providers::{
@@ -37,7 +38,7 @@ mod tests {
 
     fn player(n: u8) -> PlayerEntry {
         PlayerEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: format!("player {n}"),
             role: None,
             number: n,
@@ -431,7 +432,7 @@ mod tests {
         let there = with_team(&db, &t).await;
         let mut files = files(&archive);
         files.get_mut("training_sessions.json").unwrap()[0]["team_id"] =
-            Json::from(Uuid::new_v4().to_string());
+            Json::from(new_id().to_string());
         let before = rows(&there);
         assert!(import(&there, &zipped(&files), &en()).is_err());
         assert_eq!(rows(&there), before);

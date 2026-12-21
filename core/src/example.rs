@@ -2,6 +2,7 @@
 //! one: the Italian women's national team. Its ids are new each time, so
 //! the statistics uploaded from different installations don't mix.
 
+use crate::ids::NewId;
 use crate::{
     errors::AppError,
     localization::Labels,
@@ -41,7 +42,7 @@ const PLAYERS: [(u8, &str, RoleEnum); 14] = [
 ];
 
 /// The example team, named in the language of `labels`, of `year`.
-pub fn example_team(labels: &Labels, year: u16) -> TeamInput {
+pub fn example_team(labels: &Labels, year: u16, new_id: &NewId) -> TeamInput {
     TeamInput::New {
         id: None,
         name: labels.example_team_name.to_string(),
@@ -55,7 +56,7 @@ pub fn example_team(labels: &Labels, year: u16) -> TeamInput {
                 name: name.to_string(),
                 role: Some(*role),
                 number: *number,
-                ..Default::default()
+                ..PlayerEntry::new(new_id())
             })
             .collect(),
     }
@@ -96,8 +97,9 @@ pub async fn add_example_team(
     writer: &(dyn TeamWriter + Send + Sync),
     labels: &Labels,
     year: u16,
+    new_id: &NewId,
 ) -> Result<TeamEntry, AppError> {
-    writer.save(example_team(labels, year)).await
+    writer.save(example_team(labels, year, new_id)).await
 }
 
 /// The example team, saved when the installation is new; nothing otherwise.
@@ -107,9 +109,12 @@ pub async fn add_example_team_if_new(
     writer: &(dyn TeamWriter + Send + Sync),
     labels: &Labels,
     year: u16,
+    new_id: &NewId,
 ) -> Result<Option<TeamEntry>, AppError> {
     match is_new_installation(store, teams).await? {
-        true => add_example_team(writer, labels, year).await.map(Some),
+        true => add_example_team(writer, labels, year, new_id)
+            .await
+            .map(Some),
         false => Ok(None),
     }
 }

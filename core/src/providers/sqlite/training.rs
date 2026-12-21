@@ -2,6 +2,7 @@
 //! inside its microcycle and doesn't overlap another is for the core to
 //! check, with messages that name the other one.
 
+use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
     errors::{AppError, IOError, TrainingError},
@@ -261,7 +262,12 @@ pub(crate) fn check_match(
 /// Copies all the activities of a session (name, description, planned
 /// duration) into another, from position 0, as planned: the completed and
 /// the skipped too (decided 2026-11-23); never actual durations or notes.
-pub(crate) fn copy_activities(tx: &Transaction, from: &Uuid, to: &Uuid) -> Result<(), AppError> {
+pub(crate) fn copy_activities(
+    tx: &Transaction,
+    from: &Uuid,
+    to: &Uuid,
+    new_id: &NewId,
+) -> Result<(), AppError> {
     tx.prepare(
         "SELECT name, description, planned_min FROM training_activities
          WHERE session_id = ?1 AND deleted = 0
@@ -286,7 +292,7 @@ pub(crate) fn copy_activities(tx: &Transaction, from: &Uuid, to: &Uuid) -> Resul
                  description, planned_min)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
-                Sql(Uuid::new_v4()),
+                Sql(new_id()),
                 Sql(*to),
                 position,
                 name,
@@ -305,8 +311,9 @@ pub(crate) fn insert_session(
     team_id: &Uuid,
     series_id: Option<Uuid>,
     input: &SessionInput,
+    new_id: &NewId,
 ) -> Result<TrainingSession, AppError> {
-    let id = Uuid::new_v4();
+    let id = new_id();
     tx.execute(
         "INSERT INTO training_sessions (id, team_id, microcycle_id, series_id, start_local,
              duration_min, actual_duration_min, venue_id, title, objectives,
@@ -583,7 +590,7 @@ impl TrainingWriter for SqliteTraining {
                         input.start,
                         input.duration_min,
                     )?;
-                    insert_session(tx, team_id, None, &input)
+                    insert_session(tx, team_id, None, &input, self.0.ids())
                 }
                 false => Err(not_found(&format!("team {team_id}"))),
             }
@@ -661,7 +668,7 @@ impl TrainingWriter for SqliteTraining {
                             conflicts,
                         }),
                         true => {
-                            let ids: Vec<Uuid> = inputs.iter().map(|_| Uuid::new_v4()).collect();
+                            let ids: Vec<Uuid> = inputs.iter().map(|_| self.0.new_id()).collect();
                             let created = accepted
                                 .into_iter()
                                 .map(|(start, duration_min, i)| {
@@ -683,6 +690,7 @@ impl TrainingWriter for SqliteTraining {
                                             final_remarks: String::new(),
                                             status: SessionStatus::Planned,
                                         },
+                                        self.0.ids(),
                                     )
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;
@@ -815,9 +823,10 @@ impl TrainingWriter for SqliteTraining {
                     final_remarks: String::new(),
                     status: SessionStatus::Planned,
                 },
+                self.0.ids(),
             )?;
             match input.copy_activities {
-                true => copy_activities(tx, session_id, &copy.id),
+                true => copy_activities(tx, session_id, &copy.id, self.0.ids()),
                 false => Ok(()),
             }?;
             Ok(copy)
@@ -909,7 +918,7 @@ impl TrainingWriter for SqliteTraining {
                 .ok()
                 .filter(|p| *p <= LAST_POSITION)
                 .ok_or_else(|| AppError::IO(IOError::Msg("too many activities".into())))?;
-            let id = Uuid::new_v4();
+            let id = self.0.new_id();
             tx.execute(
                 "INSERT INTO training_activities (id, session_id, position, name, description,
                      planned_min, actual_min, notes, status)

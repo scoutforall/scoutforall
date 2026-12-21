@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         providers::team_writer::TeamInput,
         shapes::{
@@ -13,7 +14,6 @@ mod tests {
         team_form::{TeamForm, TeamFormError},
         tests::EN,
     };
-    use uuid::Uuid;
 
     fn form() -> TeamForm {
         TeamForm {
@@ -54,12 +54,12 @@ mod tests {
 
     #[test]
     fn editing_keeps_the_id_and_the_players() {
-        let id = Uuid::new_v4();
+        let id = new_id();
         let team = TeamEntry {
             id,
             name: "old".into(),
             year: 2020,
-            players: vec![PlayerEntry::default()],
+            players: vec![PlayerEntry::new(new_id())],
             classification: None,
             gender: None,
             country: None,

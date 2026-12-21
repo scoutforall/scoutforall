@@ -8,6 +8,7 @@
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         errors::{AppError, IOError},
         legacy::archive::{Archive, file_team_id, read_archive},
@@ -293,7 +294,7 @@ pub(crate) mod tests {
         let (archive, Some(id)) = &all.teams[0] else {
             panic!("expected a team");
         };
-        let other = Uuid::new_v4();
+        let other = new_id();
         let imported = import_legacy_team(&db, archive, Some(other), &en()).unwrap();
         assert_eq!(imported.id, *id);
         assert_eq!(contents(&db).await.into_keys().collect::<Vec<_>>(), [*id]);
@@ -425,7 +426,7 @@ pub(crate) mod tests {
 
     /// A team with other players.
     fn other_team(db: &Database) -> Uuid {
-        let id = Uuid::new_v4();
+        let id = new_id();
         execute(
             db,
             &format!(
@@ -433,7 +434,7 @@ pub(crate) mod tests {
                  INSERT INTO persons (id, name) VALUES ('{p}', 'Someone');
                  INSERT INTO team_members (team_id, person_id, position, number, role)
                  VALUES ('{id}', '{p}', 0, 1, 'setter');",
-                p = Uuid::new_v4()
+                p = new_id()
             ),
         );
         id
@@ -459,7 +460,7 @@ pub(crate) mod tests {
         let refused = import_legacy_match(&db, OLD_MATCH, other, &en());
         assert_eq!(message(refused), EN.match_of_another_team);
         // a stranger brought in, e.g. by hand
-        let stranger = Uuid::new_v4().to_string();
+        let stranger = new_id().to_string();
         let archive = edited(OLD_MATCH, "set_1.csv", |csv| {
             csv.replace("00000000-0000-4000-8000-000000000008", &stranger)
         });
@@ -542,7 +543,7 @@ pub(crate) mod tests {
         let team = uuid(OLD_TEAM_ID);
         import_legacy_team(&db, OLD_TEAM, Some(team), &en()).unwrap();
         let numbered = |n: u128| Uuid::from_u128(0x00000000_0000_4000_8000_000000000000 + n);
-        let roster: Vec<Uuid> = (1..=7).map(numbered).chain([Uuid::new_v4()]).collect();
+        let roster: Vec<Uuid> = (1..=7).map(numbered).chain([new_id()]).collect();
         let archive = edited(OLD_MATCH, "match.json", |json| {
             let mut descriptor: serde_json::Value = serde_json::from_str(&json).unwrap();
             descriptor["roster"] = serde_json::json!(roster);
@@ -566,7 +567,7 @@ pub(crate) mod tests {
             &db,
             &format!("UPDATE teams SET name = 'Renamed' WHERE id = '{team}'"),
         );
-        let newcomer = Uuid::new_v4();
+        let newcomer = new_id();
         let archive = edited(OLD_TEAM, "team.json", |json| {
             let mut team: serde_json::Value = serde_json::from_str(&json).unwrap();
             let mut player = team["players"][0].clone();

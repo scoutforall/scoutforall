@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod tests {
     use crate::analytics::{queue::UploadQueue, upload::without_token};
+    use crate::tests::ids::new_id;
     use uuid::Uuid;
 
     const TEAM: Uuid = Uuid::from_u128(1);
@@ -67,7 +68,7 @@ mod tests {
     #[test]
     fn same_match_id_of_two_teams_are_two_uploads() {
         // the match id is date and opponent: unique only within a team
-        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let (first, second) = (new_id(), new_id());
         let mut queue = UploadQueue::default();
         queue.enqueue(
             first,

@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         providers::{
@@ -30,7 +31,7 @@ mod tests {
     fn team(active: usize) -> TeamEntry {
         let players = (0..=active)
             .map(|i| PlayerEntry {
-                id: Uuid::new_v4(),
+                id: new_id(),
                 name: format!("player {}", i + 1),
                 role: Some(match i {
                     6 => RoleEnum::Libero,
@@ -53,7 +54,7 @@ mod tests {
             name: "Volley Club".into(),
             year: 2025,
             players,
-            id: Uuid::new_v4(),
+            id: new_id(),
             classification: None,
             gender: None,
             country: None,

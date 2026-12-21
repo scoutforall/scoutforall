@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::new_id;
     use crate::{
         settings::PinnedTeams,
         shapes::{listed::Unreadable, team::TeamEntry},
@@ -12,7 +13,7 @@ mod tests {
     fn team(name: &str) -> TeamEntry {
         TeamEntry {
             name: name.to_string(),
-            id: Uuid::new_v4(),
+            id: new_id(),
             ..TeamEntry::default()
         }
     }
@@ -77,7 +78,7 @@ mod tests {
 
     #[test]
     fn a_team_unpinned_leaves_the_pins() {
-        let id = Uuid::new_v4();
+        let id = new_id();
         let pins = PinnedTeams::default().with(id, true);
         assert!(pins.is_pinned(&id));
         let pins = pins.with(id, false);
@@ -87,7 +88,7 @@ mod tests {
 
     #[test]
     fn the_pins_keep_the_other_keys_and_are_left_out_when_none() {
-        let id = Uuid::new_v4();
+        let id = new_id();
         let read: PinnedTeams =
             serde_json::from_str(&format!(r#"{{"pinned_teams":["{id}"],"language":"it"}}"#))
                 .unwrap();
@@ -104,7 +105,7 @@ mod tests {
     /// not the settings.
     #[test]
     fn unreadable_pins_are_dropped() {
-        let id = Uuid::new_v4();
+        let id = new_id();
         for (json, expected) in [
             (format!(r#"{{"pinned_teams":["{id}","nope",3]}}"#), 1),
             (r#"{"pinned_teams":"nope"}"#.to_string(), 0),

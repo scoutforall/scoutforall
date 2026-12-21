@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod tests {
     use crate::clock::UtcNow;
+    use crate::tests::ids::new_id;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         localization::Language,
@@ -74,7 +75,7 @@ mod tests {
             .copied()
             .enumerate()
             .map(|(i, role)| PlayerEntry {
-                id: Uuid::new_v4(),
+                id: new_id(),
                 name: format!("player {}", i + 1),
                 role: Some(role),
                 number: i as u8 + 1,
@@ -905,7 +906,7 @@ mod tests {
             vec![bench]
         );
         assert_eq!(
-            s.session.choose_replacement(Uuid::new_v4()).await,
+            s.session.choose_replacement(new_id()).await,
             Err(ScoutingError::InvalidPlayerSelection)
         );
         assert_eq!(
@@ -1023,7 +1024,7 @@ mod tests {
         // a player who isn't on court is substituted
         assert_eq!(
             s.session
-                .save(event(R, Some(Uuid::new_v4()), Some(Uuid::new_v4())))
+                .save(event(R, Some(new_id()), Some(new_id())))
                 .await,
             Err(ScoutingError::CouldNotAddEvent)
         );

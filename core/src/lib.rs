@@ -17,6 +17,7 @@ pub mod errors;
 pub mod event_edit;
 pub mod example;
 pub mod faces;
+pub mod ids;
 pub mod legacy;
 pub mod licenses;
 pub mod local_archives;

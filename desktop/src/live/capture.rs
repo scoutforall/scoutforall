@@ -3,6 +3,7 @@
 //! made an MP4. A camera of the computer here; one on the network in
 //! `network`.
 
+use scout4all_core::ids::NewId;
 use scout4all_mobile::clock::Clock;
 use {
     super::{
@@ -202,7 +203,7 @@ pub struct Capture {
 
 impl Capture {
     /// The source opened on its thread, its preview at once.
-    pub fn open(source: Source, clock: Arc<dyn Clock>) -> Capture {
+    pub fn open(source: Source, clock: Arc<dyn Clock>, new_id: NewId) -> Capture {
         let (commands, received) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status::default()));
         let shared = status.clone();
@@ -213,13 +214,13 @@ impl Capture {
             Source::Network(network) => {
                 let reading = super::network::Reading::Pull(network);
                 std::thread::spawn(move || {
-                    super::network::run(reading, &*clock, received, &shared)
+                    super::network::run(reading, &*clock, &new_id, received, &shared)
                 });
             }
             Source::Receiver(receiver) => {
                 let reading = super::network::Reading::Receive(receiver);
                 std::thread::spawn(move || {
-                    super::network::run(reading, &*clock, received, &shared)
+                    super::network::run(reading, &*clock, &new_id, received, &shared)
                 });
             }
         }

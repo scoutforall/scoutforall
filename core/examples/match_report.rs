@@ -37,6 +37,8 @@ async fn main() {
         .expect("expected the data folder");
     let db = Database::new(
         db::open(&base.join(layout::DATABASE)).expect("expected the database of the data folder"),
+        // it only reads
+        scout4all_core::ids::in_sequence(),
     );
     let teams = SqliteTeamReader::new(db.clone());
     let matches = SqliteMatchReader::new(db, language);

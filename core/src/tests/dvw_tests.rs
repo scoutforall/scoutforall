@@ -11,6 +11,7 @@ mod tests {
         parse,
         text::embedded_utf8,
     };
+    use crate::tests::ids::{new_id, sequence};
     use chrono::{NaiveDate, NaiveTime};
 
     /// DataVolley 3.7.3, UTF-8: a youth final in Slovenia.
@@ -553,7 +554,7 @@ mod tests {
                         )
                     })
                     .collect();
-                match team_plan(&file, side, new_team()) {
+                match team_plan(&file, side, new_team(), &sequence()) {
                     Ok(plan) => {
                         println!(
                             "{name}\t{side:?}\t{:?}\t{}\t{}\tliberos {:?}\tsimilar {similar:?}\t{:?}",
@@ -574,7 +575,8 @@ mod tests {
                         let offset = chrono::FixedOffset::east_opt(0).unwrap();
                         let when = match_date(&file, day, offset);
                         // B a team, when its side is a team: the match on both sides
-                        let opponent = match team_plan(&file, side.other(), new_team()) {
+                        let opponent = match team_plan(&file, side.other(), new_team(), &sequence())
+                        {
                             Ok(b) => crate::dvw::import::OpponentPlan::Team(b),
                             Err(_) => crate::dvw::import::OpponentPlan::Name(String::new()),
                         };
@@ -683,7 +685,7 @@ mod tests {
                 let players: HashMap<u8, uuid::Uuid> = file
                     .players(side)
                     .iter()
-                    .map(|p| (p.number, uuid::Uuid::new_v4()))
+                    .map(|p| (p.number, new_id()))
                     .collect();
                 let liberos: Vec<u8> = file
                     .players(side)
@@ -816,7 +818,7 @@ mod tests {
                 let players: HashMap<u8, uuid::Uuid> = file
                     .players(side)
                     .iter()
-                    .map(|p| (p.number, uuid::Uuid::new_v4()))
+                    .map(|p| (p.number, new_id()))
                     .collect();
                 let liberos: Vec<u8> = file
                     .players(side)
@@ -978,7 +980,7 @@ mod tests {
                 let players: HashMap<u8, uuid::Uuid> = file
                     .players(side)
                     .iter()
-                    .map(|p| (p.number, uuid::Uuid::new_v4()))
+                    .map(|p| (p.number, new_id()))
                     .collect();
                 let liberos: Vec<u8> = file
                     .players(side)

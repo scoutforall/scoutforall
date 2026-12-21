@@ -7,17 +7,18 @@ mod tests {
         snapshot::Snapshot,
         team::TeamEntry,
     };
+    use crate::tests::ids::new_id;
     use uuid::Uuid;
 
     #[test]
     fn valid_options_beginning_of_set() {
-        let setter: Uuid = Uuid::new_v4();
-        let oh1: Uuid = Uuid::new_v4();
-        let mb2: Uuid = Uuid::new_v4();
-        let opposite: Uuid = Uuid::new_v4();
-        let oh2: Uuid = Uuid::new_v4();
-        let mb1: Uuid = Uuid::new_v4();
-        let libero: Uuid = Uuid::new_v4();
+        let setter: Uuid = new_id();
+        let oh1: Uuid = new_id();
+        let mb2: Uuid = new_id();
+        let opposite: Uuid = new_id();
+        let oh2: Uuid = new_id();
+        let mb1: Uuid = new_id();
+        let libero: Uuid = new_id();
         let positions: [Uuid; 6] = [setter, oh1, mb2, opposite, oh2, mb1];
         let set = SetEntry::new(1, TeamSideEnum::Us, positions, libero, None, setter)
             .expect("expected a valid set");
@@ -43,14 +44,14 @@ mod tests {
 
     #[test]
     fn valid_options_closed_change() {
-        let setter: Uuid = Uuid::new_v4();
-        let oh1: Uuid = Uuid::new_v4();
-        let mb2: Uuid = Uuid::new_v4();
-        let opposite: Uuid = Uuid::new_v4();
-        let oh2: Uuid = Uuid::new_v4();
-        let mb1: Uuid = Uuid::new_v4();
-        let libero: Uuid = Uuid::new_v4();
-        let setter_replacement: Uuid = Uuid::new_v4();
+        let setter: Uuid = new_id();
+        let oh1: Uuid = new_id();
+        let mb2: Uuid = new_id();
+        let opposite: Uuid = new_id();
+        let oh2: Uuid = new_id();
+        let mb1: Uuid = new_id();
+        let libero: Uuid = new_id();
+        let setter_replacement: Uuid = new_id();
         let positions: [Uuid; 6] = [setter, oh1, mb2, opposite, oh2, mb1];
         let set = SetEntry::new(1, TeamSideEnum::Us, positions, libero, None, setter)
             .expect("expected a valid set");
@@ -79,14 +80,14 @@ mod tests {
 
     #[test]
     fn valid_options_non_closed_change() {
-        let setter: Uuid = Uuid::new_v4();
-        let oh1: Uuid = Uuid::new_v4();
-        let mb2: Uuid = Uuid::new_v4();
-        let opposite: Uuid = Uuid::new_v4();
-        let oh2: Uuid = Uuid::new_v4();
-        let mb1: Uuid = Uuid::new_v4();
-        let libero: Uuid = Uuid::new_v4();
-        let setter_replacement: Uuid = Uuid::new_v4();
+        let setter: Uuid = new_id();
+        let oh1: Uuid = new_id();
+        let mb2: Uuid = new_id();
+        let opposite: Uuid = new_id();
+        let oh2: Uuid = new_id();
+        let mb1: Uuid = new_id();
+        let libero: Uuid = new_id();
+        let setter_replacement: Uuid = new_id();
         let positions: [Uuid; 6] = [setter, oh1, mb2, opposite, oh2, mb1];
         let set = SetEntry::new(1, TeamSideEnum::Us, positions, libero, None, setter)
             .expect("expected a valid set");
@@ -115,18 +116,18 @@ mod tests {
     }
 
     fn make_test_team() -> (TeamEntry, Uuid, Uuid) {
-        let setter: Uuid = Uuid::new_v4();
-        let oh1: Uuid = Uuid::new_v4();
-        let mb2: Uuid = Uuid::new_v4();
-        let opposite: Uuid = Uuid::new_v4();
-        let oh2: Uuid = Uuid::new_v4();
-        let mb1: Uuid = Uuid::new_v4();
-        let libero: Uuid = Uuid::new_v4();
-        let setter_replacement: Uuid = Uuid::new_v4();
-        let some_replacement: Uuid = Uuid::new_v4();
+        let setter: Uuid = new_id();
+        let oh1: Uuid = new_id();
+        let mb2: Uuid = new_id();
+        let opposite: Uuid = new_id();
+        let oh2: Uuid = new_id();
+        let mb1: Uuid = new_id();
+        let libero: Uuid = new_id();
+        let setter_replacement: Uuid = new_id();
+        let some_replacement: Uuid = new_id();
 
         let team: TeamEntry = TeamEntry {
-            id: Uuid::new_v4(),
+            id: new_id(),
             name: "My Team".to_owned(),
             classification: Some(TeamClassificationEnum::HighNational),
             gender: Some(GenderEnum::Men),

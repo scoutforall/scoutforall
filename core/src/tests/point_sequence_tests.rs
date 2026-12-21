@@ -12,6 +12,7 @@ mod tests {
         team::TeamEntry,
     };
     use crate::tests::EN;
+    use crate::tests::ids::new_id;
     use EventTypeEnum::*;
     use TeamSideEnum::*;
 
@@ -33,12 +34,12 @@ mod tests {
     /// We serve with the first player: our ace, our serve error, their
     /// point, their error.
     fn set() -> SetEntry {
-        let players: [Uuid; 6] = std::array::from_fn(|_| Uuid::new_v4());
+        let players: [Uuid; 6] = std::array::from_fn(|_| new_id());
         SetEntry {
             set_number: 1,
             serving_team: Us,
             initial_positions: players,
-            libero: Uuid::new_v4(),
+            libero: new_id(),
             fallback_libero: None,
             setter: players[0],
             lineup_rules: Some(LineupRulesEnum::CURRENT),

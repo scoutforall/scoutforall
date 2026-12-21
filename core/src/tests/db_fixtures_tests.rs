@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::ids::sequence;
     use crate::{
         db,
         localization::Language,
@@ -285,7 +286,7 @@ mod tests {
     async fn every_match_of_a_database_replays_as_its_version_read_it() {
         for (version, _) in VERSIONS {
             let (_dir, file) = copied(version);
-            let db = Database::new(db::open(&file).unwrap());
+            let db = Database::new(db::open(&file).unwrap(), sequence());
             let expected = expected(version);
             assert_eq!(scores(&db, &expected).await, expected, "{version}");
             let teams: Vec<String> = db
@@ -337,7 +338,7 @@ mod tests {
                 .iter()
                 .filter(|(name, _)| name.as_str() != "whole.zip")
             {
-                let db = Database::new(db::open_in_memory().unwrap());
+                let db = Database::new(db::open_in_memory().unwrap(), sequence());
                 if let Some(team) = name.strip_prefix("training_") {
                     let of_team = archives
                         .get(&format!("team_{team}"))
@@ -371,7 +372,7 @@ mod tests {
         let language = Language::default();
         for (version, _) in VERSIONS {
             let (_dir, file) = copied(version);
-            let db = Database::new(db::open(&file).unwrap());
+            let db = Database::new(db::open(&file).unwrap(), sequence());
             let before = db.read(|tx| Ok(dump(tx))).unwrap();
             for (name, bytes) in archives(version)
                 .iter()
@@ -416,12 +417,21 @@ mod tests {
             };
             let data = TempDir::new().unwrap();
             let store = FsStore::new(data.path());
-            let made =
-                whole_archive::import(&store, data.path(), &bytes, version, &Language::default())
-                    .await
-                    .unwrap_or_else(|e| panic!("{version}: {e:?}"));
+            let made = whole_archive::import(
+                &store,
+                data.path(),
+                &bytes,
+                version,
+                &Language::default(),
+                &sequence(),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{version}: {e:?}"));
             let folder = data.path().join(layout::archive_folder(&made.id));
-            let db = Database::new(db::open(&folder.join(layout::DATABASE)).unwrap());
+            let db = Database::new(
+                db::open(&folder.join(layout::DATABASE)).unwrap(),
+                sequence(),
+            );
             let expected = expected(version);
             assert_eq!(scores(&db, &expected).await, expected, "{version}");
         }

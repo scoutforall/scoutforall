@@ -10,6 +10,7 @@
 use crate::clock::SystemClock;
 use crate::clock::{Clock, ClockExt, TestClock};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use scout4all_core::ids::{NewId, in_sequence};
 use scout4all_core::{
     analytics::{
         finished::{FinishedMatches, QueuedFinishedMatches},
@@ -138,6 +139,7 @@ pub mod clock;
 pub mod collect;
 pub mod copy_out;
 pub mod identity;
+pub mod ids;
 pub mod relink;
 pub mod sender;
 pub use analysis::*;
@@ -3684,6 +3686,12 @@ impl Scout4All {
         self.clock.clone()
     }
 
+    /// What gives an id to something new, for the app: the same generator
+    /// of the core.
+    pub fn new_id(&self) -> NewId {
+        self.new_id.clone()
+    }
+
     /// What the core asks for the time in UTC (the touches of a scouting).
     fn utc_now(&self) -> scout4all_core::clock::UtcNow {
         clock::utc_now_of(self.clock.clone())
@@ -4114,6 +4122,8 @@ pub struct Scout4All {
     sender: Arc<UploadSender>,
     /// what time it is: the system's, or the one the app gives
     clock: Arc<dyn Clock>,
+    /// what gives an id to something new
+    new_id: NewId,
 }
 
 type UploadQueueManager = QueueManager<SqliteQueue, SqliteQueue>;
@@ -4177,15 +4187,16 @@ fn open_chosen(
     store: &dyn Store,
     data_dir: &Path,
     labels: &Labels,
+    new_id: &NewId,
 ) -> Result<(Database, Option<OpenArchive>, Option<String>), MobileError> {
     let default = |notice| {
-        open_database(&data_dir.join(layout::DATABASE), labels).map(|db| (db, None, notice))
+        open_database(&data_dir.join(layout::DATABASE), labels, new_id).map(|db| (db, None, notice))
     };
     match chosen_archive(runtime, store) {
         None => default(None),
         Some(id) => {
             let folder = data_dir.join(layout::archive_folder(&id));
-            match open_database(&folder.join(layout::DATABASE), labels) {
+            match open_database(&folder.join(layout::DATABASE), labels, new_id) {
                 Ok(db) => Ok((
                     db,
                     Some(OpenArchive {
@@ -4220,6 +4231,7 @@ impl Scout4All {
         data_dir: String,
         language: String,
         clock: Arc<dyn Clock>,
+        new_id: NewId,
         addons: Arc<dyn ServerAddonsProvider>,
     ) -> Result<Arc<Self>, MobileError> {
         let data_dir = PathBuf::from(data_dir);
@@ -4233,7 +4245,8 @@ impl Scout4All {
             .map_err(|e| MobileError::Failed {
                 reason: e.to_string(),
             })?;
-        let (db, archive, unopened) = open_chosen(&runtime, &*store, &data_dir, language.labels())?;
+        let (db, archive, unopened) =
+            open_chosen(&runtime, &*store, &data_dir, language.labels(), &new_id)?;
         // only the data folder has what the versions before it left
         let notice = match archive {
             Some(_) => None,
@@ -4277,6 +4290,7 @@ impl Scout4All {
             notice: Mutex::new(notice),
             language,
             clock,
+            new_id,
         };
         // unreadable settings: nothing sent until the terms are accepted
         let enabled = app.read_config().is_ok_and(|c| c.consent.uploads_enabled());
@@ -4286,8 +4300,8 @@ impl Scout4All {
 }
 
 impl Scout4All {
-    /// The data in `data_dir` with the clock of the tests ([`TestClock`]),
-    /// for the Rust tests of `mobile` and of the desktop.
+    /// The data in `data_dir` with the clock of the tests ([`TestClock`])
+    /// and their ids (one after another), for the Rust tests of `mobile` and of the desktop.
     pub fn for_tests(data_dir: String, language: String) -> Result<Arc<Self>, MobileError> {
         // a server that takes the statistics, at an address where nothing
         // listens: the same whatever the tests were built with
@@ -4296,6 +4310,7 @@ impl Scout4All {
             data_dir,
             language,
             Arc::new(TestClock::new()),
+            in_sequence(),
             Arc::new(addons),
         )
     }
@@ -4309,6 +4324,7 @@ impl Scout4All {
             data_dir,
             language,
             Arc::new(TestClock::new()),
+            in_sequence(),
             Arc::new(NoopServerAddonsProvider),
         )
     }
@@ -4330,7 +4346,13 @@ impl Scout4All {
         language: String,
         clock: Arc<dyn Clock>,
     ) -> Result<Arc<Self>, MobileError> {
-        Self::open(data_dir, language, clock, server_addons::built_in())
+        Self::open(
+            data_dir,
+            language,
+            clock,
+            ids::random(),
+            server_addons::built_in(),
+        )
     }
 
     /// As `with_clock`, as an app built without a server: for the tests of
@@ -4345,6 +4367,7 @@ impl Scout4All {
             data_dir,
             language,
             clock,
+            in_sequence(),
             Arc::new(NoopServerAddonsProvider),
         )
     }
@@ -4386,7 +4409,7 @@ impl Scout4All {
     /// A new empty archive, not yet chosen: its id.
     pub fn create_local_archive(&self, name: String) -> Result<String, MobileError> {
         self.runtime
-            .block_on(local_archives::create(&*self.store, &name))
+            .block_on(local_archives::create(&*self.store, &name, &self.new_id))
             .map(|archive| archive.id.to_string())
             .map_err(|e| self.archive_failed(e))
     }
@@ -6228,6 +6251,7 @@ impl Scout4All {
             &self.team_writer,
             self.language.labels(),
             self.this_year(),
+            &self.new_id,
         ))?;
         match added {
             Some(team) => self
@@ -6270,6 +6294,7 @@ impl Scout4All {
                     &self.team_writer,
                     self.language.labels(),
                     self.this_year(),
+                    &self.new_id,
                 ))?;
                 let id = team.id.to_string();
                 self.update_tutorial(|tutorial| Tutorial {
@@ -6608,9 +6633,9 @@ struct Tutorial {
 
 /// The database of the app, its errors in `labels` (not in the global
 /// language of the errors, which another app may change meanwhile).
-fn open_database(file: &Path, labels: &Labels) -> Result<Database, MobileError> {
+fn open_database(file: &Path, labels: &Labels, new_id: &NewId) -> Result<Database, MobileError> {
     db::open(file)
-        .map(Database::new)
+        .map(|connection| Database::new(connection, new_id.clone()))
         .map_err(|e| MobileError::Failed {
             reason: e.message(labels),
         })
@@ -6842,7 +6867,7 @@ impl Scout4All {
             },
         };
         let side = choice.side.into();
-        let team = team_plan(file, side, team_choice).map_err(|e| match e {
+        let team = team_plan(file, side, team_choice, &self.new_id).map_err(|e| match e {
             // shown next to its field, as by the form of a team
             TeamIssue::Incomplete(missing) => MobileError::InvalidTeam {
                 field: missing.into(),
@@ -6859,7 +6884,7 @@ impl Scout4All {
             (DvwOpponent::NewTeam, _) => DvwOpponentChoice::New,
             (DvwOpponent::Name | DvwOpponent::Team { .. }, _) => DvwOpponentChoice::Name,
         };
-        let opponent = opponent_plan(file, side, &team.team, opponent_choice)
+        let opponent = opponent_plan(file, side, &team.team, opponent_choice, &self.new_id)
             .map_err(|e| failed(e.describe(labels)))?;
         let date = match_date(file, day, self.clock.offset());
         let plan = match_plan(
@@ -7599,7 +7624,9 @@ pub(crate) mod tests {
         sql(&dir, &format!("PRAGMA user_version = {newer}"));
         set_errors_language(Language::new(LanguageEnum::En));
         let it = Language::new(LanguageEnum::It);
-        let e = open_database(&file, it.labels()).err().unwrap();
+        let e = open_database(&file, it.labels(), &in_sequence())
+            .err()
+            .unwrap();
         assert_eq!(reason_of(e), labels(LanguageEnum::It).io_database_newer);
     }
 
@@ -7699,7 +7726,7 @@ pub(crate) mod tests {
         let store = FsStore::new(dir.path());
         let runtime = Builder::new_current_thread().enable_all().build().unwrap();
         let id = runtime
-            .block_on(local_archives::create(&store, "Under 16"))
+            .block_on(local_archives::create(&store, "Under 16", &in_sequence()))
             .unwrap()
             .id;
         app(dir, "it").choose_archive(Some(id.to_string())).unwrap();
@@ -7776,7 +7803,7 @@ pub(crate) mod tests {
         archive.set_language("en".into());
         assert_eq!(
             archive
-                .rename_local_archive(Uuid::new_v4().to_string(), "Other".into())
+                .rename_local_archive(in_sequence()().to_string(), "Other".into())
                 .unwrap_err()
                 .to_string(),
             "this archive no longer exists"
@@ -7810,14 +7837,14 @@ pub(crate) mod tests {
     fn an_archive_has_its_own_preferences_of_the_teams() {
         let dir = tempfile::tempdir().unwrap();
         let default = app(&dir, "it");
-        let pinned = Uuid::new_v4().to_string();
+        let pinned = in_sequence()().to_string();
         default.set_pinned(pinned.clone(), true).unwrap();
         default
             .set_default_country(CountryCode::known("IT").unwrap())
             .unwrap();
         let (archive, id) = app_in_archive(&dir);
         assert!(archive.default_country().is_none());
-        let hidden = Uuid::new_v4().to_string();
+        let hidden = in_sequence()().to_string();
 
         archive.set_hidden(hidden.clone(), true).unwrap();
         archive
@@ -7847,7 +7874,7 @@ pub(crate) mod tests {
         assert!(archive.terms_seen());
 
         archive
-            .set_pinned(Uuid::new_v4().to_string(), true)
+            .set_pinned(in_sequence()().to_string(), true)
             .unwrap();
 
         let aside = archive_config(&dir, id).with_file_name(UNREADABLE_CONFIG);
@@ -10091,7 +10118,7 @@ pub(crate) mod tests {
                 "INSERT INTO events (id, match_id, set_number, seq, side, timestamp, event_type)
                  VALUES ('{}', '{m}', 1, 1, 'a', '2026-10-24T18:00:00Z', 'OF');
                  DELETE FROM match_summary;",
-                Uuid::new_v4()
+                in_sequence()()
             ),
         );
         let listed = app.matches(team).unwrap();
@@ -12535,6 +12562,7 @@ pub(crate) mod tests {
             path(),
             "it".into(),
             Arc::new(TestClock::new()),
+            in_sequence(),
             Arc::new(Scout4AllServerAddonsProvider::new(api.url.clone())),
         )
         .unwrap();
@@ -13922,7 +13950,7 @@ pub(crate) mod tests {
             .unwrap()
             .id;
         let chosen = DetailFilter {
-            players: vec![second.clone(), Uuid::new_v4().to_string()],
+            players: vec![second.clone(), in_sequence()().to_string()],
             ..DetailFilter::default()
         };
         for event in [EventTypeEnum::S, EventTypeEnum::P] {

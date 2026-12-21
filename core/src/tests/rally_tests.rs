@@ -13,6 +13,7 @@ mod tests {
         set::SetEntry,
         snapshot::{EventEntry, Snapshot},
     };
+    use crate::tests::ids::new_id;
     use EvalEnum::*;
     use EventTypeEnum::*;
     use chrono::{DateTime, TimeZone, Utc};
@@ -32,7 +33,7 @@ mod tests {
         eval: Option<EvalEnum>,
         n: u32,
     ) -> (Side, EventEntry) {
-        let player = event_type.asks_player().then(Uuid::new_v4);
+        let player = event_type.asks_player().then(new_id);
         (
             side,
             EventEntry {
@@ -256,8 +257,8 @@ mod tests {
     impl Team {
         fn new() -> Self {
             Team {
-                positions: [(); 6].map(|_| Uuid::new_v4()),
-                libero: Uuid::new_v4(),
+                positions: [(); 6].map(|_| new_id()),
+                libero: new_id(),
             }
         }
 
