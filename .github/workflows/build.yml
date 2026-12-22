@@ -4,11 +4,14 @@ name: build
 # branches start from saved (a branch reads only its own caches and those of
 # master; only master saves them, to stay within the 10 GB of the
 # repository). No pull_request: the commits of a pull request are the ones
-# pushed, checked already.
+# pushed, checked already. No tags: a release pushes its commit to master
+# too, and a second run would only take one more of the few macOS runners the
+# release waits for.
 on:
   schedule:
     - cron: "0 0 1 * *" # first day of every month
   push:
+    branches: ["**"]
   workflow_dispatch:
 
 env:
