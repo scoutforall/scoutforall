@@ -57,7 +57,7 @@ use crate::{
     db::{self, MIGRATIONS},
     domain::sql::Sql,
     errors::{AppError, IOError},
-    legacy::migrate::{same, unzip},
+    legacy::migrate::same,
     localization::{Labels, Language},
     providers::sqlite::{
         Database, archive_assets, matches::replayed, not_found, rows::match_rows, sqlite, summary,
@@ -67,6 +67,7 @@ use crate::{
         r#match::{MatchEntry, MatchStatus},
         team::TeamEntry,
     },
+    zipped::{unzip, zip_files},
 };
 use chrono::{DateTime, Utc};
 use rusqlite::{
@@ -75,9 +76,8 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
-use std::io::{Cursor, Write};
 use uuid::Uuid;
-use zip::{CompressionMethod::Deflated, ZipWriter, write::FileOptions};
+use zip::CompressionMethod::Deflated;
 
 /// The version of the layout of the archives (the files and the manifest);
 /// the rows follow the schema, whose version is in the manifest too.
@@ -1123,24 +1123,4 @@ fn merge_match<'a>(
         }
         Some(_) => Ok(false),
     }
-}
-
-/// The files zipped, in their order.
-pub(crate) fn zip_files(
-    files: &[(String, Vec<u8>)],
-    compression: zip::CompressionMethod,
-) -> Result<Vec<u8>, AppError> {
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, data) in files {
-        zip.start_file::<_, ()>(
-            name.as_str(),
-            FileOptions::default().compression_method(compression),
-        )
-        .map_err(|e| AppError::IO(IOError::from(e)))?;
-        zip.write_all(data)
-            .map_err(|e| AppError::IO(IOError::from(e)))?;
-    }
-    zip.finish()
-        .map(Cursor::into_inner)
-        .map_err(|e| AppError::IO(IOError::from(e)))
 }

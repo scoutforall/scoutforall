@@ -57,16 +57,14 @@ use crate::{
     shapes::set::SetEntry,
     storage::{Store, StoreEntry, layout, write_json},
     video::{VIDEO_PROFILE_FILE_NAME, VideoProfile},
+    zipped::{unzip, zip_files},
 };
 use chrono::NaiveDate;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::from_slice;
-use std::{
-    io::{Cursor, Read, Write},
-    path::PathBuf,
-};
+use std::{io::Write, path::PathBuf};
 use uuid::Uuid;
-use zip::{CompressionMethod, ZipArchive, ZipWriter, write::FileOptions};
+use zip::CompressionMethod;
 
 /// Where the backup of the folder goes: `<dir>/<prefix>-backup-<date>.zip`
 /// (`-2`, `-3`… when taken), e.g. `~/.scout4all-backup-2026-11-13.zip`.
@@ -722,7 +720,7 @@ async fn teams_to_remove(store: &dyn Store, teams: &[LegacyTeam], going: &[&str]
 /// before it's there: its path.
 async fn take_backup(store: &dyn Store, backup: &Backup) -> Result<PathBuf, AppError> {
     let blobs = all_blobs(store).await?;
-    let zip = zip_blobs(&blobs)?;
+    let zip = zip_files(&blobs, CompressionMethod::Deflated)?;
     let path = free_path(backup, backup.day);
     let part = path.with_extension("zip.part");
     let io = |e: std::io::Error| AppError::IO(IOError::from(e));
@@ -797,38 +795,4 @@ fn child(folder: &str, name: &str) -> String {
         "" => name.to_string(),
         _ => layout::child(folder, name),
     }
-}
-
-fn zip_blobs(blobs: &[(String, Vec<u8>)]) -> Result<Vec<u8>, AppError> {
-    let zip_error = |e: zip::result::ZipError| AppError::IO(IOError::from(e));
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for (key, data) in blobs {
-        zip.start_file::<_, ()>(
-            key.as_str(),
-            FileOptions::default()
-                .compression_method(CompressionMethod::Deflated)
-                .large_file(data.len() >= u32::MAX as usize),
-        )
-        .map_err(zip_error)?;
-        zip.write_all(data)
-            .map_err(|e| AppError::IO(IOError::from(e)))?;
-    }
-    zip.finish().map(Cursor::into_inner).map_err(zip_error)
-}
-
-/// The files of a zip, by name.
-pub(crate) fn unzip(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, AppError> {
-    let zip_error = |e: zip::result::ZipError| AppError::IO(IOError::from(e));
-    let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(zip_error)?;
-    let mut files = Vec::new();
-    for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(zip_error)?;
-        let mut data = Vec::new();
-        file.read_to_end(&mut data)
-            .map_err(|e| AppError::IO(IOError::from(e)))?;
-        let name = file.name().map_err(zip_error)?.to_string();
-        files.push((name, data));
-    }
-    files.sort();
-    Ok(files)
 }

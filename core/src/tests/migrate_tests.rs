@@ -13,7 +13,7 @@ mod tests {
         errors::{AppError, IOError},
         legacy::{
             folder::{NotRead, read_folder, read_match, read_profile, read_team},
-            migrate::{Backup, Migrated, migrate, unzip},
+            migrate::{Backup, Migrated, migrate},
         },
         localization::Language,
         providers::{
@@ -30,6 +30,7 @@ mod tests {
             EN, LEGACY_VERSIONS as VERSIONS, LegacyScores, copy_dir, legacy_fixtures, legacy_scores,
         },
         video::{EventRef, StoredProfile, VideoProfile, VideoProfiles, place},
+        zipped::unzip,
     };
     use async_trait::async_trait;
     use std::{

@@ -19,10 +19,9 @@
 use crate::{
     constants::TEAM_DESCRIPTOR_FILE_NAME,
     errors::{AppError, IOError, MatchError},
-    legacy::format::{
-        event_places, fill_lineup_rules, read_descriptor, read_events, read_lineup, set_file,
-    },
+    legacy::format::{event_places, read_descriptor, read_events, read_lineup, set_file},
     localization::Labels,
+    set_files::fill_lineup_rules,
     shapes::{r#match::MatchEntry, set::SetEntry, team::TeamEntry},
     storage::{Store, StoreEntry, layout, read_json},
     video::{

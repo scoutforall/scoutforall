@@ -12,7 +12,6 @@ mod tests {
         analytics::queue::{PendingUpload, UploadQueue},
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::sql::Sql,
-        legacy::migrate::unzip,
         localization::Language,
         providers::{
             match_reader::MatchReader,
@@ -43,6 +42,7 @@ mod tests {
             technique::{ServeTypeEnum, TechniqueEnum},
         },
         video::{EventRef, StoredProfile, VideoFile, VideoProfile, VideoProfiles},
+        zipped::unzip,
     };
 
     use rusqlite::params;

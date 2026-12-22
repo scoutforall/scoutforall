@@ -20,7 +20,7 @@ mod tests {
         legacy::{
             folder::{read_folder, read_match, read_team},
             format::read_events,
-            migrate::{Backup, Migrated, migrate, unzip},
+            migrate::{Backup, Migrated, migrate},
         },
         providers::{
             match_writer::MatchWriter,
@@ -44,6 +44,7 @@ mod tests {
             sqlite_archive_tests::tests::{database, en, execute},
             upload_tests::tests::FakeApi,
         },
+        zipped::unzip,
     };
     use async_trait::async_trait;
     use rusqlite::params;

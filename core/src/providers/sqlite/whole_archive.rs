@@ -28,20 +28,21 @@ use crate::ids::NewId;
 use crate::{
     db::{self, MIGRATIONS},
     errors::{AppError, IOError},
-    legacy::{archive::read_archive, migrate::unzip},
+    legacy::archive::read_archive,
     local_archives::{self, LocalArchive, LocalArchiveError},
     localization::{Labels, Language},
     providers::sqlite::{
         Database, archive,
         archive::{
             Contacts, Kind, MANIFEST, Manifest, Row, Scope, WHOLE_FORMAT, cited_by, ids, invalid,
-            json_of_ids, load, pretty, select, staged_replays, without_contacts, zip_files,
+            json_of_ids, load, pretty, select, staged_replays, without_contacts,
         },
         archive_assets, sqlite, training_archive,
     },
     settings::ARCHIVE_KEYS,
     storage::{Store, StoreEntry, layout, write_json},
     video::{file_name, in_archive, is_document, resolved_path, under},
+    zipped::{unzip, zip_files},
 };
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;

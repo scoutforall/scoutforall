@@ -5,28 +5,25 @@ use crate::{
     logging::logger::{log_error, log_info},
     providers::{queue_reader::QueueReader, queue_writer::QueueWriter},
     server_addons::StatisticsUpload,
+    set_files::{events_csv, upload_names},
     shapes::{
         country::CountryCode,
         enums::{GenderEnum, ScoutingRulesEnum, TeamClassificationEnum},
         r#match::{MatchEntry, MatchSource},
-        snapshot::EventEntry,
     },
     util::config_var,
+    zipped::zip_files,
 };
 use async_trait::async_trait;
-use csv::WriterBuilder;
 use futures::TryFutureExt;
 #[cfg(target_os = "android")]
 use reqwest::Certificate;
 use reqwest::{Client, ClientBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{to_string_pretty, to_vec_pretty};
-use std::{
-    io::{Cursor, Write},
-    time::Duration,
-};
+use std::time::Duration;
 use uuid::Uuid;
-use zip::{CompressionMethod, ZipWriter, write::FileOptions};
+use zip::CompressionMethod;
 
 #[derive(Debug, Serialize)]
 pub struct UploadRequest {
@@ -249,31 +246,6 @@ pub trait UploadSource: Sync {
     async fn read(&self, team_id: &Uuid, match_id: &str) -> Result<ToUpload, AppError>;
 }
 
-/// The names of the files of a set in the archive.
-fn set_file_names(set_number: u8, side: Side) -> (String, String) {
-    let side = match side {
-        Side::A => "",
-        Side::B => "_b",
-    };
-    (
-        format!("set_{set_number}{side}_descriptor.json"),
-        format!("set_{set_number}{side}_events.csv"),
-    )
-}
-
-/// The events in the format of the files of the versions before the
-/// database (`set_<n>.csv`), which the API reads.
-fn events_csv(events: &[EventEntry]) -> Result<Vec<u8>, AppError> {
-    let mut writer = WriterBuilder::new().has_headers(false).from_writer(vec![]);
-    events
-        .iter()
-        .try_for_each(|event| writer.serialize(event))
-        .map_err(|e| AppError::IO(IOError::from(e)))?;
-    writer
-        .into_inner()
-        .map_err(|e| AppError::IO(IOError::Msg(e.to_string())))
-}
-
 /// The files of the sets of `m` written as the versions before the
 /// database saved them: the lineup as `set_<n>.json`, the events as
 /// `set_<n>.csv`.
@@ -290,7 +262,7 @@ fn written_files(m: &MatchEntry, side: Side) -> Result<Vec<(String, Vec<u8>)>, A
     m.sets
         .iter()
         .map(|set| {
-            let (descriptor, events) = set_file_names(set.set_number, side);
+            let (descriptor, events) = upload_names(set.set_number, side);
             let json = to_vec_pretty(set).map_err(|e| AppError::IO(IOError::from(e)))?;
             Ok([(descriptor, json), (events, events_csv(&set.events)?)])
         })
@@ -318,7 +290,6 @@ pub(crate) fn match_archive_of(
     neutral: bool,
     side_b: Option<SideB>,
 ) -> Result<Vec<u8>, AppError> {
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let metadata = MatchMetadata {
         date: m.date.to_string(),
         home: m.home,
@@ -337,21 +308,12 @@ pub(crate) fn match_archive_of(
         scouting_rules: Some(ScoutingRulesEnum::CURRENT),
     };
     let metadata_json = to_string_pretty(&metadata).map_err(|e| AppError::IO(IOError::from(e)))?;
-    let files = std::iter::once(("match.json".to_string(), metadata_json.into_bytes()))
-        .chain(set_files)
-        .chain(side_b.into_iter().flat_map(|b| b.set_files));
-    for (name, contents) in files {
-        zip.start_file::<_, ()>(
-            name,
-            FileOptions::default().compression_method(CompressionMethod::Deflated),
-        )
-        .map_err(|e| AppError::IO(IOError::from(e)))?;
-        zip.write_all(&contents)
-            .map_err(|e| AppError::IO(IOError::from(e)))?;
-    }
-    zip.finish()
-        .map(Cursor::into_inner)
-        .map_err(|e| AppError::IO(IOError::from(e)))
+    let files: Vec<(String, Vec<u8>)> =
+        std::iter::once(("match.json".to_string(), metadata_json.into_bytes()))
+            .chain(set_files)
+            .chain(side_b.into_iter().flat_map(|b| b.set_files))
+            .collect();
+    zip_files(&files, CompressionMethod::Deflated)
 }
 
 /// The URL of the API that signs the uploads: from the environment, or the

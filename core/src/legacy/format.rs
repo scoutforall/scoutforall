@@ -7,6 +7,7 @@ use crate::{
     domain::{Side, rules::translate_rows},
     errors::{AppError, IOError},
     logging::logger::log_error,
+    set_files::{event_rows, missing_lineup_rules, whole_rows},
     shapes::{
         enums::{LineupRulesEnum, ScoutingRulesEnum},
         r#match::MatchEntry,
@@ -14,29 +15,18 @@ use crate::{
         snapshot::EventEntry,
     },
 };
-use csv::ReaderBuilder;
 use serde_json::{Value, from_slice, from_value};
 
 /// The match of a descriptor, as saved in its folder or in an archive,
-/// without its sets; and the lineup rules of its sets saved without them:
-/// only matches created since v0.3.0 save the substitutions, and v0.3.0
-/// didn't save the rules of its sets, but scouted them with V2.
+/// without its sets; and the lineup rules of its sets saved without them
+/// (`missing_lineup_rules`).
 pub(crate) fn read_descriptor(
     content: &[u8],
 ) -> Result<(MatchEntry, Option<LineupRulesEnum>), AppError> {
     let descriptor: Value = from_slice(content).map_err(|e| AppError::IO(IOError::from(e)))?;
-    let rules = descriptor
-        .get("max_substitutions")
-        .map(|_| LineupRulesEnum::V2);
+    let rules = missing_lineup_rules(&descriptor);
     let entry: MatchEntry = from_value(descriptor).map_err(|e| AppError::IO(IOError::from(e)))?;
     Ok((entry, rules))
-}
-
-/// The sets saved without their rules get `rules`, from `read_descriptor`.
-pub(crate) fn fill_lineup_rules(sets: &mut [SetEntry], rules: Option<LineupRulesEnum>) {
-    for set in sets.iter_mut() {
-        set.lineup_rules = set.lineup_rules.or(rules);
-    }
 }
 
 /// The lineup of set `set_number`, without its events.
@@ -92,14 +82,10 @@ fn read_rows(csv: &[u8]) -> Result<Vec<Option<EventEntry>>, AppError> {
             String::from_utf8_lossy(csv.get(whole.len()..).unwrap_or_default())
         ));
     }
-    let mut reader = ReaderBuilder::new()
-        .has_headers(false)
-        .flexible(true)
-        .from_reader(whole);
     // a row that can't be read makes the set unreadable: without it the set
     // would replay to something else
-    let events = reader
-        .deserialize()
+    let events = event_rows(whole)
+        .into_iter()
         .collect::<Result<Vec<EventEntry>, csv::Error>>()
         .map_err(|e| AppError::IO(IOError::from(e)))?;
     let touches: Vec<(Side, EventEntry)> = events.into_iter().map(|e| (Side::A, e)).collect();
@@ -107,12 +93,4 @@ fn read_rows(csv: &[u8]) -> Result<Vec<Option<EventEntry>>, AppError> {
         .into_iter()
         .map(|told| told.map(|(_, e)| e))
         .collect())
-}
-
-/// The rows that end with a line end: every event is saved with one.
-pub(crate) fn whole_rows(csv: &[u8]) -> &[u8] {
-    csv.iter()
-        .rposition(|b| *b == b'\n')
-        .and_then(|end| csv.get(..=end))
-        .unwrap_or_default()
 }

@@ -125,7 +125,7 @@ mod tests {
     }
 
     fn files(archive: &[u8]) -> BTreeMap<String, Json> {
-        crate::legacy::migrate::unzip(archive)
+        crate::zipped::unzip(archive)
             .unwrap()
             .into_iter()
             .map(|(name, data)| (name, serde_json::from_slice(&data).unwrap()))
@@ -137,8 +137,7 @@ mod tests {
             .iter()
             .map(|(name, json)| (name.clone(), serde_json::to_vec(json).unwrap()))
             .collect();
-        crate::providers::sqlite::archive::zip_files(&files, zip::CompressionMethod::Deflated)
-            .unwrap()
+        crate::zipped::zip_files(&files, zip::CompressionMethod::Deflated).unwrap()
     }
 
     /// The tables of an archive, as text, but the manifest (its time).
