@@ -1352,7 +1352,7 @@ mod tests {
     #[tokio::test]
     async fn each_side_has_its_inverted_p1_and_its_earlier_stats() {
         let p = Sqlite::new();
-        let (_, team_b, m, start_a, start_b) = on_both_sides(&p).await;
+        let (team_a, team_b, m, start_a, start_b) = on_both_sides(&p).await;
         let input = crate::set_start::SetStartInput {
             set_number: 1,
             serving_team: TeamSideEnum::Us,
@@ -1382,12 +1382,15 @@ mod tests {
         .await
         .unwrap();
         assert!(!session.inverted_p1_of(Side::B));
-        // B's last set (numbered before this one) was inverted and had a reception
+        // B's last set (numbered before this one) was inverted and had a
+        // reception, then A's point, told to B
         let mut earlier = start_b.clone();
         earlier.set_number = 0;
-        let (_, mut reception) = touch(Side::B, P, libero(&team_b), Negative);
+        let (_, mut reception) = touch(Side::B, P, libero(&team_b), Over);
         reception.flags = reception.flags.with_inverted_p1(true);
-        earlier.events = vec![reception];
+        let (_, point) = touch(Side::A, A, positions(&team_a)[1], Perfect);
+        earlier.events = project(&[(Side::B, reception), (Side::A, point)]).entries(Side::B);
+        assert_eq!(earlier.events.last().map(|e| e.event_type), Some(OS));
         let mut session = session.with_earlier_of_b(&[earlier]);
         assert!(session.inverted_p1_of(Side::B));
         assert!(!session.inverted_p1_of(Side::A));
