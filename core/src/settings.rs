@@ -22,8 +22,9 @@ use uuid::Uuid;
 /// when they change, to show them again to every user. 3: the country of
 /// the team among the data sent. 4: the names of team and opponent through
 /// the server, for the keys of teams and matches.
-/// 5: the events of team B, when both teams are scouted.
-pub const TERMS_VERSION: u8 = 5;
+/// 5: the events of team B, when both teams are scouted. 6: the type, season
+/// and stage of the competition, and whether the match is a friendly.
+pub const TERMS_VERSION: u8 = 6;
 
 /// The keys of `config.json` that belong to an archive: the country of a
 /// new team, the pinned and the hidden teams, the team of the tutorial.
