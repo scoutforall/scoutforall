@@ -5,7 +5,10 @@
 mod tests {
     use crate::{
         analytics::upload::{SideB, match_archive_of, written_set_files, written_set_files_of_b},
-        dataset::{Dataset, RALLIES, RallyRow, Source, Status, TOUCHES, TouchRow, extract},
+        dataset::{
+            Dataset, LINEUPS, LineupRow, RALLIES, RallyRow, Source, Status, TOUCHES, TouchRow,
+            extract,
+        },
         shapes::enums::{EventTypeEnum::A, PhaseEnum},
         tests::{
             ids::new_id,
@@ -203,7 +206,11 @@ mod tests {
         let none = headers(extract(&[]).unwrap());
         assert_eq!(
             none,
-            [RallyRow::COLUMNS.join(","), TouchRow::COLUMNS.join(",")]
+            [
+                RallyRow::COLUMNS.join(","),
+                TouchRow::COLUMNS.join(","),
+                LineupRow::COLUMNS.join(",")
+            ]
         );
         assert_eq!(headers(dataset_of(Team::new().files(&["S#"]))), none);
     }
@@ -342,6 +349,112 @@ mod tests {
         assert_eq!(
             status(0b111)[1],
             r#"none true {"reception_scheme":"unknown_code"}"#
+        );
+    }
+
+    /// The six and who is out for the libero, or the libero; the same
+    /// lineup has the same number when it comes back.
+    #[test]
+    fn a_lineup_keeps_its_number() {
+        // ours, theirs, ours: we rotate; then theirs, and ours again five
+        // more times bring us back to the first one
+        let codes = ["S#", "PL", "OE"].into_iter();
+        let turns = ["PL", "OE"].repeat(5);
+        let codes: Vec<&str> = codes.chain(turns).chain(["PW"]).collect();
+        let dataset = dataset_of(Team::new().files(&codes));
+        let played: Vec<String> = rows(&dataset, RALLIES)
+            .iter()
+            .map(|r| told(r, "phase rotation lineup_id opponent_lineup_id"))
+            .collect();
+        assert_eq!(
+            played[..4],
+            [
+                "break 1 1 none",
+                "break 1 1 none",
+                "side_out 1 2 none",
+                "break 6 3 none"
+            ]
+        );
+        assert_eq!(played.last().unwrap(), "break 1 1 none");
+        let lineups = rows(&dataset, LINEUPS);
+        assert_eq!(lineups.len(), 12 * 7);
+        let of = |id: &str, columns: &str| -> Vec<String> {
+            let of = lineups.iter().filter(|l| l["lineup_id"] == id);
+            of.map(|l| told(l, columns)).collect()
+        };
+        // the setter in 1 in side out: the outside hitter and the opposite
+        // stay on the side they received on, unless inverted
+        assert_eq!(
+            of(
+                "2",
+                "lineup_role rotational_position playing_position playing_position_inverted on_court"
+            ),
+            [
+                "setter 1 1 1 true",
+                "oh1 2 2 4 true",
+                "mb2 3 3 3 true",
+                "opposite 4 4 2 true",
+                "oh2 5 6 6 true",
+                "libero 6 5 5 true",
+                "mb1 none none none false",
+            ]
+        );
+        assert!(
+            of("1", "playing_position_inverted")
+                .iter()
+                .all(|p| p == "none")
+        );
+    }
+
+    /// The two sides of the same rallies, each the opponent of the other;
+    /// a set they don't tell the same way has none.
+    #[test]
+    fn the_sides_are_paired_only_when_they_agree() {
+        let extracted = |b: &[&str]| {
+            let (us, them) = (Team::new(), Team::new());
+            let files = us.files(&["S#", "S-", "OS", "OE"]).into_iter();
+            let files = files
+                .map(|(name, content)| match name.as_str() {
+                    "match.json" => {
+                        let mut m: serde_json::Value = serde_json::from_slice(&content).unwrap();
+                        m["scouting"] = json!("both");
+                        (name, m.to_string().into_bytes())
+                    }
+                    _ => (name, content),
+                })
+                .chain(them.files(b).into_iter().filter_map(|(name, content)| {
+                    let name = name.strip_prefix("set_1_")?;
+                    let content = match name {
+                        "descriptor.json" => {
+                            let mut lineup: serde_json::Value =
+                                serde_json::from_slice(&content).unwrap();
+                            lineup["serving_team"] = json!("Them");
+                            lineup.to_string().into_bytes()
+                        }
+                        _ => content,
+                    };
+                    Some((format!("set_1_b_{name}"), content))
+                }))
+                .collect();
+            dataset_of(files)
+        };
+        let opponents = |dataset: &Dataset, side: &str| -> Vec<String> {
+            let rows = rows(dataset, RALLIES).into_iter();
+            rows.filter(|r| r["side"] == side)
+                .map(|r| told(&r, "rotation opponent_rotation opponent_lineup_id"))
+                .collect()
+        };
+        let agree = extracted(&["OS", "P+", "A#", "PL"]);
+        assert!(agree.report.archives[0].unpaired_sets.is_empty());
+        assert_eq!(opponents(&agree, "a"), ["1 1 1", "1 1 1", "1 6 2"]);
+        assert_eq!(opponents(&agree, "b"), ["1 1 1", "1 1 1", "6 1 2"]);
+        // B tells another winner of the third
+        let disagree = extracted(&["OS", "P+", "A#", "PW"]);
+        assert_eq!(disagree.report.archives[0].unpaired_sets, [1]);
+        assert!(
+            opponents(&disagree, "a")
+                .iter()
+                .all(|r| r.ends_with("none none"))
         );
     }
 

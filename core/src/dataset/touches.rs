@@ -3,6 +3,7 @@
 
 use super::{
     fields::FieldStatus,
+    lineups::{place, playing_position},
     phase_code,
     replay::{Played, Players, Rally},
     side_code,
@@ -11,16 +12,14 @@ use crate::{
     domain::Side,
     shapes::{
         court_zone::{CourtTarget, TargetKind},
-        enums::{EvalEnum, EventTypeEnum, RoleEnum, TeamSideEnum},
+        enums::{EvalEnum, EventTypeEnum, TeamSideEnum},
         flags::BlockersEnum,
-        lineup::Lineup,
         stats::AttackKey,
         technique::TechniqueEnum,
     },
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 /// An event. For what is empty, and the values nobody may have chosen, see
 /// `field_status` (`super::fields`).
@@ -52,6 +51,9 @@ pub struct TouchRow {
     pub phase: &'static str,
     pub rotation: u8,
     pub setter_front_row: bool,
+    pub lineup_id: usize,
+    pub opponent_rotation: Option<u8>,
+    pub opponent_lineup_id: Option<usize>,
     /// the player, by number in the side of the archive
     pub player_ref: Option<usize>,
     // worked out by the replay, for the players on court
@@ -117,7 +119,7 @@ pub struct TouchRow {
 
 impl TouchRow {
     /// The columns, in the order of the fields.
-    pub const COLUMNS: [&str; 55] = [
+    pub const COLUMNS: [&str; 58] = [
         "archive",
         "side",
         "set",
@@ -137,6 +139,9 @@ impl TouchRow {
         "phase",
         "rotation",
         "setter_front_row",
+        "lineup_id",
+        "opponent_rotation",
+        "opponent_lineup_id",
         "player_ref",
         "role",
         "lineup_role",
@@ -211,29 +216,28 @@ fn target_zones(target: &CourtTarget) -> String {
     Value::Object(zones).to_string()
 }
 
-fn lineup_role(lineup: &Lineup, player: &Uuid, role: RoleEnum) -> Option<&'static str> {
-    let place = Some(*player);
-    match role {
-        RoleEnum::Libero => Some("libero"),
-        RoleEnum::Setter => Some("setter"),
-        RoleEnum::OppositeHitter => Some("opposite"),
-        _ if place == lineup.get_oh1() => Some("oh1"),
-        _ if place == lineup.get_oh2() => Some("oh2"),
-        _ if place == lineup.get_mb1() => Some("mb1"),
-        _ if place == lineup.get_mb2() => Some("mb2"),
-        _ => None,
-    }
-}
-
 /// The rows of a rally.
-pub(super) fn rows(archive: &str, side: Side, rally: &Rally, players: &Players) -> Vec<TouchRow> {
+pub(super) fn rows(
+    archive: &str,
+    side: Side,
+    rally: &Rally,
+    opponent: Option<&Rally>,
+    players: &Players,
+) -> Vec<TouchRow> {
     (0..rally.touches.len())
-        .filter_map(|i| row(archive, side, rally, players, i))
+        .filter_map(|i| row(archive, side, rally, opponent, players, i))
         .collect()
 }
 
 /// The row of the event at `i`.
-fn row(archive: &str, side: Side, rally: &Rally, players: &Players, i: usize) -> Option<TouchRow> {
+fn row(
+    archive: &str,
+    side: Side,
+    rally: &Rally,
+    opponent: Option<&Rally>,
+    players: &Players,
+    i: usize,
+) -> Option<TouchRow> {
     use EventTypeEnum::{A, D, OF, P, S};
     let up_to = rally.touches.get(..=i)?;
     let touch: &Played = up_to.last()?;
@@ -252,13 +256,11 @@ fn row(archive: &str, side: Side, rally: &Rally, players: &Players, i: usize) ->
     if kind.requires_evaluation() {
         status.told("evaluation", event.eval, true, false);
     }
-    let role = player.and_then(|p| lineup.get_role(&p).ok());
     let position = player.and_then(|p| lineup.find_position(&p));
     let inverted = event.flags.inverted_p1();
     let playing = player
         .filter(|_| !matches!(kind, S | P))
-        .zip(lineup.get_rally_positions(inverted))
-        .and_then(|(p, positions)| positions.iter().position(|id| *id == p));
+        .and_then(|p| playing_position(lineup, &p, inverted));
 
     let (mut serve_type, mut serve_start) = (None, None);
     if kind == S {
@@ -329,13 +331,19 @@ fn row(archive: &str, side: Side, rally: &Rally, players: &Players, i: usize) ->
         phase: phase_code(rally.start.phase),
         rotation: rally.start.rotation,
         setter_front_row: rally.start.setter_front_row(),
+        lineup_id: rally.lineup_id,
+        opponent_rotation: opponent.map(|r| r.start.rotation),
+        opponent_lineup_id: opponent.map(|r| r.lineup_id),
         player_ref: player.and_then(|p| players.number(&p)),
-        role: role.map(|r| r.to_string()),
-        lineup_role: player
-            .zip(role)
-            .and_then(|(p, role)| lineup_role(lineup, &p, role)),
+        role: player
+            .and_then(|p| lineup.get_role(&p).ok())
+            .map(|r| r.to_string()),
+        lineup_role: position
+            .and(player)
+            .and_then(|p| place(lineup, &p))
+            .map(|(_, code)| code),
         rotational_position: position.map(|p| p + 1),
-        playing_position: playing.map(|p| p + 1),
+        playing_position: playing,
         back_row: position.and(player).map(|p| lineup.is_back_row_player(&p)),
         serve_type,
         serve_start,

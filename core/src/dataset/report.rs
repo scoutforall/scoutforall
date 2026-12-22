@@ -1,6 +1,6 @@
 //! What an extraction did: `report.json`, and the same to read.
 
-use super::{SCHEMA_VERSION, Source, side_code};
+use super::{Extracted, SCHEMA_VERSION, Source, side_code};
 use crate::{
     analytics::archive::{ArchiveIssue, IssueKind, RulesSource, UploadedMatch, UploadedSet},
     domain::Side,
@@ -32,14 +32,17 @@ pub struct Summary {
 pub struct Rows {
     pub rallies: usize,
     pub touches: usize,
+    /// a player of a lineup each
+    pub lineups: usize,
 }
 
 impl Rows {
     fn text(&self) -> String {
         format!(
-            "{}, {}",
+            "{}, {}, {} of lineups",
             counted(self.rallies, "rally", "rallies"),
-            counted(self.touches, "touch", "touches")
+            counted(self.touches, "touch", "touches"),
+            counted(self.lineups, "row", "rows")
         )
     }
 }
@@ -49,6 +52,7 @@ impl std::iter::Sum for Rows {
         rows.fold(Rows::default(), |a, b| Rows {
             rallies: a.rallies + b.rallies,
             touches: a.touches + b.touches,
+            lineups: a.lineups + b.lineups,
         })
     }
 }
@@ -70,6 +74,8 @@ pub struct ArchiveReport {
     pub left_out_rows: Vec<RowReport>,
     /// the rows of the rallies not finished (a set interrupted): in no table
     pub unfinished_rows: Vec<RowReport>,
+    /// the sets whose two sides don't tell the same rallies: no opponent
+    pub unpaired_sets: Vec<u8>,
     pub rows: Option<Rows>,
     pub errors: Vec<IssueReport>,
 }
@@ -167,7 +173,7 @@ impl ArchiveReport {
     pub(super) fn extracted(
         source: &Source,
         m: &UploadedMatch,
-        unfinished_rows: Vec<RowReport>,
+        extracted: &Extracted,
         rows: Rows,
     ) -> Self {
         let (told, differing) = match &m.rules.source {
@@ -194,7 +200,8 @@ impl ArchiveReport {
             left_out_rows: left_out(Side::A, &m.a)
                 .chain(left_out(Side::B, m.b.as_deref().unwrap_or_default()))
                 .collect(),
-            unfinished_rows,
+            unfinished_rows: extracted.unfinished.clone(),
+            unpaired_sets: extracted.unpaired_sets.clone(),
             rows: Some(rows),
             errors: vec![],
         }
@@ -208,6 +215,7 @@ impl ArchiveReport {
             scouting_rules: None,
             left_out_rows: vec![],
             unfinished_rows: vec![],
+            unpaired_sets: vec![],
             rows: None,
             errors: issues.iter().map(IssueReport::of).collect(),
         }
@@ -242,6 +250,13 @@ impl ArchiveReport {
                     "           {} of a rally not finished: {}",
                     counted(self.unfinished_rows.len(), "row", "rows"),
                     places(&self.unfinished_rows)
+                ));
+            }
+            if !self.unpaired_sets.is_empty() {
+                let sets: Vec<String> = self.unpaired_sets.iter().map(u8::to_string).collect();
+                lines.push(format!(
+                    "           no opponent, the two sides don't agree: set {}",
+                    sets.join(", ")
                 ));
             }
         } else {

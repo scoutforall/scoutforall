@@ -64,7 +64,7 @@ pub(crate) mod tests {
                 "S" => self.positions[0].to_string(),
                 "A" => self.positions[1].to_string(),
                 "B" => self.positions[2].to_string(),
-                "D" => self.libero.to_string(),
+                "D" | "P" => self.libero.to_string(),
                 _ => String::new(),
             };
             format!("2026-11-26T12:00:00Z,{event},{player},{eval},")

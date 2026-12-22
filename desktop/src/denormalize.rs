@@ -245,7 +245,13 @@ mod tests {
         files.sort();
         assert_eq!(
             files,
-            ["notes.txt", "rallies.csv", "report.json", "touches.csv"]
+            [
+                "lineups.csv",
+                "notes.txt",
+                "rallies.csv",
+                "report.json",
+                "touches.csv"
+            ]
         );
 
         let (status, out, _) = ran(&[&bad, "--output", &output]);
@@ -279,6 +285,7 @@ mod tests {
         let rows = Rows {
             rallies: 1,
             touches: 1,
+            lineups: 1,
         };
         let report = Report {
             schema_version: 1,
@@ -300,6 +307,7 @@ mod tests {
                 }),
                 left_out_rows: vec![row],
                 unfinished_rows: vec![row],
+                unpaired_sets: vec![1],
                 rows: Some(rows),
                 errors: vec![IssueReport {
                     kind: IssueKind::NotReplayed,

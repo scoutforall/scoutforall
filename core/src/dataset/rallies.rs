@@ -42,6 +42,13 @@ pub struct RallyRow {
     /// where the setter is: 1-6
     pub rotation: u8,
     pub setter_front_row: bool,
+    /// who plays it, in `lineups.csv`
+    pub lineup_id: usize,
+    // the other side of the same rally: empty with one side only, or when
+    // the two don't tell the same rallies of the set (`unpaired_sets`)
+    pub opponent_rotation: Option<u8>,
+    /// in `lineups.csv`, of the other side
+    pub opponent_lineup_id: Option<usize>,
     // known once the rally is played
     pub reception_evaluation: Option<EvalEnum>,
     /// how many received; 3 also when the scout told nothing: `default`
@@ -71,7 +78,7 @@ pub struct RallyRow {
 
 impl RallyRow {
     /// The columns, in the order of the fields.
-    pub const COLUMNS: [&str; 35] = [
+    pub const COLUMNS: [&str; 38] = [
         "archive",
         "side",
         "set",
@@ -90,6 +97,9 @@ impl RallyRow {
         "phase",
         "rotation",
         "setter_front_row",
+        "lineup_id",
+        "opponent_rotation",
+        "opponent_lineup_id",
         "reception_evaluation",
         "reception_scheme",
         "inverted_p1",
@@ -124,7 +134,12 @@ fn attribution(event: &EventEntry, winner: TeamSideEnum) -> &'static str {
 }
 
 /// The row of a rally: `None` for one with no events, there are none.
-pub(super) fn row(archive: &str, side: Side, rally: &Rally) -> Option<RallyRow> {
+pub(super) fn row(
+    archive: &str,
+    side: Side,
+    rally: &Rally,
+    opponent: Option<&Rally>,
+) -> Option<RallyRow> {
     let last = rally.touches.last()?;
     let event = last.event;
     let start = &rally.start;
@@ -156,6 +171,9 @@ pub(super) fn row(archive: &str, side: Side, rally: &Rally) -> Option<RallyRow> 
         phase: phase_code(start.phase),
         rotation: start.rotation,
         setter_front_row: start.setter_front_row(),
+        lineup_id: rally.lineup_id,
+        opponent_rotation: opponent.map(|r| r.start.rotation),
+        opponent_lineup_id: opponent.map(|r| r.lineup_id),
         reception_evaluation: situation.and_then(|s| s.reception),
         reception_scheme: status.reception_scheme(&rally.touches),
         inverted_p1: status.inverted_p1(&rally.touches),

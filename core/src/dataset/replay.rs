@@ -1,6 +1,6 @@
 //! The replay of a side of a match, rally by rally: what every table reads.
 
-use super::{RowReport, side_code};
+use super::{RowReport, lineups::Lineups, side_code};
 use crate::{
     analytics::archive::{ArchiveIssue, IssueKind, UploadedRow, UploadedSet},
     domain::Side,
@@ -12,6 +12,7 @@ use crate::{
         stats::{EventKey, FirstRallyKey},
     },
 };
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 /// A side of a match.
@@ -19,6 +20,7 @@ pub(super) struct Replayed<'a> {
     /// the ones finished
     pub rallies: Vec<Rally<'a>>,
     pub players: Players,
+    pub lineups: Lineups,
     /// the rows of the rallies not finished
     pub unfinished: Vec<RowReport>,
 }
@@ -31,6 +33,8 @@ pub(super) struct Rally<'a> {
     /// the sets won before, us and them
     pub sets_won: (u8, u8),
     pub start: Start,
+    /// the lineup playing it: it changes only between two rallies
+    pub lineup_id: usize,
     /// the rallies of the set won in a row just before, us and them
     pub streak: (usize, usize),
     pub touches: Vec<Played<'a>>,
@@ -116,6 +120,39 @@ impl Rally<'_> {
     }
 }
 
+/// The sets where the two sides don't tell the same rallies: by number, the
+/// score and the phase of one seen from the other, and one winner. Checked,
+/// never taken for granted: the opponent of these sets is left empty.
+pub(super) fn unpaired_sets(a: &[Rally], b: &[Rally]) -> BTreeSet<u8> {
+    let of = |rallies: &[Rally], set: u8| -> Vec<(TeamSideEnum, PhaseEnum, (u8, u8))> {
+        rallies
+            .iter()
+            .filter(|r| r.set == set)
+            .map(|r| (r.winner, r.start.phase, r.start.score))
+            .collect()
+    };
+    let seen_from_b = |(winner, phase, (us, them))| {
+        (
+            match winner {
+                TeamSideEnum::Us => TeamSideEnum::Them,
+                TeamSideEnum::Them => TeamSideEnum::Us,
+            },
+            match phase {
+                PhaseEnum::Break => PhaseEnum::SideOut,
+                PhaseEnum::SideOut => PhaseEnum::Break,
+            },
+            (them, us),
+        )
+    };
+    let sets: BTreeSet<u8> = a.iter().chain(b).map(|r| r.set).collect();
+    sets.into_iter()
+        .filter(|set| {
+            let from_a: Vec<_> = of(a, *set).into_iter().map(seen_from_b).collect();
+            from_a != of(b, *set)
+        })
+        .collect()
+}
+
 /// How many of the last points `team` won in a row.
 fn streak(points: &[TeamSideEnum], team: TeamSideEnum) -> usize {
     points.iter().rev().take_while(|p| **p == team).count()
@@ -131,6 +168,7 @@ pub(super) fn replay(
 ) -> Result<Replayed<'_>, ArchiveIssue> {
     let mut rallies = vec![];
     let mut players = Players::default();
+    let mut lineups = Lineups::default();
     let mut unfinished = vec![];
     let mut sets_won = (0u8, 0u8);
     let mut next_state = 0;
@@ -195,18 +233,20 @@ pub(super) fn replay(
                         return;
                     };
                     let touches = std::mem::take(&mut touches);
-                    if let Some(start) = before {
+                    if let (Some(start), Some(first)) = (before, touches.first()) {
                         rally += 1;
                         let points = after
                             .points
                             .split_last()
                             .map(|(_, before)| before)
                             .unwrap_or_default();
+                        let lineup_id = lineups.number(&start, &first.lineup, &players);
                         rallies.push(Rally {
                             set: number,
                             number: rally,
                             sets_won,
                             start,
+                            lineup_id,
                             streak: (
                                 streak(points, TeamSideEnum::Us),
                                 streak(points, TeamSideEnum::Them),
@@ -236,6 +276,7 @@ pub(super) fn replay(
     Ok(Replayed {
         rallies,
         players,
+        lineups,
         unfinished,
     })
 }

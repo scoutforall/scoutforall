@@ -20,6 +20,7 @@ Options:
 Files written in <dir>:
   rallies.csv        a row for each rally, as each side scouted it
   touches.csv        a row for each event of the rallies, in order
+  lineups.csv        a row for each player of each lineup of the rallies
   report.json        written last: if it is there, the tables are complete
 
 An archive that can't be read or replayed is discarded whole: no rows in
@@ -52,6 +53,8 @@ JSON:
       } | null,
       "left_out_rows": [Row],            not events any more in today's rules
       "unfinished_rows": [Row],          of rallies not finished: in no table
+      "unpaired_sets": [integer],        the two sides don't tell the same
+                                         rallies: no opponent in the tables
       "rows": Rows | null,               null when discarded
       "errors": [ {                      empty when extracted
         "kind": "invalid_zip" | "missing_file" | "invalid_metadata"
@@ -68,5 +71,6 @@ JSON:
       } ]
     } ]
   }
-  Rows: { "rallies": integer, "touches": integer }   written in each table
+  Rows: { "rallies": integer, "touches": integer, "lineups": integer }
+                                         written in each table
   Row: { "side": "a" | "b", "set": integer, "row": integer }
