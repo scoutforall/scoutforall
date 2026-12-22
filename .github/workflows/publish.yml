@@ -26,6 +26,13 @@ permissions:
 
 on:
   workflow_dispatch:
+    inputs:
+      # to try a change of this file from its branch: every asset built and
+      # checked, no release created, touched or published
+      dry_run:
+        description: "build and check the assets, publish nothing"
+        type: boolean
+        default: false
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
@@ -65,6 +72,7 @@ jobs:
       # a draft left by an earlier run is kept, so that a failed run can be run
       # again as a whole; a published release is never touched again
       - name: create github release
+        if: ${{ !inputs.dry_run }}
         run: |
           draft="$(gh release view "v${VERSION}" --json isDraft --jq .isDraft 2> /dev/null || true)"
           case "${draft}" in
@@ -84,12 +92,6 @@ jobs:
     strategy:
       matrix:
         platforms:
-          - os: macos-15
-            target: aarch64-apple-darwin
-            features: "--features self-update"
-          - os: macos-15
-            target: x86_64-apple-darwin
-            features: "--features self-update"
           # not the latest: who has an older glibc than the one it's built
           # with can't start the app
           - os: ubuntu-24.04
@@ -156,6 +158,7 @@ jobs:
         env:
           SOURCE: ${{ steps.variables.outputs.source }}
       - name: attest
+        if: ${{ !inputs.dry_run }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: "${{ steps.variables.outputs.source }}"
@@ -195,9 +198,6 @@ jobs:
           NAME: ${{ steps.variables.outputs.name }}
           ARCHIVE: ${{ steps.variables.outputs.archive }}
           BINARY: ${{ steps.variables.outputs.binaryName }}
-      - name: install rosetta to run the intel binary
-        if: matrix.platforms.target == 'x86_64-apple-darwin'
-        run: /usr/bin/pgrep -q oahd || sudo softwareupdate --install-rosetta --agree-to-license
       - name: check release assets
         shell: bash
         working-directory: ./dist
@@ -216,6 +216,7 @@ jobs:
           BINARY_ASSET: ${{ steps.variables.outputs.binaryAsset }}
           VERSION: ${{ needs.version.outputs.version }}
       - name: upload bare binary
+        if: ${{ !inputs.dry_run }}
         shell: bash
         run: bash .github/scripts/release-assets.sh upload "v${VERSION}" "dist/${BINARY_ASSET}"
         env:
@@ -223,6 +224,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           BINARY_ASSET: ${{ steps.variables.outputs.binaryAsset }}
       - name: upload archives
+        if: ${{ !inputs.dry_run }}
         shell: bash
         run: bash .github/scripts/release-assets.sh upload "v${VERSION}" "dist/${ARCHIVE}".*
         env:
@@ -230,14 +232,17 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           ARCHIVE: ${{ steps.variables.outputs.archive }}
 
-  # a single macOS download for both apple silicon and intel, so that nobody has
-  # to know which chip their mac has: its name carries no target, so that the
-  # self update of older clients never picks it
-  macos-universal:
-    needs: [version, build-and-publish]
-    name: build and publish the universal macOS binary
+  # everything for macOS on one runner: GitHub has few of them, and a job
+  # waiting 15 minutes for one is cancelled and fails the release (v1.8.2).
+  # One wait, not one for each architecture and one to merge them
+  macos:
+    needs: [version, create-release]
+    name: build and publish for macOS
     runs-on: macos-15
+    # two builds one after the other, about 35 minutes
+    timeout-minutes: 90
     env:
+      ANALYTICS_UPLOAD_URL: ${{ vars.ANALYTICS_UPLOAD_URL }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.version.outputs.version }}
@@ -245,29 +250,70 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: download the binaries of both architectures
+      - name: check the values of the build
+        # ours only: a fork may build without a server
+        if: github.repository == 'scoutforall/scoutforall'
+        run: bash .github/scripts/check-build-values.sh
+      # no cache: the one of a tag is read by no other run, and takes the
+      # room of those of master
+      - name: build for apple silicon
+        uses: houseabsolute/actions-rust-cross@v1
+        with:
+          target: aarch64-apple-darwin
+          args: "--verbose --locked --release --package scout4all-desktop --features self-update"
+          strip: true
+          use-rust-cache: false
+      - name: build for intel
+        uses: houseabsolute/actions-rust-cross@v1
+        with:
+          target: x86_64-apple-darwin
+          args: "--verbose --locked --release --package scout4all-desktop --features self-update"
+          strip: true
+          use-rust-cache: false
+      - name: cargo install cargo-cyclonedx
+        run: cargo install --locked cargo-cyclonedx
+      - name: generate the SBOMs
         run: |
-          bash .github/scripts/release-assets.sh download "v${VERSION}" parts \
-            scout4all-aarch64-apple-darwin scout4all-x86_64-apple-darwin
-      - name: merge them into a universal binary
-        run: |
-          mkdir -p package dist
-          lipo -create parts/scout4all-aarch64-apple-darwin parts/scout4all-x86_64-apple-darwin -output package/scout4all
-          chmod +x package/scout4all
-          lipo package/scout4all -verify_arch arm64 x86_64 || { echo "unexpected architectures: $(lipo -archs package/scout4all)"; exit 1; }
-          package/scout4all --version | grep -q "^scout4all ${VERSION}$" || { echo "the universal binary does not report scout4all ${VERSION}"; exit 1; }
-          tar cvzf dist/scout4all-macos.tar.gz -C package scout4all
-      - name: attest
+          mkdir -p sbom
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo cyclonedx --manifest-path desktop/Cargo.toml --describe binaries --format json --features self-update --target "${target}"
+            mv desktop/scout4all-desktop_bin.cdx.json "sbom/${target}.cdx.json"
+          done
+      - name: install rosetta to run the intel binary
+        run: /usr/bin/pgrep -q oahd || sudo softwareupdate --install-rosetta --agree-to-license
+      - name: package and check the assets
+        run: bash .github/scripts/package-macos.sh "${VERSION}"
+      - name: attest the apple silicon binary
+        if: ${{ !inputs.dry_run }}
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: package/scout4all
+          subject-path: dist/scout4all-aarch64-apple-darwin
+          subject-name: "scout4all-aarch64-apple-darwin-${{ needs.version.outputs.version }}"
+      - name: attest the intel binary
+        if: ${{ !inputs.dry_run }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/scout4all-x86_64-apple-darwin
+          subject-name: "scout4all-x86_64-apple-darwin-${{ needs.version.outputs.version }}"
+      - name: attest the universal binary
+        if: ${{ !inputs.dry_run }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: package/universal/scout4all
           subject-name: "scout4all-macos-${{ needs.version.outputs.version }}"
-      - name: upload archive
-        run: bash .github/scripts/release-assets.sh upload "v${VERSION}" dist/scout4all-macos.tar.gz
+      # the bare binaries first (see the other targets)
+      - name: upload the assets
+        if: ${{ !inputs.dry_run }}
+        run: |
+          bash .github/scripts/release-assets.sh upload "v${VERSION}" \
+            dist/scout4all-aarch64-apple-darwin dist/scout4all-x86_64-apple-darwin \
+            dist/scout4all-aarch64-apple-darwin.tar.gz dist/scout4all-x86_64-apple-darwin.tar.gz \
+            dist/scout4all-macos.tar.gz
 
   publish-release:
-    needs: [version, build-and-publish, macos-universal]
+    needs: [version, build-and-publish, macos]
     name: publish release
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
