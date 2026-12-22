@@ -423,7 +423,7 @@ fn row(
         efficiency_score: scored(Metric::Efficiency),
         saved_event_type: (saved.event_type != kind).then_some(saved.event_type),
         saved_evaluation: saved.eval.filter(|_| saved.eval != event.eval),
-        flags: event.flags.bits(),
+        flags: touch.row.saved.flags.bits(),
         terminal: winner.is_some(),
         score_us: rally.start.score.0,
         score_them: rally.start.score.1,

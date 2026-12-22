@@ -13,6 +13,8 @@
 //!   other side told its error without a touch (`OE`); a point without a
 //!   cause (`PW`, `PL`) is the other one's, the other way round.
 //!
+//! What a side is told goes on with its own inverted P1 (`going_on`).
+//!
 //! The other side of the same point (an ace, then the reception error)
 //! comes right after the touch ending it, with the same winner.
 use crate::{
@@ -68,6 +70,18 @@ impl Streams {
         stream.into_iter().map(|p| p.entry).collect()
     }
 
+    /// The side told what the other did.
+    fn tell(
+        self,
+        side: Side,
+        event_type: EventTypeEnum,
+        timestamp: DateTime<Utc>,
+        source: usize,
+    ) -> Self {
+        let flags = going_on(self.of(side).last().map(|p| &p.entry));
+        self.push(side, told(event_type, timestamp, flags), source)
+    }
+
     fn push(mut self, side: Side, entry: EventEntry, source: usize) -> Self {
         let projected = Projected { entry, source };
         match side {
@@ -103,9 +117,34 @@ fn winner(side: Side, entry: &EventEntry) -> Option<Side> {
         .map(|team| Side::of(side, team))
 }
 
+/// The flags of an event a side is told, after `last` in its stream: the
+/// inverted P1 is a state, going on until the side changes it, as while
+/// scouting; the others are of one touch. Canonical at the start of a set.
+fn going_on(last: Option<&EventEntry>) -> EventFlags {
+    EventFlags::default().with_inverted_p1(last.is_some_and(|e| e.flags.inverted_p1()))
+}
+
+/// The stream of a side of a set of both sides sent up to v1.8.1: what it
+/// was told had no flags, so the inverted P1 was lost there. The point a
+/// side scouts itself without a touch looks the same as one it was told: it
+/// goes on with the P1 too.
+pub(crate) fn with_p1_going_on<'a>(stream: impl IntoIterator<Item = &'a mut EventEntry>) {
+    use EventTypeEnum::{F, FB, OE, OF, OS, PL, PW};
+    let mut last: Option<&EventEntry> = None;
+    for entry in stream {
+        let tellable = matches!(entry.event_type, OF | FB | OE | OS | F | PW | PL)
+            && entry.player.is_none()
+            && entry.flags == EventFlags::default();
+        if tellable {
+            entry.flags = going_on(last);
+        }
+        last = Some(entry);
+    }
+}
+
 /// An event telling the side what the other did: a team event, no player,
 /// no evaluation, the time of the touch telling it.
-fn told(event_type: EventTypeEnum, timestamp: DateTime<Utc>) -> EventEntry {
+fn told(event_type: EventTypeEnum, timestamp: DateTime<Utc>, flags: EventFlags) -> EventEntry {
     EventEntry {
         timestamp,
         event_type,
@@ -113,7 +152,7 @@ fn told(event_type: EventTypeEnum, timestamp: DateTime<Utc>) -> EventEntry {
         eval: None,
         target_player: None,
         technique: None,
-        flags: EventFlags::default(),
+        flags,
         attack: Default::default(),
     }
 }
@@ -133,7 +172,7 @@ fn told_to_the_other(ended_by: EventTypeEnum, won: bool) -> EventTypeEnum {
 fn close(streams: Streams, point: &Point) -> Streams {
     let side = point.told_by.other();
     let event_type = told_to_the_other(point.event_type, side == point.winner);
-    streams.push(side, told(event_type, point.timestamp), point.source)
+    streams.tell(side, event_type, point.timestamp, point.source)
 }
 
 /// The touch, in a rally being played.
@@ -151,19 +190,11 @@ fn play(streams: Streams, source: usize, side: Side, entry: &EventEntry) -> (Str
             }),
         ),
         (None, EventTypeEnum::FB) => (
-            streams.push(
-                side.other(),
-                told(EventTypeEnum::OF, entry.timestamp),
-                source,
-            ),
+            streams.tell(side.other(), EventTypeEnum::OF, entry.timestamp, source),
             State::Playing,
         ),
         (None, EventTypeEnum::OF) => (
-            streams.push(
-                side.other(),
-                told(EventTypeEnum::FB, entry.timestamp),
-                source,
-            ),
+            streams.tell(side.other(), EventTypeEnum::FB, entry.timestamp, source),
             State::Playing,
         ),
         (None, _) => (streams, State::Playing),

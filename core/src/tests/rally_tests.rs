@@ -6,11 +6,11 @@ mod tests {
     use crate::domain::Side;
     use crate::rally::{
         Incoherence, Places, Streams, admits, answer_evals, answers, interleave, paired, project,
-        replay,
+        replay, with_p1_going_on,
     };
     use crate::shapes::{
         enums::{EvalEnum, EventTypeEnum, LineupRulesEnum, PhaseEnum, TeamSideEnum},
-        flags::EventFlags,
+        flags::{EventFlags, ReceptionSchemeEnum},
         set::SetEntry,
         snapshot::{EventEntry, Snapshot},
     };
@@ -235,6 +235,66 @@ mod tests {
             assert_eq!(stream(&streams, side), vec![(event, None, 0)]);
             assert_eq!(stream(&streams, side.other()), vec![(told, None, 0)]);
         }
+    }
+
+    /// What a side is told goes on with its own P1, and with nothing else
+    /// of its last touch; sent without it (up to v1.8.1), it's read back.
+    #[test]
+    fn what_a_side_is_told_goes_on_with_its_p1() {
+        let inverted = |(side, mut entry): (Side, EventEntry)| {
+            entry.flags = entry
+                .flags
+                .with_inverted_p1(true)
+                .with_reception(ReceptionSchemeEnum::Four);
+            (side, entry)
+        };
+        let streams = project(&[
+            // the first of the set: nothing to go on with
+            touch(Side::B, S, Some(Error), 0),
+            touch(Side::A, S, Some(Error), 1),
+            touch(Side::B, S, Some(Positive), 2),
+            inverted(touch(Side::A, P, Some(Negative), 3)),
+            touch(Side::B, FB, None, 4),
+            touch(Side::B, A, Some(Perfect), 5),
+            // no touch of A
+            touch(Side::B, S, Some(Error), 6),
+            touch(Side::A, S, Some(Perfect), 7),
+            touch(Side::B, S, Some(Error), 8),
+        ]);
+        let told = |side| -> Vec<(EventTypeEnum, bool)> {
+            let events = streams.of(side).iter().map(|p| &p.entry);
+            events
+                .map(|e| (e.event_type, e.flags.inverted_p1()))
+                .collect()
+        };
+        assert_eq!(
+            told(Side::A),
+            [
+                (OE, false),
+                (S, false),
+                (P, true),
+                (OF, true),
+                (OS, true),
+                (OE, true),
+                (S, false),
+                (OE, false)
+            ]
+        );
+        assert!(told(Side::B).iter().all(|(_, inverted)| !inverted));
+        let of = &streams.a[3].entry;
+        assert_eq!(of.flags, EventFlags::default().with_inverted_p1(true));
+        // as it was sent, without the flags of what it was told
+        let whole = streams.clone().entries(Side::A);
+        let mut sent = whole.clone();
+        for entry in sent
+            .iter_mut()
+            .filter(|e| matches!(e.event_type, OF | OS | OE))
+        {
+            entry.flags = EventFlags::default();
+        }
+        assert_ne!(sent, whole);
+        with_p1_going_on(&mut sent);
+        assert_eq!(sent, whole);
     }
 
     #[test]

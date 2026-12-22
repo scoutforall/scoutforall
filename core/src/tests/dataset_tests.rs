@@ -457,37 +457,70 @@ mod tests {
         );
     }
 
+    /// The files of a set of both sides from those of each: B's, written as
+    /// if it served first, with the other team serving.
+    fn on_both_sides(
+        a: Vec<(String, Vec<u8>)>,
+        b: Vec<(String, Vec<u8>)>,
+    ) -> Vec<(String, Vec<u8>)> {
+        let with = |content: &[u8], key: &str, value: &str| {
+            let mut told: serde_json::Value = serde_json::from_slice(content).unwrap();
+            told[key] = json!(value);
+            told.to_string().into_bytes()
+        };
+        a.into_iter()
+            .map(|(name, content)| match name.as_str() {
+                "match.json" => (name, with(&content, "scouting", "both")),
+                _ => (name, content),
+            })
+            .chain(b.into_iter().filter_map(|(name, content)| {
+                let name = name.strip_prefix("set_1_")?;
+                let content = match name {
+                    "descriptor.json" => with(&content, "serving_team", "Them"),
+                    _ => content,
+                };
+                Some((format!("set_1_b_{name}"), content))
+            }))
+            .collect()
+    }
+
+    /// What a side was told, sent without flags up to v1.8.1, goes on with
+    /// its inverted P1; scouted on one side, the point is as saved.
+    #[test]
+    fn the_inverted_p1_goes_on_to_the_end_of_the_rally() {
+        let a = || {
+            let mut files = Team::new().files(&["S=", "P+", "A-", "PL", "OE"]);
+            let (_, csv) = files.last_mut().unwrap();
+            let text = String::from_utf8(csv.clone()).unwrap();
+            let rows = text.lines().enumerate().map(|(i, row)| match i {
+                1 | 2 => format!("{}1\n", row),
+                _ => format!("{row}\n"),
+            });
+            *csv = rows.collect::<String>().into_bytes();
+            files
+        };
+        let p1 = |dataset: &Dataset, table: &str| -> Vec<String> {
+            let rows = rows(dataset, table).into_iter();
+            rows.filter(|r| r["side"] == "a")
+                .map(|r| r["inverted_p1"].clone())
+                .collect()
+        };
+        let b = Team::new().files(&["OE", "PW", "F"]);
+        let both = dataset_of(on_both_sides(a(), b));
+        assert!(both.report.archives[0].unpaired_sets.is_empty());
+        assert_eq!(p1(&both, TOUCHES), ["", "true", "true", "true", "true"]);
+        assert_eq!(p1(&both, RALLIES), ["", "true", "true"]);
+        let one = dataset_of(a());
+        assert_eq!(p1(&one, TOUCHES), ["", "true", "true", "false", "false"]);
+    }
+
     /// The two sides of the same rallies, each the opponent of the other;
     /// a set they don't tell the same way has none.
     #[test]
     fn the_sides_are_paired_only_when_they_agree() {
         let extracted = |b: &[&str]| {
-            let (us, them) = (Team::new(), Team::new());
-            let files = us.files(&["S#", "S-", "OS", "OE"]).into_iter();
-            let files = files
-                .map(|(name, content)| match name.as_str() {
-                    "match.json" => {
-                        let mut m: serde_json::Value = serde_json::from_slice(&content).unwrap();
-                        m["scouting"] = json!("both");
-                        (name, m.to_string().into_bytes())
-                    }
-                    _ => (name, content),
-                })
-                .chain(them.files(b).into_iter().filter_map(|(name, content)| {
-                    let name = name.strip_prefix("set_1_")?;
-                    let content = match name {
-                        "descriptor.json" => {
-                            let mut lineup: serde_json::Value =
-                                serde_json::from_slice(&content).unwrap();
-                            lineup["serving_team"] = json!("Them");
-                            lineup.to_string().into_bytes()
-                        }
-                        _ => content,
-                    };
-                    Some((format!("set_1_b_{name}"), content))
-                }))
-                .collect();
-            dataset_of(files)
+            let a = Team::new().files(&["S#", "S-", "OS", "OE"]);
+            dataset_of(on_both_sides(a, Team::new().files(b)))
         };
         let opponents = |dataset: &Dataset, side: &str| -> Vec<String> {
             let rows = rows(dataset, RALLIES).into_iter();

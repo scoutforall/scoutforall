@@ -11,6 +11,10 @@
 //! later writes (side B, the neutral ground, the details of the attacks)
 //! leaves v1 out.
 //!
+//! With both sides scouted, what a side was told by the other one is read
+//! with the P1 going on (`rally::with_p1_going_on`): the archives up to
+//! v1.8.1 lost it there.
+//!
 //! What says whether a match is worth reading (complete, a duplicate, the
 //! same points on both sides) is for who prepares the archives.
 
@@ -18,6 +22,7 @@ use crate::{
     analytics::upload::{MatchMetadata, UploadScouting},
     constants::MATCH_DESCRIPTOR_FILE_NAME,
     domain::{Side, rules::translate_rows},
+    rally::with_p1_going_on,
     set_files::{UploadFile, event_rows, read_lineup, upload_file, upload_names, whole_rows},
     shapes::{
         enums::{LineupRulesEnum, ScoutingRulesEnum},
@@ -209,6 +214,7 @@ pub fn read_uploaded(archive: &[u8]) -> Result<UploadedMatch, Vec<ArchiveIssue>>
     let metadata = metadata(&files).map_err(|e| vec![e])?;
     let (sets, detailed) = saved_sets(&files, &metadata).map_err(|e| vec![e])?;
     let subs = metadata.max_substitutions;
+    let both = metadata.scouting == Some(UploadScouting::Both);
     let (rules, sets) = match metadata.scouting_rules {
         Some(rules) => (
             FoundRules {
@@ -222,10 +228,17 @@ pub fn read_uploaded(archive: &[u8]) -> Result<UploadedMatch, Vec<ArchiveIssue>>
             deduced(&sets, subs, since_v1_1)?
         }
     };
-    let (a, b): (Vec<_>, Vec<_>) = sets.into_iter().partition(|(side, _)| *side == Side::A);
+    // the P1 changes nothing of what replays
+    let sets = sets.into_iter().map(|(side, mut set)| {
+        if both {
+            with_p1_going_on(set.rows.iter_mut().filter_map(|r| r.told.as_mut()));
+        }
+        (side, set)
+    });
+    let (a, b): (Vec<_>, Vec<_>) = sets.partition(|(side, _)| *side == Side::A);
     let of_side = |sets: Vec<(Side, UploadedSet)>| sets.into_iter().map(|(_, set)| set).collect();
     Ok(UploadedMatch {
-        b: (metadata.scouting == Some(UploadScouting::Both)).then(|| of_side(b)),
+        b: both.then(|| of_side(b)),
         a: of_side(a),
         rules,
         metadata,
