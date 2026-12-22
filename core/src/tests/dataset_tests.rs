@@ -317,6 +317,34 @@ mod tests {
         assert_eq!(told(&ten[2], columns), "6 zone {\"6\":1.0} 9 4");
     }
 
+    /// Three receiving and the canonical P1 are saved also by who tells
+    /// nothing: the rally says so, and only where they apply.
+    #[test]
+    fn a_rally_tells_its_defaults() {
+        let team = Team::new();
+        let status = |flags: u16| -> Vec<String> {
+            let mut files = team.files(&["S=", "OS"]);
+            let csv = files.iter_mut().find(|(n, _)| n.ends_with("events.csv"));
+            let (_, csv) = csv.unwrap();
+            *csv = format!("{},,\n{},,{flags}\n", team.row("S="), team.row("OS")).into_bytes();
+            rows(&dataset_of(files), RALLIES)
+                .iter()
+                .map(|r| told(r, "reception_scheme inverted_p1 field_status"))
+                .collect()
+        };
+        let default = r#"{"inverted_p1":"default","reception_scheme":"default"}"#;
+        assert_eq!(
+            status(0),
+            ["none none none".to_string(), format!("3 false {default}")]
+        );
+        // inverted, with four receiving
+        assert_eq!(status(0b011)[1], "4 true none");
+        assert_eq!(
+            status(0b111)[1],
+            r#"none true {"reception_scheme":"unknown_code"}"#
+        );
+    }
+
     /// A rally cut by the end of the file is in no table, and it's told.
     #[test]
     fn a_rally_not_finished_is_told() {

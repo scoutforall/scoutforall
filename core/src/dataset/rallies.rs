@@ -1,6 +1,6 @@
 //! `rallies.csv`: a row for each rally finished, as its side scouted it.
 
-use super::{phase_code, replay::Rally, side_code};
+use super::{fields::FieldStatus, phase_code, replay::Rally, side_code};
 use crate::{
     domain::Side,
     shapes::{
@@ -44,7 +44,7 @@ pub struct RallyRow {
     pub setter_front_row: bool,
     // known once the rally is played
     pub reception_evaluation: Option<EvalEnum>,
-    /// how many received; 3 also when the scout told nothing
+    /// how many received; 3 also when the scout told nothing: `default`
     pub reception_scheme: Option<u8>,
     /// only in rotation 1 in side out
     pub inverted_p1: Option<bool>,
@@ -65,11 +65,13 @@ pub struct RallyRow {
     pub point_attribution: &'static str,
     pub score_us_after: u8,
     pub score_them_after: u8,
+    /// what the cells can't tell alone (`super::fields`)
+    pub field_status: Option<String>,
 }
 
 impl RallyRow {
     /// The columns, in the order of the fields.
-    pub const COLUMNS: [&str; 34] = [
+    pub const COLUMNS: [&str; 35] = [
         "archive",
         "side",
         "set",
@@ -104,6 +106,7 @@ impl RallyRow {
         "point_attribution",
         "score_us_after",
         "score_them_after",
+        "field_status",
     ];
 }
 
@@ -133,6 +136,7 @@ pub(super) fn row(archive: &str, side: Side, rally: &Rally) -> Option<RallyRow> 
         .iter()
         .filter(|t| t.event.event_type.requires_evaluation() && t.event.eval.is_some())
         .count();
+    let mut status = FieldStatus::default();
     Some(RallyRow {
         archive: archive.to_string(),
         side: side_code(side),
@@ -153,10 +157,8 @@ pub(super) fn row(archive: &str, side: Side, rally: &Rally) -> Option<RallyRow> 
         rotation: start.rotation,
         setter_front_row: start.setter_front_row(),
         reception_evaluation: situation.and_then(|s| s.reception),
-        reception_scheme: situation
-            .and_then(|s| s.scheme)
-            .map(|scheme| scheme.players()),
-        inverted_p1: situation.and_then(|s| s.inverted_p1),
+        reception_scheme: status.reception_scheme(&rally.touches),
+        inverted_p1: status.inverted_p1(&rally.touches),
         recorded_playing_events: rally.touches.len(),
         evaluated_fundamentals: evaluated,
         recorded_attacks: rally.attacks_before(rally.touches.len()),
@@ -170,5 +172,6 @@ pub(super) fn row(archive: &str, side: Side, rally: &Rally) -> Option<RallyRow> 
         point_attribution: attribution(event, rally.winner),
         score_us_after: rally.score_after.0,
         score_them_after: rally.score_after.1,
+        field_status: status.cell(),
     })
 }
