@@ -1,6 +1,6 @@
 use crate::{
     analytics::queue_manager::QueueManager,
-    domain::Side,
+    domain::{Competition, CompetitionFormat, Side, Stage, first_year},
     errors::{AppError, IOError},
     logging::logger::{log_error, log_info},
     providers::{queue_reader::QueueReader, queue_writer::QueueWriter},
@@ -107,6 +107,39 @@ pub struct MatchMetadata {
     /// v1.0.0, v4 from v1.1.0 to v1.7.0
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scouting_rules: Option<ScoutingRulesEnum>,
+    #[serde(flatten)]
+    pub context: MatchContext,
+}
+
+/// What a match is played for, since v1.9: missing in the archives before,
+/// each on its own when the user didn't tell it. Never the name of the
+/// competition, nor any text as typed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchContext {
+    /// always written, also when false: missing is not told
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friendly: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub competition_format: Option<CompetitionFormat>,
+    /// the first year of its season (2026 for `2026/2027`), missing when
+    /// what's typed has none. `year` is the one of the team
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub competition_season: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub competition_stage: Option<Stage>,
+}
+
+impl MatchContext {
+    pub fn new(friendly: bool, competition: Option<&Competition>, stage: Option<Stage>) -> Self {
+        MatchContext {
+            friendly: Some(friendly),
+            competition_format: competition.map(|c| c.format),
+            competition_season: competition
+                .and_then(|c| c.season.as_deref())
+                .and_then(first_year),
+            competition_stage: stage,
+        }
+    }
 }
 
 /// Who is in an archive: only A, or both teams.
@@ -229,6 +262,8 @@ pub struct ToUpload {
     pub set_files: Vec<(String, Vec<u8>)>,
     /// played on neutral ground
     pub neutral: bool,
+    /// the competition, its stage, a friendly
+    pub context: MatchContext,
     /// team B, when both teams were scouted
     pub side_b: Option<SideB>,
 }
@@ -281,16 +316,17 @@ pub(crate) fn match_archive(
     set_files: Vec<(String, Vec<u8>)>,
     keys: Option<MatchKeys>,
 ) -> Result<Vec<u8>, AppError> {
-    match_archive_of(m, set_files, keys, false, None)
+    match_archive_of(m, set_files, keys, false, MatchContext::default(), None)
 }
 
-/// The archive of an upload, with the neutral ground and team B when both
-/// were scouted.
+/// The archive of an upload, with the neutral ground, what the match is
+/// played for and team B when both were scouted.
 pub(crate) fn match_archive_of(
     m: &MatchEntry,
     set_files: Vec<(String, Vec<u8>)>,
     keys: Option<MatchKeys>,
     neutral: bool,
+    context: MatchContext,
     side_b: Option<SideB>,
 ) -> Result<Vec<u8>, AppError> {
     let metadata = MatchMetadata {
@@ -309,6 +345,7 @@ pub(crate) fn match_archive_of(
         team_id_b: side_b.as_ref().map(|b| b.team_id),
         // the sets are read translated (`domain::rules`)
         scouting_rules: Some(ScoutingRulesEnum::CURRENT),
+        context,
     };
     let metadata_json = to_string_pretty(&metadata).map_err(|e| AppError::IO(IOError::from(e)))?;
     let files: Vec<(String, Vec<u8>)> =
@@ -456,6 +493,6 @@ pub async fn upload_next<QR: QueueReader + Send + Sync, QW: QueueWriter + Send +
 // process a single upload
 pub(crate) async fn process_single_upload(m: ToUpload, upload_url: &str) -> Result<(), AppError> {
     let (signed_url, keys) = get_signed_url(&m.entry, m.neutral, &m.file_id, upload_url).await?;
-    let archive = match_archive_of(&m.entry, m.set_files, keys, m.neutral, m.side_b)?;
+    let archive = match_archive_of(&m.entry, m.set_files, keys, m.neutral, m.context, m.side_b)?;
     upload_to_signed_url(&signed_url, archive).await
 }

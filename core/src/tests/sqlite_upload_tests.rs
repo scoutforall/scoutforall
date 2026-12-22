@@ -12,10 +12,12 @@ mod tests {
             queue::{PendingUpload, UploadQueue},
             queue_manager::QueueManager,
             upload::{
-                ToUpload, UploadSource, UploadStep, keys_request, match_archive_of, upload_next,
+                MatchContext, ToUpload, UploadSource, UploadStep, keys_request, match_archive_of,
+                upload_next,
             },
         },
         constants::DEFAULT_MAX_SUBSTITUTIONS,
+        domain::{CompetitionFormat, Stage, sql::DbText},
         errors::AppError,
         legacy::{
             folder::{read_folder, read_match, read_team},
@@ -168,6 +170,7 @@ mod tests {
                 set_files,
                 entry,
                 neutral: false,
+                context: MatchContext::new(false, None, None),
                 side_b: None,
             })
         }
@@ -235,6 +238,7 @@ mod tests {
             upload.set_files.clone(),
             None,
             upload.neutral,
+            upload.context,
             upload.side_b.clone(),
         )
         .unwrap();
@@ -650,6 +654,69 @@ mod tests {
             let text = String::from_utf8_lossy(data);
             !text.contains("secret") && !text.contains("+393330000000")
         }));
+    }
+
+    fn match_json(files: &[(String, Vec<u8>)]) -> serde_json::Value {
+        let (_, data) = files.iter().find(|(n, _)| n == "match.json").unwrap();
+        serde_json::from_slice(data).unwrap()
+    }
+
+    /// What the match is played for goes by codes: the first year of the
+    /// season, never the name nor what's typed. A match without a
+    /// competition tells only that it's no friendly.
+    #[tokio::test]
+    async fn the_competition_goes_without_its_name() {
+        let db = migrated_v018().await;
+        let team = id(TEAM);
+        let m = in_database(&db).await[0].1.clone();
+        let source = SqliteUploads::new(db.clone(), en());
+        let before = match_json(&archive(&source.read(&team, &m).await.unwrap()));
+        assert_eq!(before["friendly"], false);
+        for missing in [
+            "competition_format",
+            "competition_season",
+            "competition_stage",
+        ] {
+            assert_eq!(before.get(missing), None, "{missing}");
+        }
+        execute(
+            &db,
+            &format!(
+                "INSERT INTO competitions (id, name, format, season)
+                     VALUES ('cccccccc-0000-4000-8000-000000000001', 'secret cup', 'cup',
+                             'secret 2026/2027');
+                 UPDATE matches SET competition_id = 'cccccccc-0000-4000-8000-000000000001',
+                     stage = 'final_round', round = 'secret round', friendly = 1
+                     WHERE id = '{m}';"
+            ),
+        );
+        let files = archive(&source.read(&team, &m).await.unwrap());
+        let told = match_json(&files);
+        assert_eq!(told["friendly"], true);
+        assert_eq!(told["competition_format"], "cup");
+        assert_eq!(told["competition_season"], 2026);
+        assert_eq!(told["competition_stage"], "final_round");
+        assert!(
+            files
+                .iter()
+                .all(|(_, data)| !String::from_utf8_lossy(data).contains("secret"))
+        );
+        // a season with no year
+        execute(&db, "UPDATE competitions SET season = 'secret'");
+        let told = match_json(&archive(&source.read(&team, &m).await.unwrap()));
+        assert_eq!(told.get("competition_season"), None);
+        assert_eq!(told["competition_format"], "cup");
+    }
+
+    /// The codes of the archives are the words of the database.
+    #[test]
+    fn the_codes_of_the_competition_are_those_of_the_database() {
+        for format in CompetitionFormat::ALL {
+            assert_eq!(serde_json::to_value(format).unwrap(), format.db_text());
+        }
+        for stage in Stage::ALL {
+            assert_eq!(serde_json::to_value(stage).unwrap(), stage.db_text());
+        }
     }
 
     /// Team B scouted too (`"both"`), and a neutral venue: A's files are

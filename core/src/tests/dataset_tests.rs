@@ -4,7 +4,9 @@
 #[cfg(test)]
 mod tests {
     use crate::{
-        analytics::upload::{SideB, match_archive_of, written_set_files, written_set_files_of_b},
+        analytics::upload::{
+            MatchContext, SideB, match_archive_of, written_set_files, written_set_files_of_b,
+        },
         dataset::{
             Dataset, LINEUPS, LineupRow, RALLIES, RallyRow, Source, Status, TOUCHES, TouchRow,
             extract,
@@ -127,7 +129,15 @@ mod tests {
             set_files: written_set_files_of_b(&m).unwrap(),
         };
         let files = written_set_files(&m).unwrap();
-        let content = match_archive_of(&m, files, None, false, Some(side_b)).unwrap();
+        let content = match_archive_of(
+            &m,
+            files,
+            None,
+            false,
+            MatchContext::default(),
+            Some(side_b),
+        )
+        .unwrap();
         let sources = [
             Source {
                 name: "bad".into(),

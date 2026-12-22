@@ -6,7 +6,7 @@ use crate::ids::NewId;
 use crate::{
     analytics::finished::FinishedMatches,
     constants::{DEFAULT_MAX_SUBSTITUTIONS, LEGACY_MAX_SUBSTITUTIONS},
-    domain::{CompetitionFormat, Stage},
+    domain::{CompetitionFormat, Stage, first_year},
     domain::{ScoutingMode, Side as DomainSide},
     dvw::{
         both::{BothSet, translate_both},
@@ -154,15 +154,6 @@ pub fn team_name(file: &DvwFile, side: Side) -> String {
         Some((last, rest)) if !rest.is_empty() && Some(*last) == year.as_deref() => rest.join(" "),
         _ => name.join(" "),
     }
-}
-
-// a run of four digits that is a plausible year
-fn first_year(season: &str) -> Option<u16> {
-    season
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|digits| digits.len() == 4)
-        .filter_map(|digits| digits.parse::<u16>().ok())
-        .find(|year| (1950..=2200).contains(year))
 }
 
 fn year_of(date: NaiveDate) -> u16 {

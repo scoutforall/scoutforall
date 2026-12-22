@@ -4,12 +4,15 @@
 //! (`"both"`), the sets of B in files of their own: random ids, no names.
 
 use crate::{
-    analytics::upload::{SideB, ToUpload, UploadSource, written_set_files, written_set_files_of_b},
+    analytics::upload::{
+        MatchContext, SideB, ToUpload, UploadSource, written_set_files, written_set_files_of_b,
+    },
     domain::{Home, ScoutingMode, TeamRef, sql::Sql},
     errors::AppError,
     localization::Language,
     providers::sqlite::{
         Database,
+        competitions::competition_row,
         matches::{match_uuid, replayed},
         rows::match_rows,
         sets::numbered,
@@ -42,30 +45,39 @@ impl UploadSource for SqliteUploads {
             let (entry, _) = replayed(tx, &team, match_id, &self.language)?;
             let file_id = legacy_id(tx, match_uuid(match_id)?, team_id)?
                 .unwrap_or_else(|| match_id.to_string());
-            let (neutral, side_b) = side_b_of(tx, &team, match_id, &self.language)?;
+            let (neutral, context, side_b) = details_of(tx, &team, match_id, &self.language)?;
             Ok(ToUpload {
                 set_files: written_set_files(&entry)?,
                 file_id,
                 entry,
                 neutral,
+                context,
                 side_b,
             })
         })
     }
 }
 
-/// Whether the match was played on neutral ground, and team B's sets when
-/// both teams were scouted.
-fn side_b_of(
+/// Whether the match was played on neutral ground, what it's played for
+/// (its competition also when removed since), and team B's sets when both
+/// teams were scouted.
+fn details_of(
     tx: &Transaction,
     team: &TeamEntry,
     match_id: &str,
     language: &Language,
-) -> Result<(bool, Option<SideB>), AppError> {
+) -> Result<(bool, MatchContext, Option<SideB>), AppError> {
     let Some(rows) = match_rows(tx, match_uuid(match_id)?)? else {
-        return Ok((false, None));
+        return Ok((false, MatchContext::default(), None));
     };
     let neutral = rows.row.home == Home::Neutral;
+    let competition = rows
+        .row
+        .competition_id
+        .map(|id| competition_row(tx, id))
+        .transpose()?
+        .flatten();
+    let context = MatchContext::new(rows.row.friendly, competition.as_ref(), rows.row.stage);
     let side_b = match (rows.row.scouting, &rows.row.team_b) {
         (ScoutingMode::Both, TeamRef::Team(b)) => {
             let team_b = read_team(tx, b)?;
@@ -85,7 +97,7 @@ fn side_b_of(
         }
         _ => None,
     };
-    Ok((neutral, side_b))
+    Ok((neutral, context, side_b))
 }
 
 /// Where the match was before the database, when it was in a folder of
