@@ -5,7 +5,8 @@ mod tests {
     use crate::constants::DEFAULT_MAX_SUBSTITUTIONS;
     use crate::domain::Side;
     use crate::rally::{
-        Incoherence, Streams, admits, answer_evals, answers, paired, project, replay,
+        Incoherence, Places, Streams, admits, answer_evals, answers, interleave, paired, project,
+        replay,
     };
     use crate::shapes::{
         enums::{EvalEnum, EventTypeEnum, LineupRulesEnum, PhaseEnum, TeamSideEnum},
@@ -13,7 +14,7 @@ mod tests {
         set::SetEntry,
         snapshot::{EventEntry, Snapshot},
     };
-    use crate::tests::ids::new_id;
+    use crate::tests::{ids::new_id, rally_fuzz_tests::tests::play_set};
     use EvalEnum::*;
     use EventTypeEnum::*;
     use chrono::{DateTime, TimeZone, Utc};
@@ -972,5 +973,113 @@ mod tests {
                 (B, Some(Positive)),
             ]
         );
+    }
+
+    /// The places of the rally of these touches, from its two streams.
+    fn places(touches: &[(Side, EventEntry)]) -> Option<Places> {
+        let streams = project(touches);
+        let serving = touches[0].0;
+        let (a, b) = (streams.clone(), streams);
+        interleave(serving, &a.entries(Side::A), &b.entries(Side::B))
+    }
+
+    /// The places the projection tells: the ones of its sources.
+    fn sources(touches: &[(Side, EventEntry)]) -> Places {
+        let streams = project(touches);
+        let of = |side| streams.of(side).iter().map(|p| p.source + 1).collect();
+        Places {
+            a: of(Side::A),
+            b: of(Side::B),
+        }
+    }
+
+    /// Whole sets of random touches (`rally_fuzz_tests`), each rally cut in
+    /// the streams of its sides and put back in order: an order found is
+    /// the one played. The touches left untold can leave more than one.
+    #[test]
+    fn a_rally_is_put_back_in_order_from_its_streams() {
+        let (mut found, mut all) = (0, 0);
+        for seed in 0..60 {
+            let touches: Vec<(Side, EventEntry)> = play_set(seed)
+                .1
+                .into_iter()
+                .filter(|(_, e)| !e.event_type.changes_lineup())
+                .collect();
+            // a rally starts with the serve, or with what comes with no
+            // serve after the point is told
+            let mut rallies: Vec<Vec<(Side, EventEntry)>> = vec![];
+            for touch in touches {
+                match rallies.last_mut() {
+                    Some(rally) if touch.1.event_type != S => rally.push(touch),
+                    _ => rallies.push(vec![touch]),
+                }
+            }
+            for rally in rallies {
+                let points = |side| {
+                    let streams = project(&rally);
+                    let ended = streams.entries(side).into_iter();
+                    ended
+                        .filter(|e| e.event_type.rally_winner(e.eval).is_some())
+                        .count()
+                };
+                // one with a fault before the next serve is two: not cut
+                if rally[0].1.event_type != S || points(Side::A) != 1 {
+                    continue;
+                }
+                all += 1;
+                if let Some(order) = places(&rally) {
+                    assert_eq!(order, sources(&rally), "seed {seed}: {rally:?}");
+                    found += 1;
+                }
+            }
+        }
+        assert!(all > 1500, "{all}");
+        assert!(found * 100 > all * 90, "{found} of {all}");
+    }
+
+    #[test]
+    fn the_same_thing_told_by_both_sides_has_one_place() {
+        let of = |touches: &[(Side, EventEntry)]| {
+            let order = places(touches).unwrap();
+            assert_eq!(order, sources(touches));
+            (order.a, order.b)
+        };
+        // the freeball sent and received, our point and theirs
+        let rally = [
+            touch(Side::A, S, Some(Negative), 1),
+            touch(Side::B, P, Some(Perfect), 2),
+            touch(Side::B, FB, None, 3),
+            touch(Side::A, D, Some(Perfect), 4),
+            touch(Side::A, A, Some(Perfect), 5),
+        ];
+        assert_eq!(of(&rally), (vec![1, 3, 4, 5], vec![2, 3, 5]));
+        // the ace and the reception error are two touches
+        let ace = [
+            touch(Side::A, S, Some(Perfect), 1),
+            touch(Side::B, P, Some(Error), 2),
+        ];
+        assert_eq!(of(&ace), (vec![1], vec![2]));
+        // a point without a cause, one nobody has a touch for
+        assert_eq!(of(&[touch(Side::B, PL, None, 1)]), (vec![1], vec![1]));
+        assert_eq!(
+            of(&[
+                touch(Side::A, S, Some(Negative), 1),
+                touch(Side::A, OS, None, 2)
+            ]),
+            (vec![1, 2], vec![2])
+        );
+    }
+
+    /// Two streams of different rallies, and one not finished: no order.
+    #[test]
+    fn streams_that_dont_match_have_no_order() {
+        let entries = |touches: &[(Side, EventEntry)]| -> Vec<EventEntry> {
+            touches.iter().map(|(_, e)| e.clone()).collect()
+        };
+        let serve = entries(&[touch(Side::A, S, Some(Negative), 1)]);
+        let error = entries(&[touch(Side::B, P, Some(Error), 1)]);
+        assert_eq!(interleave(Side::A, &serve, &error), None);
+        assert_eq!(interleave(Side::A, &serve, &[]), None);
+        assert_eq!(interleave(Side::A, &[], &[]), None);
     }
 }

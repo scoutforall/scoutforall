@@ -448,6 +448,23 @@ mod tests {
         assert!(agree.report.archives[0].unpaired_sets.is_empty());
         assert_eq!(opponents(&agree, "a"), ["1 1 1", "1 1 1", "1 6 2"]);
         assert_eq!(opponents(&agree, "b"), ["1 1 1", "1 1 1", "6 1 2"]);
+        // the two sequences are one: the ace is told to B, B receives the
+        // second serve and its attack is the point told to A
+        let order = |side: &str| -> Vec<String> {
+            let columns = "event_type rally_order opponent_event_index opponent_event_type opponent_evaluation";
+            let rows = rows(&agree, TOUCHES).into_iter();
+            rows.filter(|t| t["side"] == side)
+                .map(|t| told(&t, columns))
+                .collect()
+        };
+        assert_eq!(
+            order("a")[..3],
+            ["S 1 none none none", "S 1 none none none", "OS 3 1 P +"]
+        );
+        assert_eq!(
+            order("b")[..3],
+            ["OS 1 none none none", "P 2 1 S -", "A 3 1 S -"]
+        );
         // B tells another winner of the third
         let disagree = extracted(&["OS", "P+", "A#", "PW"]);
         assert_eq!(disagree.report.archives[0].unpaired_sets, [1]);

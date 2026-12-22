@@ -12,6 +12,8 @@
 //! | empty | `not_in_format` | the version saving the row didn't have it   |
 //! | empty | `unknown_code`  | a code this version doesn't know, or not    |
 //! |       |                 | of this event                               |
+//! | empty | `ambiguous`     | the two sides of the rally can't be put in  |
+//! |       |                 | one order, or can in more than one          |
 //!
 //! Only the columns of the row tell its version: `not_in_format` is sure
 //! for the technique and the flags (rows of 5 columns) and for the details
@@ -34,6 +36,7 @@ pub(super) enum FieldState {
     NotTold,
     NotInFormat,
     UnknownCode,
+    Ambiguous,
 }
 
 impl FieldState {
@@ -43,6 +46,7 @@ impl FieldState {
             FieldState::NotTold => "not_told",
             FieldState::NotInFormat => "not_in_format",
             FieldState::UnknownCode => "unknown_code",
+            FieldState::Ambiguous => "ambiguous",
         }
     }
 }

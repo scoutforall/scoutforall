@@ -2,7 +2,7 @@
 //! scouted it. The changes of the lineup have no row: they move the states.
 
 use super::{
-    fields::FieldStatus,
+    fields::{FieldState, FieldStatus},
     lineups::{place, playing_position},
     phase_code,
     replay::{Played, Players, Rally},
@@ -10,10 +10,12 @@ use super::{
 };
 use crate::{
     domain::Side,
+    rally::interleave,
     shapes::{
         court_zone::{CourtTarget, TargetKind},
-        enums::{EvalEnum, EventTypeEnum, TeamSideEnum},
+        enums::{EvalEnum, EventTypeEnum, PhaseEnum, TeamSideEnum},
         flags::BlockersEnum,
+        snapshot::EventEntry,
         stats::AttackKey,
         technique::TechniqueEnum,
     },
@@ -91,6 +93,17 @@ pub struct TouchRow {
     pub previous_event_type: Option<EventTypeEnum>,
     pub previous_evaluation: Option<EvalEnum>,
     pub recorded_attacks_before: usize,
+    // the two sides together, with both scouted (`rally::interleave`)
+    /// the place in the one sequence of the rally, from 1: the events of
+    /// the two sides telling the same thing (`FB` and `OF`, `A#` and `OS`)
+    /// have the same
+    pub rally_order: Option<usize>,
+    /// their last touch before, by its `event_index` there: the serve for a
+    /// reception, the attack for a dig. Never what they're told (`OS`,
+    /// `OE`, `OF`)
+    pub opponent_event_index: Option<usize>,
+    pub opponent_event_type: Option<EventTypeEnum>,
+    pub opponent_evaluation: Option<EvalEnum>,
     /// our reception, from it on
     pub initial_reception_eval: Option<EvalEnum>,
     pub reception_scheme: Option<u8>,
@@ -119,7 +132,7 @@ pub struct TouchRow {
 
 impl TouchRow {
     /// The columns, in the order of the fields.
-    pub const COLUMNS: [&str; 58] = [
+    pub const COLUMNS: [&str; 62] = [
         "archive",
         "side",
         "set",
@@ -163,6 +176,10 @@ impl TouchRow {
         "previous_event_type",
         "previous_evaluation",
         "recorded_attacks_before",
+        "rally_order",
+        "opponent_event_index",
+        "opponent_event_type",
+        "opponent_evaluation",
         "initial_reception_eval",
         "reception_scheme",
         "inverted_p1",
@@ -216,6 +233,49 @@ fn target_zones(target: &CourtTarget) -> String {
     Value::Object(zones).to_string()
 }
 
+/// The other side of a rally.
+struct Opponent<'a> {
+    rally: &'a Rally<'a>,
+    /// the places of our events and of theirs in the one sequence, when
+    /// there is only one
+    places: Option<(Vec<usize>, Vec<usize>)>,
+}
+
+impl<'a> Opponent<'a> {
+    fn of(ours: &Rally, theirs: &'a Rally<'a>) -> Self {
+        let events = |rally: &Rally| -> Vec<EventEntry> {
+            rally.touches.iter().map(|t| t.event.clone()).collect()
+        };
+        // which one is A is the same for the order: here we are
+        let serving = match ours.start.phase {
+            PhaseEnum::Break => Side::A,
+            PhaseEnum::SideOut => Side::B,
+        };
+        Opponent {
+            rally: theirs,
+            places: interleave(serving, &events(ours), &events(theirs)).map(|p| (p.a, p.b)),
+        }
+    }
+
+    /// The place of our event at `i`.
+    fn place(&self, i: usize) -> Option<usize> {
+        self.places.as_ref()?.0.get(i).copied()
+    }
+
+    /// Their last touch before our event at `i`, with its index from 1.
+    fn touch_before(&self, i: usize) -> Option<(usize, &EventEntry)> {
+        use EventTypeEnum::{OE, OF, OS};
+        let place = self.place(i)?;
+        let theirs = &self.places.as_ref()?.1;
+        (1..)
+            .zip(&self.rally.touches)
+            .zip(theirs)
+            .filter(|((_, t), at)| **at < place && !matches!(t.event.event_type, OS | OE | OF))
+            .last()
+            .map(|((index, t), _)| (index, t.event))
+    }
+}
+
 /// The rows of a rally.
 pub(super) fn rows(
     archive: &str,
@@ -224,8 +284,9 @@ pub(super) fn rows(
     opponent: Option<&Rally>,
     players: &Players,
 ) -> Vec<TouchRow> {
+    let opponent = opponent.map(|theirs| Opponent::of(rally, theirs));
     (0..rally.touches.len())
-        .filter_map(|i| row(archive, side, rally, opponent, players, i))
+        .filter_map(|i| row(archive, side, rally, opponent.as_ref(), players, i))
         .collect()
 }
 
@@ -234,7 +295,7 @@ fn row(
     archive: &str,
     side: Side,
     rally: &Rally,
-    opponent: Option<&Rally>,
+    opponent: Option<&Opponent>,
     players: &Players,
     i: usize,
 ) -> Option<TouchRow> {
@@ -307,6 +368,18 @@ fn row(
         call = status.told("setter_call", called, details, false);
         hit = status.told("attack_hit", how, details, false);
     }
+    let order = opponent.and_then(|o| o.place(i));
+    if opponent.is_some() && order.is_none() {
+        for field in [
+            "rally_order",
+            "opponent_event_index",
+            "opponent_event_type",
+            "opponent_evaluation",
+        ] {
+            status.add(field, FieldState::Ambiguous);
+        }
+    }
+    let theirs = opponent.and_then(|o| o.touch_before(i));
     let of_attack = |is: bool| (kind == A).then_some(is);
     let after = |of: fn(&Played) -> bool| previous.is_some_and(of);
 
@@ -332,8 +405,8 @@ fn row(
         rotation: rally.start.rotation,
         setter_front_row: rally.start.setter_front_row(),
         lineup_id: rally.lineup_id,
-        opponent_rotation: opponent.map(|r| r.start.rotation),
-        opponent_lineup_id: opponent.map(|r| r.lineup_id),
+        opponent_rotation: opponent.map(|o| o.rally.start.rotation),
+        opponent_lineup_id: opponent.map(|o| o.rally.lineup_id),
         player_ref: player.and_then(|p| players.number(&p)),
         role: player
             .and_then(|p| lineup.get_role(&p).ok())
@@ -363,6 +436,10 @@ fn row(
         previous_event_type: previous.map(|p| p.event.event_type),
         previous_evaluation: previous.and_then(|p| p.event.eval),
         recorded_attacks_before: rally.attacks_before(i),
+        rally_order: order,
+        opponent_event_index: theirs.map(|(index, _)| index),
+        opponent_event_type: theirs.map(|(_, e)| e.event_type),
+        opponent_evaluation: theirs.and_then(|(_, e)| e.eval),
         initial_reception_eval: key.and_then(|k| k.situation.reception),
         reception_scheme: status.reception_scheme(up_to),
         inverted_p1: status.inverted_p1(up_to),

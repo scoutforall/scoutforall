@@ -25,6 +25,7 @@ use crate::{
     },
 };
 use chrono::{DateTime, Utc};
+use std::collections::{BTreeMap, btree_map::Entry};
 
 /// An event of the stream of a side, with the touch of the sequence it
 /// comes from: the touch itself, or the one telling it.
@@ -117,16 +118,21 @@ fn told(event_type: EventTypeEnum, timestamp: DateTime<Utc>) -> EventEntry {
     }
 }
 
-/// The point to the side not telling it yet.
-fn close(streams: Streams, point: &Point) -> Streams {
-    let side = point.told_by.other();
-    let event_type = match (side == point.winner, point.event_type) {
+/// What the side is told of a point the other side ended with this event.
+fn told_to_the_other(ended_by: EventTypeEnum, won: bool) -> EventTypeEnum {
+    match (won, ended_by) {
         (_, EventTypeEnum::PW) => EventTypeEnum::PL,
         (_, EventTypeEnum::PL) => EventTypeEnum::PW,
         (true, _) => EventTypeEnum::OE,
         (false, EventTypeEnum::OE) => EventTypeEnum::F,
         (false, _) => EventTypeEnum::OS,
-    };
+    }
+}
+
+/// The point to the side not telling it yet.
+fn close(streams: Streams, point: &Point) -> Streams {
+    let side = point.told_by.other();
+    let event_type = told_to_the_other(point.event_type, side == point.winner);
     streams.push(side, told(event_type, point.timestamp), point.source)
 }
 
@@ -409,14 +415,27 @@ pub fn admits(
     side: Side,
     entry: &EventEntry,
 ) -> bool {
-    use EventTypeEnum::*;
     let own = match side {
         Side::A => a,
         Side::B => b,
     };
-    // the last touch of the ball, and where it left it
     let touch = last_touch(touches);
-    let ball = ball_side(touches, a);
+    // the other half of the point: closed in the stream of the side
+    let other_half = touch.is_some_and(|(s, e)| {
+        *s != side && winner(*s, e).is_some() && answers(entry.event_type, e.event_type)
+    });
+    let offered = own.get_available_options().contains(&entry.event_type)
+        && entry
+            .eval
+            .is_none_or(|eval| own.available_evals(entry.event_type).contains(&eval));
+    (offered || other_half) && follows(touch, ball_side(touches, a), side, entry)
+}
+
+/// What [`admits`] asks of the two sides together, whatever the stream of
+/// the side offers: the last touch of the ball (`touch`), the side the ball
+/// is on after it (`ball`), and the touch that would come next.
+fn follows(touch: Option<&(Side, EventEntry)>, ball: Side, side: Side, entry: &EventEntry) -> bool {
+    use EventTypeEnum::*;
     let last = touch.filter(|(s, _)| *s != side);
     let after = ball_after(side, entry);
     // a serve still in play: the reception of the other side comes next
@@ -438,10 +457,6 @@ pub fn admits(
         (false, Some((_, e))) => ball == side || answers(event_type, e.event_type) && in_play,
         (false, None) => ball == side || open_roads && matches!(event_type, A | FB),
     };
-    let offered = own.get_available_options().contains(&entry.event_type)
-        && entry
-            .eval
-            .is_none_or(|eval| own.available_evals(entry.event_type).contains(&eval));
     let answered = last.filter(|(_, e)| answers(entry.event_type, e.event_type));
     let fits = |answered: &EventEntry| {
         entry.eval.is_some_and(|eval| {
@@ -451,14 +466,165 @@ pub fn admits(
     match (entry.event_type, answered) {
         (OS | OE | OF, _) => false,
         (B, _) if entry.eval == Some(EvalEnum::Over) => {
-            offered && !last.is_some_and(|(_, e)| e.event_type == A)
+            !last.is_some_and(|(_, e)| e.event_type == A)
         }
         // a block answers the other side's attack, nothing else
         (B, None) => false,
-        (F | PW | PL | R | CL | LR | LF | CS, _) => offered,
-        // the other half of the point: closed in the stream of the side
+        (F | PW | PL | R | CL | LR | LF | CS, _) => true,
+        // the other half of the point
         (_, Some((s, e))) if winner(*s, e).is_some() => fits(e),
-        (event_type, Some((_, e))) => offered && fits(e) && touch_admitted(event_type),
-        (event_type, None) => offered && touch_admitted(event_type),
+        (event_type, Some((_, e))) => fits(e) && touch_admitted(event_type),
+        (event_type, None) => touch_admitted(event_type),
     }
+}
+
+/// The place of each event of the two sides of a rally in its one sequence
+/// of touches, from 1: the events telling the same thing (their freeball
+/// and ours, our point and `OS`) have the same place.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Places {
+    pub a: Vec<usize>,
+    pub b: Vec<usize>,
+}
+
+impl Places {
+    pub fn of(&self, side: Side) -> &[usize] {
+        match side {
+            Side::A => &self.a,
+            Side::B => &self.b,
+        }
+    }
+
+    fn with(&self, side: Side, place: usize) -> Self {
+        let mut places = self.clone();
+        match side {
+            Side::A => places.a.push(place),
+            Side::B => places.b.push(place),
+        }
+        places
+    }
+}
+
+/// A way to put in order the first events of the two sides.
+struct Merged {
+    places: Places,
+    /// another way gets here too
+    ambiguous: bool,
+}
+
+/// The sequence of a rally back from its two streams, the other way round
+/// from [`project`]: for who has only them, with no times to tell the
+/// order (the statistics uploaded). `serving` is the side serving, `a` and
+/// `b` the events of the finished rally in each stream, no changes of the
+/// lineup.
+///
+/// The order is the one the touches allow (see [`admits`]): each stream
+/// keeps its own, and every touch finds the ball on its side or answers the
+/// one before. `None` when no order does, or more than one.
+pub fn interleave(serving: Side, a: &[EventEntry], b: &[EventEntry]) -> Option<Places> {
+    let stream = |side| match side {
+        Side::A => a,
+        Side::B => b,
+    };
+    // by how many events of A and of B are placed, and the side playing
+    // the last touch: all that what comes next depends on. Each step
+    // places at least one, so the ways to a place are all known when it's
+    // the first left
+    let mut open = BTreeMap::from([(
+        (0usize, 0usize, 0usize, Side::A),
+        Merged {
+            places: Places::default(),
+            ambiguous: false,
+        },
+    )]);
+    let mut whole: Option<Merged> = None;
+    while let Some(((placed, in_a, in_b, last), merged)) = open.pop_first() {
+        let at = |side| match side {
+            Side::A => in_a,
+            Side::B => in_b,
+        };
+        let next_place = merged.places.a.iter().chain(&merged.places.b).max();
+        let place = next_place.map_or(1, |p| p + 1);
+        let touch = at(last)
+            .checked_sub(1)
+            .and_then(|i| stream(last).get(i))
+            .map(|e| (last, e.clone()));
+        let ball = touch
+            .as_ref()
+            .and_then(|(s, e)| ball_after(*s, e))
+            .unwrap_or(serving);
+        for side in Side::ALL {
+            let other = side.other();
+            let Some(entry) = stream(side).get(at(side)) else {
+                continue;
+            };
+            // a point no side has a touch for: both are told it
+            let untold = matches!(entry.event_type, EventTypeEnum::OS | EventTypeEnum::OE);
+            if !untold && !follows(touch.as_ref(), ball, side, entry) {
+                continue;
+            }
+            let places = merged.places.with(side, place);
+            let answer = stream(other).get(at(other));
+            let left = |side: Side| stream(side).len() - at(side);
+            let Some(point) = winner(side, entry) else {
+                // the freeball is told to the other side at once
+                let sent = entry.event_type == EventTypeEnum::FB;
+                if sent && answer.is_none_or(|e| e.event_type != EventTypeEnum::OF) {
+                    continue;
+                }
+                let places = match sent {
+                    true => places.with(other, place),
+                    false => places,
+                };
+                let more = 1 + usize::from(sent);
+                let (in_a, in_b) = match side {
+                    Side::A => (in_a + 1, in_b + usize::from(sent)),
+                    Side::B => (in_a + usize::from(sent), in_b + 1),
+                };
+                let merged = Merged {
+                    places,
+                    ambiguous: merged.ambiguous,
+                };
+                meet(open.entry((placed + more, in_a, in_b, side)), merged);
+                continue;
+            };
+            // the end of the rally: the other side is told it, or has its
+            // own half of the point
+            let Some(answer) = answer.filter(|_| left(side) == 1 && left(other) == 1) else {
+                continue;
+            };
+            let told_as = told_to_the_other(entry.event_type, other == point);
+            let ended = (side, entry.clone());
+            let places = if answer.event_type == told_as && answer.eval.is_none() {
+                places.with(other, place)
+            } else if winner(other, answer) == Some(point)
+                && answers(answer.event_type, entry.event_type)
+                && follows(Some(&ended), other, other, answer)
+            {
+                places.with(other, place + 1)
+            } else {
+                continue;
+            };
+            whole = Some(match whole {
+                Some(found) => Merged {
+                    ambiguous: found.ambiguous || merged.ambiguous || found.places != places,
+                    places,
+                },
+                None => Merged {
+                    places,
+                    ambiguous: merged.ambiguous,
+                },
+            });
+        }
+    }
+    whole.filter(|w| !w.ambiguous).map(|w| w.places)
+}
+
+/// Another way to the same place: ambiguous unless it's the same order.
+fn meet<K: Ord>(entry: Entry<K, Merged>, way: Merged) {
+    entry
+        .and_modify(|found| {
+            found.ambiguous |= way.ambiguous || found.places != way.places;
+        })
+        .or_insert(way);
 }
