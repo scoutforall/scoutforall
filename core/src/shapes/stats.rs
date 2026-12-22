@@ -34,7 +34,7 @@ pub enum Metric {
 
 impl Metric {
     /// +1 for a good evaluation, -1 for a bad one, 0 for a neutral one.
-    fn score(&self, event_type: EventTypeEnum, eval: EvalEnum) -> i32 {
+    pub fn score(&self, event_type: EventTypeEnum, eval: EvalEnum) -> i32 {
         use EvalEnum::*;
         use EventTypeEnum::*;
         let good = match (event_type, self) {

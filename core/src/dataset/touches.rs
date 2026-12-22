@@ -1,5 +1,16 @@
 //! `touches.csv`: a row for each event of the rallies finished, as its side
 //! scouted it. The changes of the lineup have no row: they move the states.
+//!
+//! There is no table of the performance profiles (how a player or a team is
+//! doing so far, by fundamental, phase, rotation...), on purpose: a profile
+//! is a running sum of these rows, and writing it at each update, for each
+//! filter, would take from 4 to 19 times as many rows to tell nothing more,
+//! and never every filter. What only the core knows is how it scores a
+//! touch, so each row has its scores: the mean of `positive_score` or
+//! `efficiency_score` over any touches, times 100, is their positiveness or
+//! efficiency as the app shows it. Who sums them (`scoutforall-data`) has to
+//! keep to the states before the one described, or the outcome gets in its
+//! own profile.
 
 use super::{
     fields::{FieldState, FieldStatus},
@@ -16,7 +27,7 @@ use crate::{
         enums::{EvalEnum, EventTypeEnum, PhaseEnum, TeamSideEnum},
         flags::BlockersEnum,
         snapshot::EventEntry,
-        stats::AttackKey,
+        stats::{AttackKey, Metric},
         technique::TechniqueEnum,
     },
 };
@@ -40,6 +51,13 @@ pub struct TouchRow {
     pub state_after: usize,
     pub event_type: EventTypeEnum,
     pub evaluation: Option<EvalEnum>,
+    /// what the evaluation counts in the metrics of the app
+    /// (`Metric::score`): 1 or 0 for the positiveness, 1, 0 or -1 for the
+    /// efficiency; empty with no evaluation. No other place is to have
+    /// these rules: `A!` is positive but not efficient, `/` is good for the
+    /// serve and bad for the reception
+    pub positive_score: Option<i32>,
+    pub efficiency_score: Option<i32>,
     /// as saved, only when the translation of the old rules changed it
     pub saved_event_type: Option<EventTypeEnum>,
     pub saved_evaluation: Option<EvalEnum>,
@@ -132,7 +150,7 @@ pub struct TouchRow {
 
 impl TouchRow {
     /// The columns, in the order of the fields.
-    pub const COLUMNS: [&str; 62] = [
+    pub const COLUMNS: [&str; 64] = [
         "archive",
         "side",
         "set",
@@ -143,6 +161,8 @@ impl TouchRow {
         "state_after",
         "event_type",
         "evaluation",
+        "positive_score",
+        "efficiency_score",
         "saved_event_type",
         "saved_evaluation",
         "flags",
@@ -380,6 +400,10 @@ fn row(
         }
     }
     let theirs = opponent.and_then(|o| o.touch_before(i));
+    let scored = |metric: Metric| {
+        let eval = event.eval.filter(|_| kind.requires_evaluation());
+        eval.map(|eval| metric.score(kind, eval))
+    };
     let of_attack = |is: bool| (kind == A).then_some(is);
     let after = |of: fn(&Played) -> bool| previous.is_some_and(of);
 
@@ -395,6 +419,8 @@ fn row(
         state_after: touch.state_after,
         event_type: kind,
         evaluation: event.eval,
+        positive_score: scored(Metric::Positive),
+        efficiency_score: scored(Metric::Efficiency),
         saved_event_type: (saved.event_type != kind).then_some(saved.event_type),
         saved_evaluation: saved.eval.filter(|_| saved.eval != event.eval),
         flags: event.flags.bits(),

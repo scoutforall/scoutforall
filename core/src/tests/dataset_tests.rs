@@ -9,7 +9,13 @@ mod tests {
             Dataset, LINEUPS, LineupRow, RALLIES, RallyRow, Source, Status, TOUCHES, TouchRow,
             extract,
         },
-        shapes::enums::{EventTypeEnum::A, PhaseEnum},
+        shapes::{
+            enums::{
+                EventTypeEnum::{A, B, D, P, S},
+                PhaseEnum,
+            },
+            stats::{Metric, Stats, StatsFilter},
+        },
         tests::{
             ids::new_id,
             uploaded_archive_tests::tests::{Team, a_match},
@@ -17,7 +23,8 @@ mod tests {
         zipped::zip_files,
     };
     use serde_json::json;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, HashSet};
+    use uuid::Uuid;
     use zip::CompressionMethod::Stored;
 
     type Row = BTreeMap<String, String>;
@@ -189,8 +196,52 @@ mod tests {
                     firsts.count(),
                     counted.map(|(_, n)| n as usize).sum::<usize>()
                 );
+                assert_scores(&touches, &snapshot.stats);
             }
         }
+    }
+
+    /// The scores of the rows, summed by player and fundamental, are the
+    /// metrics of the app: with them there is no table of the profiles.
+    fn assert_scores(touches: &[&Row], stats: &Stats) {
+        let players: HashSet<Uuid> = stats
+            .events
+            .iter(|_| true)
+            .filter_map(|(k, _)| k.player)
+            .collect();
+        let mut scored = 0;
+        for (column, metric) in [
+            ("positive_score", Metric::Positive),
+            ("efficiency_score", Metric::Efficiency),
+        ] {
+            for event_type in [S, P, A, D, B] {
+                let mut summed: BTreeMap<&str, (i32, u32)> = BTreeMap::new();
+                let code = event_type.to_string();
+                for touch in touches.iter().filter(|t| t["event_type"] == code) {
+                    let sum = summed.entry(&touch["player_ref"]).or_default();
+                    sum.0 += touch[column].parse::<i32>().unwrap();
+                    sum.1 += 1;
+                    scored += 1;
+                }
+                // the players have a number in the rows: by their figures
+                let mut summed: Vec<(i32, u32)> = summed.into_values().collect();
+                let mut counted: Vec<(i32, u32)> = players
+                    .iter()
+                    .map(|p| {
+                        let filter = StatsFilter::new(None, None, Some(*p));
+                        stats.metric_score(event_type, metric, &filter)
+                    })
+                    .filter(|(_, total)| *total > 0)
+                    .collect();
+                summed.sort_unstable();
+                counted.sort_unstable();
+                assert_eq!(summed, counted, "{column} {event_type}");
+            }
+        }
+        assert!(scored > 0);
+        // nothing to score in the others
+        let others = touches.iter().filter(|t| t["evaluation"].is_empty());
+        assert!(others.into_iter().all(|t| t["efficiency_score"].is_empty()));
     }
 
     /// The names written with no rows are the fields of the rows.
