@@ -229,20 +229,18 @@ fn replay_side(
     stream: &[Projected],
     max_substitutions: u8,
 ) -> Result<Snapshot, Incoherence> {
-    let refused = |source: usize, reason: String| Incoherence::Refused {
-        side,
-        source,
-        reason,
-    };
     let rules = start.lineup_rules.unwrap_or(LineupRulesEnum::CURRENT);
-    let snapshot = Snapshot::with_rules(start, max_substitutions, rules)
-        .map_err(|e| refused(stream.first().map_or(0, |p| p.source), e.to_string()))?;
-    stream.iter().try_fold(snapshot, |mut snapshot, projected| {
-        snapshot
-            .add_event(&projected.entry)
-            .map(|_| snapshot)
-            .map_err(|e| refused(projected.source, e.to_string()))
-    })
+    let events = stream.iter().map(|projected| &projected.entry);
+    start
+        .replay_each(events, max_substitutions, rules, |_| ())
+        .map_err(|refused| Incoherence::Refused {
+            side,
+            // a lineup refused is told on the first event
+            source: stream
+                .get(refused.index.unwrap_or(0))
+                .map_or(0, |projected| projected.source),
+            reason: refused.error.to_string(),
+        })
 }
 
 /// The snapshots of A and B, each from its point of view: their starts

@@ -230,17 +230,12 @@ fn replay(
     let mut before = Stats::new();
     for set in sets {
         let rules = set.find_lineup_rules(max_substitutions)?;
-        let mut snapshot = Snapshot::with_rules(set, max_substitutions, rules)?;
-        for event in &set.events {
-            let rallies = snapshot.points.len();
-            snapshot.add_event(event)?;
-            each(
-                set.set_number,
-                &snapshot,
-                &before,
-                snapshot.points.len() > rallies,
-            );
-        }
+        let mut rallies = 0;
+        let snapshot = set.replay_each(&set.events, max_substitutions, rules, |snapshot| {
+            let ended = snapshot.points.len() > rallies;
+            rallies = snapshot.points.len();
+            each(set.set_number, snapshot, &before, ended);
+        })?;
         before.merge(&snapshot.stats);
     }
     Ok(())
