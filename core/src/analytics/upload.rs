@@ -9,7 +9,7 @@ use crate::{
     shapes::{
         country::CountryCode,
         enums::{GenderEnum, ScoutingRulesEnum, TeamClassificationEnum},
-        r#match::{MatchEntry, MatchSource},
+        r#match::{MatchEntry, MatchSource, legacy_max_substitutions},
     },
     util::config_var,
     zipped::zip_files,
@@ -82,8 +82,11 @@ pub struct MatchMetadata {
     /// missing for the teams without one
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<CountryCode>,
+    /// since v0.3
+    #[serde(default = "legacy_max_substitutions")]
     pub max_substitutions: u8,
-    /// since v0.12
+    /// since v0.12: before, only what was scouted here
+    #[serde(default)]
     pub source: MatchSource,
     /// since v0.12, when the API gave them
     #[serde(default, flatten, skip_serializing_if = "Option::is_none")]

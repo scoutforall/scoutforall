@@ -32,6 +32,16 @@ pub(crate) fn zip_files(
     zip.finish().map(Cursor::into_inner).map_err(zip_error)
 }
 
+/// The files of a zip from who knows where, by name: not one with two
+/// files of the same name (`unzip` reads the last), or whose headers don't
+/// agree.
+pub(crate) fn unzip_checked(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, AppError> {
+    ZipArchive::new(Cursor::new(zip))
+        .and_then(|mut archive| archive.validate_header_consistency())
+        .map_err(zip_error)?;
+    unzip(zip)
+}
+
 /// The files of a zip, by name.
 pub(crate) fn unzip(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, AppError> {
     let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(zip_error)?;

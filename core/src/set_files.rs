@@ -5,12 +5,13 @@
 //! doesn't expect is its own.
 
 use crate::{
+    constants::MAX_SETS,
     domain::Side,
     errors::{AppError, IOError},
-    shapes::{enums::LineupRulesEnum, set::SetEntry, snapshot::EventEntry},
+    shapes::{set::SetEntry, snapshot::EventEntry},
 };
 use csv::{ReaderBuilder, WriterBuilder};
-use serde_json::Value;
+use serde_json::from_slice;
 
 /// The names of the files of a set in the archive of an upload: the lineup
 /// and the events.
@@ -25,6 +26,36 @@ pub(crate) fn upload_names(set_number: u8, side: Side) -> (String, String) {
     )
 }
 
+/// A file of a set in the archive of an upload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UploadFile {
+    Lineup,
+    Events,
+}
+
+/// The set, the side and the kind of the file `name`, one of
+/// `upload_names`: `None` for any other, the number of no set too.
+pub(crate) fn upload_file(name: &str) -> Option<(u8, Side, UploadFile)> {
+    (1..=MAX_SETS)
+        .flat_map(|number| Side::ALL.map(|side| (number, side)))
+        .find_map(|(number, side)| {
+            let (lineup, events) = upload_names(number, side);
+            match name {
+                _ if name == lineup => Some((number, side, UploadFile::Lineup)),
+                _ if name == events => Some((number, side, UploadFile::Events)),
+                _ => None,
+            }
+        })
+}
+
+/// The lineup of set `set_number`, without its events.
+pub(crate) fn read_lineup(set_number: u8, content: &[u8]) -> Option<SetEntry> {
+    from_slice(content).ok().map(|entry: SetEntry| SetEntry {
+        set_number,
+        ..entry
+    })
+}
+
 /// The events as the rows of their file.
 pub(crate) fn events_csv(events: &[EventEntry]) -> Result<Vec<u8>, AppError> {
     let mut writer = WriterBuilder::new().has_headers(false).from_writer(vec![]);
@@ -37,15 +68,28 @@ pub(crate) fn events_csv(events: &[EventEntry]) -> Result<Vec<u8>, AppError> {
         .map_err(|e| AppError::IO(IOError::Msg(e.to_string())))
 }
 
-/// The event of each row, in order, as saved (not translated:
-/// `domain::rules`), or why it can't be read. The columns missing at the
-/// end of a row are the ones its version didn't have yet.
-pub(crate) fn event_rows(csv: &[u8]) -> Vec<Result<EventEntry, csv::Error>> {
+/// A row of the events file.
+#[derive(Debug)]
+pub(crate) struct EventRow {
+    /// how many columns it has: 5 up to v0.4.3, 7 up to v1.7.0, then 10
+    pub columns: usize,
+    /// its event as saved (not translated: `domain::rules`), or why it
+    /// can't be read. The columns missing at the end are the ones its
+    /// version didn't have yet
+    pub event: Result<EventEntry, csv::Error>,
+}
+
+/// The rows of an events file, in order.
+pub(crate) fn event_rows(csv: &[u8]) -> Vec<EventRow> {
     ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
         .from_reader(csv)
-        .into_deserialize()
+        .into_records()
+        .map(|record| EventRow {
+            columns: record.as_ref().map_or(0, |r| r.len()),
+            event: record.and_then(|r| r.deserialize(None)),
+        })
         .collect()
 }
 
@@ -55,21 +99,4 @@ pub(crate) fn whole_rows(csv: &[u8]) -> &[u8] {
         .rposition(|b| *b == b'\n')
         .and_then(|end| csv.get(..=end))
         .unwrap_or_default()
-}
-
-/// The lineup rules of the sets saved without them, from the descriptor of
-/// their match: only matches created since v0.3.0 save the substitutions,
-/// and v0.3.0 didn't save the rules of its sets, but scouted them with V2.
-pub(crate) fn missing_lineup_rules(descriptor: &Value) -> Option<LineupRulesEnum> {
-    descriptor
-        .get("max_substitutions")
-        .map(|_| LineupRulesEnum::V2)
-}
-
-/// The sets saved without their rules get `rules`, from
-/// `missing_lineup_rules`.
-pub(crate) fn fill_lineup_rules(sets: &mut [SetEntry], rules: Option<LineupRulesEnum>) {
-    for set in sets.iter_mut() {
-        set.lineup_rules = set.lineup_rules.or(rules);
-    }
 }

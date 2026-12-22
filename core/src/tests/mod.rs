@@ -109,6 +109,7 @@ mod training_totals_tests;
 mod training_venue_tests;
 mod upload_queue_tests;
 mod upload_tests;
+mod uploaded_archive_tests;
 mod video_seconds_tests;
 mod video_start_tests;
 mod video_tests;

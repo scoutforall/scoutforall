@@ -6,9 +6,9 @@
 use crate::{
     constants::{MATCH_DESCRIPTOR_FILE_NAME, TEAM_DESCRIPTOR_FILE_NAME},
     errors::{AppError, IOError},
-    legacy::format::{read_descriptor, read_events, read_lineup, set_file},
+    legacy::format::{fill_lineup_rules, read_descriptor, read_events, set_file},
     localization::Labels,
-    set_files::fill_lineup_rules,
+    set_files::read_lineup,
     shapes::{
         r#match::MatchEntry, player::PlayerEntry, set::SetEntry, snapshot::EventEntry,
         team::TeamEntry,

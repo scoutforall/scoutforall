@@ -78,7 +78,7 @@ impl From<Refused> for AppError {
 }
 
 /// An event as the scouts write it: its code and its evaluation.
-fn code(event: &EventEntry) -> String {
+pub(crate) fn code(event: &EventEntry) -> String {
     format!(
         "{}{}",
         event.event_type,

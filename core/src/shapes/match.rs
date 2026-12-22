@@ -176,7 +176,8 @@ impl MatchSource {
     }
 }
 
-fn legacy_max_substitutions() -> u8 {
+/// Of the matches saved before v0.3.0, without them.
+pub(crate) fn legacy_max_substitutions() -> u8 {
     LEGACY_MAX_SUBSTITUTIONS
 }
 

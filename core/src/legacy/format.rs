@@ -7,7 +7,7 @@ use crate::{
     domain::{Side, rules::translate_rows},
     errors::{AppError, IOError},
     logging::logger::log_error,
-    set_files::{event_rows, missing_lineup_rules, whole_rows},
+    set_files::{event_rows, whole_rows},
     shapes::{
         enums::{LineupRulesEnum, ScoutingRulesEnum},
         r#match::MatchEntry,
@@ -18,23 +18,25 @@ use crate::{
 use serde_json::{Value, from_slice, from_value};
 
 /// The match of a descriptor, as saved in its folder or in an archive,
-/// without its sets; and the lineup rules of its sets saved without them
-/// (`missing_lineup_rules`).
+/// without its sets; and the lineup rules of its sets saved without them:
+/// only matches created since v0.3.0 save the substitutions, and v0.3.0
+/// didn't save the rules of its sets, but scouted them with V2.
 pub(crate) fn read_descriptor(
     content: &[u8],
 ) -> Result<(MatchEntry, Option<LineupRulesEnum>), AppError> {
     let descriptor: Value = from_slice(content).map_err(|e| AppError::IO(IOError::from(e)))?;
-    let rules = missing_lineup_rules(&descriptor);
+    let rules = descriptor
+        .get("max_substitutions")
+        .map(|_| LineupRulesEnum::V2);
     let entry: MatchEntry = from_value(descriptor).map_err(|e| AppError::IO(IOError::from(e)))?;
     Ok((entry, rules))
 }
 
-/// The lineup of set `set_number`, without its events.
-pub(crate) fn read_lineup(set_number: u8, content: &[u8]) -> Option<SetEntry> {
-    from_slice(content).ok().map(|entry: SetEntry| SetEntry {
-        set_number,
-        ..entry
-    })
+/// The sets saved without their rules get `rules`, from `read_descriptor`.
+pub(crate) fn fill_lineup_rules(sets: &mut [SetEntry], rules: Option<LineupRulesEnum>) {
+    for set in sets.iter_mut() {
+        set.lineup_rules = set.lineup_rules.or(rules);
+    }
 }
 
 /// The number of the set whose lineup (`json`) or events (`csv`) are in
@@ -86,6 +88,7 @@ fn read_rows(csv: &[u8]) -> Result<Vec<Option<EventEntry>>, AppError> {
     // would replay to something else
     let events = event_rows(whole)
         .into_iter()
+        .map(|row| row.event)
         .collect::<Result<Vec<EventEntry>, csv::Error>>()
         .map_err(|e| AppError::IO(IOError::from(e)))?;
     let touches: Vec<(Side, EventEntry)> = events.into_iter().map(|e| (Side::A, e)).collect();
