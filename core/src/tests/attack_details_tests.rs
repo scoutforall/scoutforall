@@ -13,7 +13,6 @@ mod tests {
         domain::{Event, Side},
         errors::AppError,
         event_edit::Draft,
-        legacy::migrate::unzip,
         providers::{
             match_writer::MatchWriter,
             set_writer::SetWriter,
@@ -38,6 +37,7 @@ mod tests {
             technique::SetTypeEnum,
         },
         tests::sqlite_archive_tests::tests::{database, en},
+        zipped::unzip,
     };
     use serde_json::Value as Json;
     use std::{collections::BTreeMap, str::FromStr};
@@ -594,8 +594,7 @@ mod tests {
             .iter()
             .map(|(name, json)| (name.clone(), serde_json::to_vec(json).unwrap()))
             .collect();
-        crate::providers::sqlite::archive::zip_files(&files, zip::CompressionMethod::Deflated)
-            .unwrap()
+        crate::zipped::zip_files(&files, zip::CompressionMethod::Deflated).unwrap()
     }
 
     fn events_of(files: &mut BTreeMap<String, Json>) -> &mut Vec<Json> {

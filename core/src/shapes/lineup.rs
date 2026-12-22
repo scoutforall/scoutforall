@@ -1,7 +1,7 @@
 use crate::{
     errors::{AppError, SnapshotError},
     shapes::{
-        enums::{EvalEnum, EventTypeEnum, LineupRulesEnum, PhaseEnum, RoleEnum},
+        enums::{EvalEnum, EventTypeEnum, LineupRulesEnum, PhaseEnum, RoleEnum, ZoneEnum},
         player::PlayerEntry,
         refusal::Refusal,
         snapshot::EventEntry,
@@ -574,6 +574,41 @@ impl Lineup {
         self.get(index)
     }
 
+    /// The zone a player attacks from, told by their role and row (the
+    /// scouting doesn't ask for it):
+    /// - in the front row, the setter and the middle blockers attack from
+    ///   3, the outside hitter from 4 and the opposite from 2, but in
+    ///   rotation 0 (setter in position 1, "S1" in the report) in side
+    ///   out, where they receive and attack from the side they stand on
+    ///   (outside hitter 2, opposite 4), unless the P1 is inverted;
+    /// - in the back row, the outside hitter attacks from 8 (pipe) and the
+    ///   opposite from 9 (from position 1);
+    /// - the others (back row setter and middle blocker, libero, a player
+    ///   not on court) have no zone: their attacks still count, but not in
+    ///   the distribution and the counter-attacks.
+    pub fn get_attack_zone(&self, player_id: &Uuid, inverted_p1: bool) -> Option<ZoneEnum> {
+        use PhaseEnum::*;
+        use RoleEnum::*;
+        use ZoneEnum::*;
+        let role = self.get_role(player_id);
+        let back = self.is_back_row_player(player_id);
+        // the canonical P1 in side out: the outside hitter from 2, the
+        // opposite from 4; inverted, as everywhere else
+        let canonical_p1 = self.get_current_rotation().is_ok_and(|r| r == 0)
+            && self.get_current_phase() == SideOut
+            && !inverted_p1;
+        match (role, back, canonical_p1) {
+            (Ok(Setter | MiddleBlocker), false, _) => Some(Three),
+            (Ok(OutsideHitter), false, true) => Some(Two),
+            (Ok(OutsideHitter), false, false) => Some(Four),
+            (Ok(OutsideHitter), true, _) => Some(Eight),
+            (Ok(OppositeHitter), false, true) => Some(Four),
+            (Ok(OppositeHitter), false, false) => Some(Two),
+            (Ok(OppositeHitter), true, _) => Some(Nine),
+            _ => None,
+        }
+    }
+
     /// The players where they play during the rally, once the serve is
     /// made in break or received in side out, by position (index 0 is
     /// position 1), instead of the order of rotation. In the front row the
@@ -582,7 +617,7 @@ impl Lineup {
     /// outside hitter in 6, the libero (or the middle blocker serving) in 5.
     /// Each diagonal has a player in each row, so every position is taken.
     /// But in side out with the setter in 1 (the canonical P1, as
-    /// `Snapshot::get_attack_zone`) the front row stays as it received: the
+    /// [`Lineup::get_attack_zone`]) the front row stays as it received: the
     /// opposite in 4, the outside hitter in 2; not with the P1 inverted.
     /// `None` if the setter is not on court.
     pub fn get_rally_positions(&self, inverted_p1: bool) -> Option<[Uuid; 6]> {

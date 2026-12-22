@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod finished;
 pub mod global;
 pub mod queue;

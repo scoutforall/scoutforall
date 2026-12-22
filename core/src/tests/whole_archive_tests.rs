@@ -5,18 +5,18 @@ mod tests {
     use crate::tests::ids::sequence;
     use crate::{
         errors::{AppError, IOError},
-        legacy::migrate::unzip,
         local_archives::{self, LocalArchiveError},
         localization::Language,
         providers::sqlite::{
             Database,
-            archive::{self, Contacts, Kind, MANIFEST, Scope, WHOLE_FORMAT, manifest, zip_files},
+            archive::{self, Contacts, Kind, MANIFEST, Scope, WHOLE_FORMAT, manifest},
             archive_assets, legacy_archive,
             whole_archive::{Contents, PREFERENCES, check, contents, export, import},
         },
         shapes::enums::LanguageEnum,
         storage::{fs::FsStore, layout},
         tests::clock::now,
+        zipped::{unzip, zip_files},
     };
     use chrono::{DateTime, Utc};
     use serde::Deserialize;

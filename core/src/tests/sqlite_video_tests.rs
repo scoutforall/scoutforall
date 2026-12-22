@@ -10,7 +10,6 @@ mod tests {
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::adapters::{EventRefs, SetRows, VideoRows},
-        legacy::migrate::unzip,
         localization::Language,
         providers::{
             match_reader::MatchReader,
@@ -39,6 +38,7 @@ mod tests {
             VideoProfiles, anchor_on,
         },
         video_copy::Content,
+        zipped::unzip,
     };
     use chrono::{DateTime, Duration, FixedOffset, Utc};
     use uuid::Uuid;

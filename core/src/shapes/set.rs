@@ -62,8 +62,23 @@ impl ReplayIssue {
     }
 }
 
+/// An event that can't be added while a set is replayed.
+#[derive(Debug)]
+pub struct Refused {
+    /// the place of the event among the ones replayed, `None` when the set
+    /// can't even start (its lineup)
+    pub index: Option<usize>,
+    pub error: AppError,
+}
+
+impl From<Refused> for AppError {
+    fn from(refused: Refused) -> Self {
+        refused.error
+    }
+}
+
 /// An event as the scouts write it: its code and its evaluation.
-fn code(event: &EventEntry) -> String {
+pub(crate) fn code(event: &EventEntry) -> String {
     format!(
         "{}{}",
         event.event_type,
@@ -124,11 +139,10 @@ impl SetEntry {
         let rules = self
             .find_lineup_rules(max_substitutions)
             .unwrap_or(LineupRulesEnum::CURRENT);
-        let mut snapshot = Snapshot::with_rules(self, max_substitutions, rules).ok()?;
         let issue = self
-            .events
-            .iter()
-            .position(|event| snapshot.add_event(event).is_err())?;
+            .replay_each(&self.events, max_substitutions, rules, |_| ())
+            .err()?
+            .index?;
         Some(ReplayIssue {
             set_number: self.set_number,
             row: issue + 1,
@@ -163,55 +177,45 @@ impl SetEntry {
         max_substitutions: u8,
     ) -> Result<Snapshot, AppError> {
         let rules = self.find_lineup_rules(max_substitutions)?;
-        self.replay_events(
-            &self.events[..index.min(self.events.len())],
-            max_substitutions,
-            rules,
-        )
+        let before = self.events.iter().take(index);
+        Ok(self.replay_each(before, max_substitutions, rules, |_| ())?)
     }
 
     /// The score after each event, ours first: to find an event in the set.
     pub fn scores(&self, max_substitutions: u8) -> Result<Vec<(u8, u8)>, AppError> {
-        let rules = self.find_lineup_rules(max_substitutions)?;
-        let mut snapshot = Snapshot::with_rules(self, max_substitutions, rules)?;
-        self.events
-            .iter()
-            .map(|event| {
-                snapshot
-                    .add_event(event)
-                    .map(|_| (snapshot.score_us, snapshot.score_them))
-            })
-            .collect()
+        self.after_each(max_substitutions, |s| (s.score_us, s.score_them))
     }
 
     /// How the set stands after each event: the score, the rotation (none
     /// when the setter isn't on the court) and the phase of the rally to
     /// come; to show over the video.
     pub fn states(&self, max_substitutions: u8) -> Result<Vec<SetState>, AppError> {
-        let rules = self.find_lineup_rules(max_substitutions)?;
-        let mut snapshot = Snapshot::with_rules(self, max_substitutions, rules)?;
-        self.events
-            .iter()
-            .map(|event| {
-                snapshot.add_event(event).map(|_| SetState {
-                    score_us: snapshot.score_us,
-                    score_them: snapshot.score_them,
-                    rotation: snapshot.current_lineup.get_current_rotation().ok(),
-                    phase: snapshot.current_lineup.get_current_phase(),
-                })
-            })
-            .collect()
+        self.after_each(max_substitutions, |s| SetState {
+            score_us: s.score_us,
+            score_them: s.score_them,
+            rotation: s.current_lineup.get_current_rotation().ok(),
+            phase: s.current_lineup.get_current_phase(),
+        })
     }
 
     /// What the statistics counted of each event, in order (see
     /// `Snapshot::last_key`): to find the events behind a statistic.
     pub fn event_keys(&self, max_substitutions: u8) -> Result<Vec<Option<EventKey>>, AppError> {
+        self.after_each(max_substitutions, |s| s.last_key.clone())
+    }
+
+    /// What `told` tells of the snapshot after each event of the set.
+    fn after_each<T>(
+        &self,
+        max_substitutions: u8,
+        told: impl Fn(&Snapshot) -> T,
+    ) -> Result<Vec<T>, AppError> {
         let rules = self.find_lineup_rules(max_substitutions)?;
-        let mut snapshot = Snapshot::with_rules(self, max_substitutions, rules)?;
-        self.events
-            .iter()
-            .map(|event| snapshot.add_event(event).map(|_| snapshot.last_key.take()))
-            .collect()
+        let mut after = Vec::with_capacity(self.events.len());
+        self.replay_each(&self.events, max_substitutions, rules, |snapshot| {
+            after.push(told(snapshot));
+        })?;
+        Ok(after)
     }
 
     /// The set with the event at `index` in place of the one scouted, if
@@ -259,21 +263,30 @@ impl SetEntry {
         }
     }
 
-    /// Replays the events with the lineup rules: every event is validated,
-    /// as when it's scouted.
+    /// Replays the events of the set with the lineup rules.
     fn replay(&self, max_substitutions: u8, rules: LineupRulesEnum) -> Result<Snapshot, AppError> {
-        self.replay_events(&self.events, max_substitutions, rules)
+        Ok(self.replay_each(&self.events, max_substitutions, rules, |_| ())?)
     }
 
-    fn replay_events(
+    /// Replays `events` from the start of the set (its own events aside)
+    /// with the lineup rules, up to the first refused: every event is
+    /// validated, as when it's scouted. `each` sees the snapshot after each
+    /// event; the one before it is the one seen last, or the start.
+    pub fn replay_each<'a>(
         &self,
-        events: &[EventEntry],
+        events: impl IntoIterator<Item = &'a EventEntry>,
         max_substitutions: u8,
         rules: LineupRulesEnum,
-    ) -> Result<Snapshot, AppError> {
-        let mut snapshot = Snapshot::with_rules(self, max_substitutions, rules)?;
-        for event in events {
-            snapshot.add_event(event)?;
+        mut each: impl FnMut(&Snapshot),
+    ) -> Result<Snapshot, Refused> {
+        let mut snapshot = Snapshot::with_rules(self, max_substitutions, rules)
+            .map_err(|error| Refused { index: None, error })?;
+        for (i, event) in events.into_iter().enumerate() {
+            snapshot.add_event(event).map_err(|error| Refused {
+                index: Some(i),
+                error,
+            })?;
+            each(&snapshot);
         }
         Ok(snapshot)
     }

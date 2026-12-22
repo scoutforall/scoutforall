@@ -1,0 +1,76 @@
+Turns the archives of the matches into the tables of the dataset.
+
+Usage:
+  scout4all --denormalize <archive.zip>... --output <dir> [--format <type>]
+  scout4all --denormalize --help
+
+Arguments:
+  <archive.zip>...   the archives, as the app uploads them; two files with
+                     the same name are refused
+
+Options:
+  --output <dir>     where to write the tables (required), created if
+                     missing. The files of an earlier run are replaced, any
+                     other file is left alone
+  --format <type>    the summary on standard output:
+                       text/plain         to read (default)
+                       application/json   to parse, the same as report.json
+  --help             this text
+
+Files written in <dir>:
+  rallies.csv        a row for each rally, as each side scouted it
+  touches.csv        a row for each event of the rallies, in order
+  lineups.csv        a row for each player of each lineup of the rallies
+  report.json        written last: if it is there, the tables are complete
+
+An archive that can't be read or replayed is discarded whole: no rows in
+the tables, the reasons in the summary. The others go on.
+
+Exit status:
+  0   done, even with archives discarded
+  1   could not work: a file not readable, <dir> not writable
+  2   wrong arguments
+With 1 and 2 the reason is on standard error, nothing on standard output.
+
+JSON:
+  {
+    "schema_version": integer,
+    "app_version": string,
+    "summary": {
+      "archives": integer,
+      "extracted": integer,
+      "discarded": integer,
+      "rows": Rows
+    },
+    "archives": [ {                      in the order of the arguments
+      "archive": string,                 the file name without .zip
+      "sha256": string,
+      "status": "extracted" | "discarded",
+      "scouting_rules": {                null when discarded
+        "version": "v1" | "v2" | "v3" | "v4",
+        "source": "declared" | "deduced" | "ambiguous",
+        "differing_rows": [Row]          only when ambiguous, else empty
+      } | null,
+      "left_out_rows": [Row],            not events any more in today's rules
+      "unfinished_rows": [Row],          of rallies not finished: in no table
+      "unpaired_sets": [integer],        the two sides don't tell the same
+                                         rallies: no opponent in the tables
+      "rows": Rows | null,               null when discarded
+      "errors": [ {                      empty when extracted
+        "kind": "invalid_zip" | "missing_file" | "invalid_metadata"
+              | "unknown_scouting_rules" | "invalid_sets" | "side_mismatch"
+              | "invalid_lineup" | "invalid_row" | "truncated_row"
+              | "not_replayed",
+        "scouting_rules": string | null, the rules tried, if any
+        "side": "a" | "b" | null,
+        "set": integer | null,
+        "row": integer | null,           in the events file, from 1
+        "event": string | null,          e.g. "D+"
+        "previous": string | null,       the event before, e.g. "A!"
+        "message": string
+      } ]
+    } ]
+  }
+  Rows: { "rallies": integer, "touches": integer, "lineups": integer }
+                                         written in each table
+  Row: { "side": "a" | "b", "set": integer, "row": integer }

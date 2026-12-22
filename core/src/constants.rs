@@ -18,3 +18,6 @@ pub const MIN_ROSTER: usize = 7;
 /// More players on the score sheet need a libero among them.
 pub const MAX_ROSTER_WITHOUT_LIBERO: usize = 12;
 pub const DEFAULT_LANGUAGE: &str = "en";
+
+/// The sets of a match, at most.
+pub const MAX_SETS: u8 = 5;

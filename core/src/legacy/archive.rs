@@ -6,21 +6,18 @@
 use crate::{
     constants::{MATCH_DESCRIPTOR_FILE_NAME, TEAM_DESCRIPTOR_FILE_NAME},
     errors::{AppError, IOError},
-    legacy::format::{fill_lineup_rules, read_descriptor, read_events, read_lineup, set_file},
+    legacy::format::{fill_lineup_rules, read_descriptor, read_events, set_file},
     localization::Labels,
+    set_files::read_lineup,
     shapes::{
         r#match::MatchEntry, player::PlayerEntry, set::SetEntry, snapshot::EventEntry,
         team::TeamEntry,
     },
+    zipped::unzip,
 };
 use serde::Deserialize;
-use std::{
-    collections::BTreeMap,
-    io::{Cursor, Read},
-    path::Path,
-};
+use std::{collections::BTreeMap, path::Path};
 use uuid::Uuid;
-use zip::ZipArchive;
 
 /// What an archive holds, e.g. to show it before importing it.
 #[derive(Debug, Clone)]
@@ -72,31 +69,16 @@ pub fn file_team_id(file_name: &str) -> Option<Uuid> {
         .and_then(|stem| Uuid::parse_str(stem).ok())
 }
 
-/// The name and the content of each file in the archive.
+/// The name and the content of each file in the archive, all of them text.
 fn archive_files(archive: &[u8]) -> Result<Vec<(String, String)>, AppError> {
-    let mut archive =
-        ZipArchive::new(Cursor::new(archive)).map_err(|e| AppError::IO(IOError::from(e)))?;
-    (0..archive.len())
-        .map(|i| file_content(&mut archive, i))
+    unzip(archive)?
+        .into_iter()
+        .map(|(name, content)| {
+            String::from_utf8(content)
+                .map(|content| (name, content))
+                .map_err(|e| AppError::IO(IOError::Msg(e.to_string())))
+        })
         .collect()
-}
-
-fn file_content(
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
-    i: usize,
-) -> Result<(String, String), AppError> {
-    let mut entry = archive
-        .by_index(i)
-        .map_err(|e| AppError::IO(IOError::from(e)))?;
-    let name = entry
-        .name()
-        .map_err(|e| AppError::IO(IOError::from(e)))?
-        .to_string();
-    let mut content = String::new();
-    entry
-        .read_to_string(&mut content)
-        .map_err(|e| AppError::IO(IOError::from(e)))?;
-    Ok((name, content))
 }
 
 /// The lineup and the events of each set, by number.

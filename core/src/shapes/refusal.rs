@@ -83,7 +83,7 @@ impl<P> Refusal<P> {
 
 /// The technical detail, in English, as the errors of the snapshot and the
 /// lineup have always told it.
-impl Display for Refusal<Uuid> {
+impl<P: Display> Display for Refusal<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         use Refusal::*;
         match self {
@@ -103,14 +103,13 @@ impl Display for Refusal<Uuid> {
             MissingReplacement => write!(f, "missing replacement"),
             UnexpectedReplacement => write!(f, "unexpected replacement"),
             CantComeIn(p) => write!(f, "player {p} can't come in"),
-            AlreadyReplaced(p) => write!(f, "player {p:?} was already replaced"),
-            AlreadyReplacement(p) => write!(f, "player {p:?} was already a replacement"),
+            AlreadyReplaced(p) => write!(f, "player {p} was already replaced"),
+            AlreadyReplacement(p) => write!(f, "player {p} was already a replacement"),
             LiberoReplaced => write!(f, "cannot replace the libero player"),
             MaxSubstitutions => write!(f, "max number of substitutions was reached"),
-            OnlyReplacedBy { replaced, by } => write!(
-                f,
-                "player {replaced:?} can be only replaced by player {by:?}"
-            ),
+            OnlyReplacedBy { replaced, by } => {
+                write!(f, "player {replaced} can be only replaced by player {by}")
+            }
         }
     }
 }

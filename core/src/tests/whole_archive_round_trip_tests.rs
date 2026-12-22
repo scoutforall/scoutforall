@@ -9,7 +9,6 @@ mod tests {
         assets::{self, AssetKind},
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::{ScoutingMode, Side},
-        legacy::migrate::unzip,
         local_archives::{self, LocalArchive},
         localization::Language,
         match_form::{MatchInput, Opponent},
@@ -18,7 +17,7 @@ mod tests {
             set_writer::SetWriter,
             sqlite::{
                 Database,
-                archive::{Contacts, MANIFEST, zip_files},
+                archive::{Contacts, MANIFEST},
                 sets::SqliteSetReader,
                 whole_archive::{check, contents, export, import},
             },
@@ -41,6 +40,7 @@ mod tests {
             clock::now,
             rally_fuzz_tests::tests::{Match, Team, play_set},
         },
+        zipped::{unzip, zip_files},
     };
     use rusqlite::types::Value;
     use serde_json::{Map, Value as Json, json};

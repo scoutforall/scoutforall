@@ -7,12 +7,12 @@
 mod tests {
     use crate::{
         assets,
-        legacy::migrate::unzip,
         providers::sqlite::{
             Database,
-            archive::{Subject, export, import, zip_files},
+            archive::{Subject, export, import},
         },
         tests::sqlite_archive_tests::tests::{database, en, execute},
+        zipped::{unzip, zip_files},
     };
     use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
     use serde_json::Value as Json;

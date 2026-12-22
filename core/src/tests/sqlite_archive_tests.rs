@@ -11,7 +11,7 @@ pub(crate) mod tests {
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         errors::{AppError, IOError},
-        legacy::migrate::{Backup, migrate, unzip},
+        legacy::migrate::{Backup, migrate},
         localization::Language,
         providers::{
             match_reader::MatchReader,
@@ -22,7 +22,7 @@ pub(crate) mod tests {
                 archive::{
                     Contacts, FORMAT, Imported, Kind, MANIFEST, Manifest, MatchPreview, Merged,
                     Preview, Subject, TrainingMerged, export, export_with, import, manifest,
-                    preview, zip_files,
+                    preview,
                 },
                 matches::{SqliteMatchReader, SqliteMatchWriter},
                 sets::SqliteSetWriter,
@@ -41,6 +41,7 @@ pub(crate) mod tests {
         },
         storage::fs::FsStore,
         tests::{EN, LEGACY_VERSIONS as VERSIONS, copy_dir, legacy_fixtures},
+        zipped::{unzip, zip_files},
     };
 
     use serde_json::Value as Json;

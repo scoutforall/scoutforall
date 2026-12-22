@@ -339,7 +339,7 @@ mod tests {
     }
 
     /// The zone of an attack is told by the role and the row of the
-    /// attacker (see `Snapshot::get_attack_zone`).
+    /// attacker (see `Lineup::get_attack_zone`).
     #[test]
     fn attack_zone_by_role() {
         let t = Team::new();

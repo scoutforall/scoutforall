@@ -20,6 +20,7 @@ mod compare;
 mod competitions;
 mod countries;
 mod court;
+mod denormalize;
 mod dvw;
 mod editors;
 mod events;
@@ -2680,6 +2681,15 @@ fn main() -> iced::Result {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("{}", update::version_line());
         return Ok(());
+    }
+    // the tables of the dataset, for our data pipeline: no window
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == denormalize::COMMAND)
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+        let status = denormalize::run(&args, &mut std::io::stdout(), &mut std::io::stderr());
+        std::process::exit(status);
     }
     let fonts = theme::fonts();
     iced::daemon(Main::boot, Main::update, Main::view)

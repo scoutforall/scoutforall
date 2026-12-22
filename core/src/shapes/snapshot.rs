@@ -10,7 +10,7 @@ use crate::{
         court_zone::TargetKind,
         enums::{
             EvalEnum, EventTypeEnum, FriendlyName, LineupRulesEnum, PhaseEnum, RoleEnum,
-            TeamSideEnum, ZoneEnum,
+            TeamSideEnum,
         },
         flags::BlockersEnum,
         flags::EventFlags,
@@ -170,6 +170,11 @@ pub struct Snapshot {
     /// evaluation (to find the events behind a statistic, e.g. to see them
     /// in the video)
     pub last_key: Option<EventKey>,
+    /// the first rally of a side out, when the last event ended it
+    pub last_first_rally: Option<FirstRallyKey>,
+    /// the possession of a side out the last event finished: of two (lost
+    /// the one before, and the rally over at once) the later
+    pub last_possession: Option<PossessionKey>,
     /// the zone each attacker started from last, by rotation and phase,
     /// in the set (023 C)
     pub attack_zones: AttackZones,
@@ -244,6 +249,8 @@ impl Snapshot {
             ball_ours: false,
             rally: Situation::default(),
             last_key: None,
+            last_first_rally: None,
+            last_possession: None,
             attack_zones: AttackZones::default(),
         };
         // the events available before the first serve: also the ones after a
@@ -437,44 +444,6 @@ impl Snapshot {
         }
     }
 
-    /// The zone a player attacks from, told by their role and row (the
-    /// scouting doesn't ask for it):
-    /// - in the front row, the setter and the middle blockers attack from
-    ///   3, the outside hitter from 4 and the opposite from 2, but in
-    ///   rotation 0 (setter in position 1, "S1" in the report) in side
-    ///   out, where they receive and attack from the side they stand on
-    ///   (outside hitter 2, opposite 4), unless the P1 is inverted;
-    /// - in the back row, the outside hitter attacks from 8 (pipe) and the
-    ///   opposite from 9 (from position 1);
-    /// - the others (back row setter and middle blocker, libero, a player
-    ///   not on court) have no zone: their attacks still count, but not in
-    ///   the distribution and the counter-attacks.
-    fn get_attack_zone(&self, player_id: &Uuid, inverted_p1: bool) -> Option<ZoneEnum> {
-        use PhaseEnum::*;
-        use RoleEnum::*;
-        use ZoneEnum::*;
-        let role = self.current_lineup.get_role(player_id);
-        let back = self.current_lineup.is_back_row_player(player_id);
-        // the canonical P1 in side out: the outside hitter from 2, the
-        // opposite from 4; inverted, as everywhere else
-        let canonical_p1 = self
-            .current_lineup
-            .get_current_rotation()
-            .is_ok_and(|r| r == 0)
-            && self.current_lineup.get_current_phase() == SideOut
-            && !inverted_p1;
-        match (role, back, canonical_p1) {
-            (Ok(Setter | MiddleBlocker), false, _) => Some(Three),
-            (Ok(OutsideHitter), false, true) => Some(Two),
-            (Ok(OutsideHitter), false, false) => Some(Four),
-            (Ok(OutsideHitter), true, _) => Some(Eight),
-            (Ok(OppositeHitter), false, true) => Some(Four),
-            (Ok(OppositeHitter), false, false) => Some(Two),
-            (Ok(OppositeHitter), true, _) => Some(Nine),
-            _ => None,
-        }
-    }
-
     /// The sets the attacker can receive starting from `zone`, told by
     /// their role and row (see [`SetTypeEnum::available_from`]): none for a
     /// player not on court.
@@ -525,7 +494,7 @@ impl Snapshot {
     /// and opposite hitters from where they started last in the match in
     /// this rotation and phase (with the same P1 in rotation 0 in side
     /// out), in this set or in `earlier`, the ones before; else from the
-    /// zone their role and row tell (see `get_attack_zone`). Always one of
+    /// zone their role and row tell (see `Lineup::get_attack_zone`). Always one of
     /// [`Snapshot::attack_zones_of`], or none.
     pub fn proposed_attack_zone(
         &self,
@@ -543,7 +512,8 @@ impl Snapshot {
                 .and_then(|key| self.attack_zones.get(&key).or_else(|| earlier.get(&key)))
                 .filter(|z| legal.contains(z))
                 .or_else(|| {
-                    self.get_attack_zone(attacker, inverted_p1)
+                    self.current_lineup
+                        .get_attack_zone(attacker, inverted_p1)
                         .and_then(AttackZoneEnum::of_zone)
                 }),
         };
@@ -746,9 +716,10 @@ impl Snapshot {
         // role of the attacker tells (the attacks saved before 0012)
         let zone = match event.event_type {
             A => event.attack.start_zone.map(|z| z.zone()).or_else(|| {
-                event
-                    .player
-                    .and_then(|p| self.get_attack_zone(&p, event.flags.inverted_p1()))
+                event.player.and_then(|p| {
+                    self.current_lineup
+                        .get_attack_zone(&p, event.flags.inverted_p1())
+                })
             }),
             _ => None,
         };
@@ -820,6 +791,8 @@ impl Snapshot {
         if let Some(key) = &self.last_key {
             self.stats.events.add(key.clone());
         }
+        self.last_first_rally = None;
+        self.last_possession = None;
         if let Some(winner) = event.event_type.rally_winner(event.eval) {
             self.stats.rallies.add(RallyKey {
                 phase,
@@ -966,7 +939,7 @@ impl Snapshot {
             (_, n, _, _, _) => (n, false),
         };
         if let (true, Some(before @ 1..)) = (starts, possession.checked_sub(1)) {
-            self.stats.possessions.add(PossessionKey {
+            self.finish_possession(PossessionKey {
                 rotation,
                 possession: before,
                 won: false,
@@ -975,7 +948,7 @@ impl Snapshot {
         }
         match (possession, event.event_type.rally_winner(event.eval)) {
             (1.., Some(winner)) => {
-                self.stats.possessions.add(PossessionKey {
+                self.finish_possession(PossessionKey {
                     rotation,
                     possession,
                     won: winner == TeamSideEnum::Us,
@@ -994,6 +967,21 @@ impl Snapshot {
                 };
             }
         }
+    }
+
+    /// Our possession the last event was played in, in side out, from 1:
+    /// `None` in break, or before their serve is in.
+    pub fn last_event_possession(&self) -> Option<u8> {
+        match self.possession {
+            // none going on: the one its point just ended, if any
+            0 => self.last_possession.as_ref().map(|key| key.possession),
+            n => Some(n),
+        }
+    }
+
+    fn finish_possession(&mut self, key: PossessionKey) {
+        self.last_possession = Some(key.clone());
+        self.stats.possessions.add(key);
     }
 
     /// The first rally of a side out goes from their serve to the end of
@@ -1019,13 +1007,15 @@ impl Snapshot {
             ) => Some(eval),
             _ => return,
         };
-        self.stats.first_rallies.add(FirstRallyKey {
+        let key = FirstRallyKey {
             rotation,
             reception_eval,
             ending: event.event_type,
             ending_eval: event.eval,
             situation: self.rally,
-        });
+        };
+        self.last_first_rally = Some(key.clone());
+        self.stats.first_rallies.add(key);
     }
 
     /// The events available before a serve: in side out when they serve,

@@ -9,6 +9,7 @@ pub mod build_config;
 pub mod clock;
 pub mod competition_form;
 pub mod constants;
+pub mod dataset;
 pub mod db;
 pub mod detail;
 pub mod domain;
@@ -34,6 +35,7 @@ pub mod reporting;
 pub mod scouting;
 pub mod season;
 pub mod server_addons;
+mod set_files;
 pub mod set_start;
 pub mod settings;
 pub mod shapes;
@@ -46,6 +48,7 @@ pub mod util;
 pub mod video;
 pub mod video_copy;
 pub mod video_start;
+mod zipped;
 
 // the tests may panic on what they don't expect (see clippy.toml)
 #[cfg(test)]
