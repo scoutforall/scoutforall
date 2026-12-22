@@ -3,7 +3,7 @@
 //! where and why.
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::{
         analytics::{
             archive::{
@@ -29,13 +29,13 @@ mod tests {
 
     /// The setter serves in position 1, the outside hitter is in 2, the
     /// middle blocker in 3.
-    struct Team {
-        positions: [Uuid; 6],
+    pub(crate) struct Team {
+        pub(crate) positions: [Uuid; 6],
         libero: Uuid,
     }
 
     impl Team {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Team {
                 positions: [(); 6].map(|_| new_id()),
                 libero: new_id(),
@@ -71,7 +71,7 @@ mod tests {
         }
 
         /// The files of a match of a set, `codes` its events.
-        fn files(&self, codes: &[&str]) -> Vec<(String, Vec<u8>)> {
+        pub(crate) fn files(&self, codes: &[&str]) -> Vec<(String, Vec<u8>)> {
             let csv: String = codes
                 .iter()
                 .map(|code| format!("{},,\n", self.row(code)))
@@ -134,7 +134,7 @@ mod tests {
     const RALLY: [&str; 3] = ["S+", "D+", "A#"];
 
     /// A match exported before the database, as the app reads it today.
-    fn a_match() -> MatchEntry {
+    pub(crate) fn a_match() -> MatchEntry {
         match read_archive(include_bytes!("fixtures/2025-09-20_club_arezzo.zip"), EN).unwrap() {
             Archive::Match(m) => m,
             other => unreachable!("{other:?}"),

@@ -9,6 +9,7 @@ pub mod build_config;
 pub mod clock;
 pub mod competition_form;
 pub mod constants;
+pub mod dataset;
 pub mod db;
 pub mod detail;
 pub mod domain;

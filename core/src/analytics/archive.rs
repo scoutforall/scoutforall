@@ -26,6 +26,7 @@ use crate::{
     },
     zipped::unzip_checked,
 };
+use serde::Serialize;
 use serde_json::{Value, from_slice, from_value};
 use std::collections::BTreeMap;
 
@@ -116,7 +117,8 @@ pub struct ArchiveIssue {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum IssueKind {
     /// not a zip, or two files with the same name
     InvalidZip,
@@ -138,7 +140,7 @@ pub enum IssueKind {
 }
 
 impl ArchiveIssue {
-    fn new(kind: IssueKind, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: IssueKind, message: impl Into<String>) -> Self {
         ArchiveIssue {
             kind,
             rules: None,

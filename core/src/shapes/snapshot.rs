@@ -170,6 +170,11 @@ pub struct Snapshot {
     /// evaluation (to find the events behind a statistic, e.g. to see them
     /// in the video)
     pub last_key: Option<EventKey>,
+    /// the first rally of a side out, when the last event ended it
+    pub last_first_rally: Option<FirstRallyKey>,
+    /// the possession of a side out the last event finished: of two (lost
+    /// the one before, and the rally over at once) the later
+    pub last_possession: Option<PossessionKey>,
     /// the zone each attacker started from last, by rotation and phase,
     /// in the set (023 C)
     pub attack_zones: AttackZones,
@@ -244,6 +249,8 @@ impl Snapshot {
             ball_ours: false,
             rally: Situation::default(),
             last_key: None,
+            last_first_rally: None,
+            last_possession: None,
             attack_zones: AttackZones::default(),
         };
         // the events available before the first serve: also the ones after a
@@ -820,6 +827,8 @@ impl Snapshot {
         if let Some(key) = &self.last_key {
             self.stats.events.add(key.clone());
         }
+        self.last_first_rally = None;
+        self.last_possession = None;
         if let Some(winner) = event.event_type.rally_winner(event.eval) {
             self.stats.rallies.add(RallyKey {
                 phase,
@@ -966,7 +975,7 @@ impl Snapshot {
             (_, n, _, _, _) => (n, false),
         };
         if let (true, Some(before @ 1..)) = (starts, possession.checked_sub(1)) {
-            self.stats.possessions.add(PossessionKey {
+            self.finish_possession(PossessionKey {
                 rotation,
                 possession: before,
                 won: false,
@@ -975,7 +984,7 @@ impl Snapshot {
         }
         match (possession, event.event_type.rally_winner(event.eval)) {
             (1.., Some(winner)) => {
-                self.stats.possessions.add(PossessionKey {
+                self.finish_possession(PossessionKey {
                     rotation,
                     possession,
                     won: winner == TeamSideEnum::Us,
@@ -994,6 +1003,11 @@ impl Snapshot {
                 };
             }
         }
+    }
+
+    fn finish_possession(&mut self, key: PossessionKey) {
+        self.last_possession = Some(key.clone());
+        self.stats.possessions.add(key);
     }
 
     /// The first rally of a side out goes from their serve to the end of
@@ -1019,13 +1033,15 @@ impl Snapshot {
             ) => Some(eval),
             _ => return,
         };
-        self.stats.first_rallies.add(FirstRallyKey {
+        let key = FirstRallyKey {
             rotation,
             reception_eval,
             ending: event.event_type,
             ending_eval: event.eval,
             situation: self.rally,
-        });
+        };
+        self.last_first_rally = Some(key.clone());
+        self.stats.first_rallies.add(key);
     }
 
     /// The events available before a serve: in side out when they serve,

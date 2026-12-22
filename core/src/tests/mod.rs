@@ -26,6 +26,7 @@ mod competition_filter_tests;
 mod config_tests;
 mod country_tests;
 mod cover_tests;
+mod dataset_tests;
 mod db_fixtures_tests;
 mod db_tests;
 mod domain_tests;
