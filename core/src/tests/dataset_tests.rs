@@ -1,47 +1,46 @@
-//! The tables of the dataset (`dataset`): what a rally tells, against the
+//! The tables of the dataset (`dataset`): what the rows tell, against the
 //! events it's made of and against the statistics of the app.
 
 #[cfg(test)]
 mod tests {
     use crate::{
         analytics::upload::{SideB, match_archive_of, written_set_files, written_set_files_of_b},
-        dataset::{Dataset, RALLIES, RallyRow, Source, Status, extract},
-        shapes::enums::PhaseEnum,
+        dataset::{Dataset, RALLIES, RallyRow, Source, Status, TOUCHES, TouchRow, extract},
+        shapes::enums::{EventTypeEnum::A, PhaseEnum},
         tests::{
             ids::new_id,
             uploaded_archive_tests::tests::{Team, a_match},
         },
         zipped::zip_files,
     };
+    use serde_json::json;
     use std::collections::BTreeMap;
     use zip::CompressionMethod::Stored;
 
     type Row = BTreeMap<String, String>;
 
-    fn rallies(dataset: &Dataset) -> Vec<Row> {
-        let (name, csv) = &dataset.tables[0];
-        assert_eq!(*name, RALLIES);
+    fn rows(dataset: &Dataset, table: &str) -> Vec<Row> {
+        let (_, csv) = dataset.tables.iter().find(|(n, _)| *n == table).unwrap();
         csv::Reader::from_reader(csv.as_slice())
             .deserialize()
             .map(|row| row.unwrap())
             .collect()
     }
 
-    /// The rallies of a set of these events, we serve first.
-    fn of(codes: &[&str]) -> Vec<Row> {
-        let content = zip_files(&Team::new().files(codes), Stored).unwrap();
+    fn dataset_of(files: Vec<(String, Vec<u8>)>) -> Dataset {
         let dataset = extract(&[Source {
             name: "m".into(),
-            content,
+            content: zip_files(&files, Stored).unwrap(),
         }])
         .unwrap();
-        assert_eq!(
-            dataset.report.archives[0].status,
-            Status::Extracted,
-            "{:?}",
-            dataset.report.archives[0].errors
-        );
-        rallies(&dataset)
+        let archive = &dataset.report.archives[0];
+        assert_eq!(archive.status, Status::Extracted, "{:?}", archive.errors);
+        dataset
+    }
+
+    /// The rallies of a set of these events, we serve first.
+    fn of(codes: &[&str]) -> Vec<Row> {
+        rows(&dataset_of(Team::new().files(codes)), RALLIES)
     }
 
     /// The values of the columns, separated by a space.
@@ -130,9 +129,11 @@ mod tests {
             },
         ];
         let dataset = extract(&sources).unwrap();
-        let rows = rallies(&dataset);
+        let touches = rows(&dataset, TOUCHES);
+        let rows = rows(&dataset, RALLIES);
         assert_eq!(dataset.report.summary.discarded, 1);
         assert_eq!(dataset.report.summary.rows.rallies, rows.len());
+        assert_eq!(dataset.report.summary.rows.touches, touches.len());
         for side in ["a", "b"] {
             for set in &m.sets {
                 let snapshot = set.compute_snapshot(m.max_substitutions).unwrap();
@@ -173,58 +174,159 @@ mod tests {
                     .map(|(_, n)| n)
                     .sum();
                 assert_eq!(first, counted as usize);
+                let touches: Vec<&Row> = touches
+                    .iter()
+                    .filter(|t| t["side"] == side && t["set"] == number)
+                    .collect();
+                let events = snapshot.stats.events.iter(|_| true).map(|(_, n)| n);
+                assert_eq!(touches.len(), events.sum::<u32>() as usize);
+                let firsts = touches.iter().filter(|t| t["first_attack"] == "true");
+                let counted = snapshot.stats.first_rallies.iter(|k| k.ending == A);
+                assert_eq!(
+                    firsts.count(),
+                    counted.map(|(_, n)| n as usize).sum::<usize>()
+                );
             }
         }
     }
 
-    /// The header is written by hand: the rows have its columns.
+    /// The names written with no rows are the fields of the rows.
     #[test]
     fn the_columns_are_the_fields_in_order() {
-        let mut writer = csv::Writer::from_writer(vec![]);
-        let row = RallyRow {
-            archive: String::new(),
-            side: "a",
-            set: 1,
-            rally: 1,
-            state_before: 0,
-            state_after: 1,
-            sets_won_us: 0,
-            sets_won_them: 0,
-            score_us: 0,
-            score_them: 0,
-            score_diff: 0,
-            late: false,
-            close: true,
-            point_streak_us: 0,
-            point_streak_them: 0,
-            phase: "break",
-            rotation: 1,
-            setter_front_row: false,
-            reception_evaluation: None,
-            reception_scheme: None,
-            inverted_p1: None,
-            recorded_playing_events: 1,
-            evaluated_fundamentals: 0,
-            recorded_attacks: 0,
-            covered: false,
-            first_rally_ending: None,
-            first_rally_ending_eval: None,
-            side_out_possessions: None,
-            won: true,
-            terminal_event_type: crate::shapes::enums::EventTypeEnum::OE,
-            terminal_evaluation: None,
-            point_attribution: "their_error",
-            score_us_after: 1,
-            score_them_after: 0,
+        let headers = |dataset: Dataset| -> Vec<String> {
+            let tables = dataset.tables.into_iter();
+            tables
+                .map(|(_, csv)| String::from_utf8(csv).unwrap())
+                .map(|csv| csv.lines().next().unwrap().to_string())
+                .collect()
         };
-        writer.serialize(row).unwrap();
-        let csv = String::from_utf8(writer.into_inner().unwrap()).unwrap();
-        assert_eq!(csv.lines().next().unwrap(), RallyRow::COLUMNS.join(","));
-        // with no rows too
-        let none = extract(&[]).unwrap();
+        let none = headers(extract(&[]).unwrap());
         assert_eq!(
-            String::from_utf8(none.tables[0].1.clone()).unwrap(),
-            RallyRow::COLUMNS.join(",") + "\n"
+            none,
+            [RallyRow::COLUMNS.join(","), TouchRow::COLUMNS.join(",")]
         );
+        assert_eq!(headers(dataset_of(Team::new().files(&["S#"]))), none);
+    }
+
+    fn touches_of(codes: &[&str]) -> Vec<Row> {
+        rows(&dataset_of(Team::new().files(codes)), TOUCHES)
+    }
+
+    #[test]
+    fn a_touch_tells_who_played_it_and_what_came_before() {
+        let touches = touches_of(&["S+", "D-", "A!", "D!", "A#", "S=", "OE"]);
+        let all =
+            |columns: &str| -> Vec<String> { touches.iter().map(|t| told(t, columns)).collect() };
+        assert_eq!(
+            all("rally event_index source_row state_before state_after terminal")[3..6],
+            ["1 4 4 3 4 false", "1 5 5 4 5 true", "2 1 6 5 6 true"]
+        );
+        // the setter serves, the outside hitter attacks from 4 in break
+        assert_eq!(
+            all("role lineup_role rotational_position back_row conventional_attack_zone")[..3],
+            [
+                "setter setter 1 true none",
+                "libero libero 6 true none",
+                "outside-hitter oh1 2 false 4",
+            ]
+        );
+        // where they play, once the serve is made
+        assert_eq!(all("playing_position")[..3], ["none", "5", "4"]);
+        assert_eq!(all("player_ref")[1], all("player_ref")[3]);
+        assert_eq!(
+            all("previous_event_type previous_evaluation recorded_attacks_before")[..5],
+            ["none none 0", "S + 0", "D - 0", "A ! 1", "D ! 1"]
+        );
+        assert_eq!(
+            all("cover counter_attack first_attack")[1..5],
+            [
+                "false none none",
+                "none true false",
+                "true none none",
+                "none true false"
+            ]
+        );
+        assert_eq!(
+            all("ball_side_before ball_side_after point_winner won")[..6],
+            [
+                "us them none true",
+                "them us none true",
+                "us us none true",
+                "us us none true",
+                "us none us true",
+                "us none them false",
+            ]
+        );
+        assert_eq!(
+            all("score_us score_them score_us_after score_them_after")[3..6],
+            ["0 0 0 0", "0 0 1 0", "1 0 1 1"]
+        );
+    }
+
+    /// Why a cell is empty, by the columns of its row.
+    #[test]
+    fn an_empty_field_tells_why() {
+        let team = Team::new();
+        // the same serve, dig and attack, then what each version saved
+        let status = |serve: &str, attack: &str| -> Vec<Row> {
+            let mut files = team.files(&["S+", "D+", "A#"]);
+            let csv = files.iter_mut().find(|(n, _)| n.ends_with("events.csv"));
+            let (_, csv) = csv.unwrap();
+            let lines = [("S+", serve), ("D+", serve), ("A#", attack)];
+            *csv = lines
+                .map(|(code, more)| format!("{}{more}\n", team.row(code)))
+                .concat()
+                .into_bytes();
+            rows(&dataset_of(files), TOUCHES)
+        };
+        let of = |row: &Row| -> serde_json::Value {
+            serde_json::from_str(&row["field_status"]).unwrap_or_default()
+        };
+        // up to v0.4.3
+        let old = status("", "");
+        assert_eq!(
+            of(&old[0]),
+            json!({
+                "serve_type": "not_in_format",
+                "serve_start": "not_in_format",
+                "target": "not_in_format"
+            })
+        );
+        // up to v1.7.0: a high set; 127 is no target, 7 no blockers
+        let unknown = (127 << 3) | (7 << 10);
+        let seven = status(",,", &format!(",A,{unknown}"));
+        assert_eq!(of(&seven[1]), json!({ "target": "not_told" }));
+        assert_eq!(
+            of(&seven[2]),
+            json!({
+                "target": "unknown_code",
+                "blockers": "unknown_code",
+                "attack_start_zone": "not_in_format",
+                "setter_call": "not_in_format",
+                "attack_hit": "not_in_format"
+            })
+        );
+        assert_eq!(told(&seven[2], "set_type attack_without_set"), "A false");
+        // since then: from 9, the hit told, to the whole zone 6
+        let ten = status(",,,,,", &format!(",A,{},9,,T", 6 << 3));
+        assert_eq!(
+            of(&ten[2]),
+            json!({ "blockers": "not_told", "setter_call": "not_told" })
+        );
+        let columns = "target target_kind target_zones attack_start_zone conventional_attack_zone";
+        assert_eq!(told(&ten[2], columns), "6 zone {\"6\":1.0} 9 4");
+    }
+
+    /// A rally cut by the end of the file is in no table, and it's told.
+    #[test]
+    fn a_rally_not_finished_is_told() {
+        let dataset = dataset_of(Team::new().files(&["S#", "S+", "D+"]));
+        assert_eq!(rows(&dataset, TOUCHES).len(), 1);
+        let left: Vec<usize> = dataset.report.archives[0]
+            .unfinished_rows
+            .iter()
+            .map(|r| r.row)
+            .collect();
+        assert_eq!(left, [2, 3]);
     }
 }

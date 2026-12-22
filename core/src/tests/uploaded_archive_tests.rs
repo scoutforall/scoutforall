@@ -55,7 +55,7 @@ pub(crate) mod tests {
 
         /// The row of an event written as `A#`, with the columns up to
         /// v0.4.3.
-        fn row(&self, code: &str) -> String {
+        pub(crate) fn row(&self, code: &str) -> String {
             let (event, eval) = match code.len() {
                 2 if !code.ends_with(|c: char| c.is_alphabetic()) => code.split_at(1),
                 _ => (code, ""),

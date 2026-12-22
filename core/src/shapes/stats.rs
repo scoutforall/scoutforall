@@ -590,8 +590,14 @@ impl AttackKey {
     /// straight over (`/`) they played the ball, and our dig or block
     /// wasn't scouted.
     pub fn is_counter_attack(&self) -> bool {
+        Self::counter_attack_after(self.prev_type, self.prev_eval)
+    }
+
+    /// Whether an attack after this event is a counter-attack, also one
+    /// with no zone, that has no key (see `is_counter_attack`).
+    pub fn counter_attack_after(prev_type: EventTypeEnum, prev_eval: Option<EvalEnum>) -> bool {
         !matches!(
-            (self.prev_type, self.prev_eval),
+            (prev_type, prev_eval),
             (EventTypeEnum::P, Some(eval)) if eval != EvalEnum::Over
         )
     }

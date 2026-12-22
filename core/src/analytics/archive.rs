@@ -36,6 +36,9 @@ const EVENT_COLUMNS: [usize; 3] = [5, 7, 10];
 /// The columns of a row with the details of the attacks.
 const DETAILED_COLUMNS: usize = 10;
 
+/// The columns of the rows with the technique and the flags.
+const TECHNIQUE_COLUMNS: usize = 7;
+
 /// The match of an archive.
 #[derive(Debug)]
 pub struct UploadedMatch {
@@ -86,9 +89,23 @@ pub struct UploadedSet {
 pub struct UploadedRow {
     /// from 1
     pub row: usize,
+    /// how many columns it has: the ones missing its version didn't have
+    pub columns: usize,
     pub saved: EventEntry,
     /// as the current rules tell it, `None` when they leave it out
     pub told: Option<EventEntry>,
+}
+
+impl UploadedRow {
+    /// Whether its version saved the technique and the flags.
+    pub fn has_technique(&self) -> bool {
+        self.columns >= TECHNIQUE_COLUMNS
+    }
+
+    /// Whether its version saved the details of an attack.
+    pub fn has_attack_details(&self) -> bool {
+        self.columns >= DETAILED_COLUMNS
+    }
 }
 
 impl UploadedSet {
@@ -173,7 +190,13 @@ impl ArchiveIssue {
 struct SavedSet {
     side: Side,
     start: SetEntry,
-    events: Vec<EventEntry>,
+    events: Vec<SavedEvent>,
+}
+
+/// An event as saved, with the columns of its row.
+struct SavedEvent {
+    columns: usize,
+    event: EventEntry,
 }
 
 /// The match of an archive, or why it's refused: more than one reason when
@@ -319,7 +342,7 @@ fn saved_sets(
 
 /// The events of a file, one a row, and whether a row has the details of
 /// the attacks.
-fn saved_events(csv: &[u8]) -> Result<(Vec<EventEntry>, bool), ArchiveIssue> {
+fn saved_events(csv: &[u8]) -> Result<(Vec<SavedEvent>, bool), ArchiveIssue> {
     let whole = whole_rows(csv);
     let rows = event_rows(whole);
     if whole.len() < csv.len() {
@@ -338,7 +361,10 @@ fn saved_events(csv: &[u8]) -> Result<(Vec<EventEntry>, bool), ArchiveIssue> {
                     "{} columns, expected 5, 7 or 10",
                     row.columns
                 ))),
-                Ok(event) => Ok(event),
+                Ok(event) => Ok(SavedEvent {
+                    columns: row.columns,
+                    event,
+                }),
                 Err(e) => Err(issue(e.to_string())),
             }
         })
@@ -416,15 +442,19 @@ fn replayed_set(
     max_substitutions: u8,
     rules: ScoutingRulesEnum,
 ) -> Result<UploadedSet, ArchiveIssue> {
-    let touches: Vec<(Side, EventEntry)> =
-        set.events.iter().map(|e| (set.side, e.clone())).collect();
+    let touches: Vec<(Side, EventEntry)> = set
+        .events
+        .iter()
+        .map(|e| (set.side, e.event.clone()))
+        .collect();
     let rows: Vec<UploadedRow> = translate_rows(Some(rules), &touches)
         .into_iter()
         .zip(&set.events)
         .zip(1..)
         .map(|((told, saved), row)| UploadedRow {
             row,
-            saved: saved.clone(),
+            columns: saved.columns,
+            saved: saved.event.clone(),
             told: told.map(|(_, event)| event),
         })
         .collect();

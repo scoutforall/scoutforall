@@ -243,7 +243,10 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
         files.sort();
-        assert_eq!(files, ["notes.txt", "rallies.csv", "report.json"]);
+        assert_eq!(
+            files,
+            ["notes.txt", "rallies.csv", "report.json", "touches.csv"]
+        );
 
         let (status, out, _) = ran(&[&bad, "--output", &output]);
         assert_eq!(status, 0);
@@ -273,7 +276,10 @@ mod tests {
             set: 1,
             row: 1,
         };
-        let rows = Rows { rallies: 1 };
+        let rows = Rows {
+            rallies: 1,
+            touches: 1,
+        };
         let report = Report {
             schema_version: 1,
             app_version: "1",
@@ -293,6 +299,7 @@ mod tests {
                     differing_rows: vec![row],
                 }),
                 left_out_rows: vec![row],
+                unfinished_rows: vec![row],
                 rows: Some(rows),
                 errors: vec![IssueReport {
                     kind: IssueKind::NotReplayed,

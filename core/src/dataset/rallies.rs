@@ -1,13 +1,11 @@
 //! `rallies.csv`: a row for each rally finished, as its side scouted it.
 
-use super::side_code;
+use super::{phase_code, replay::Rally, side_code};
 use crate::{
-    analytics::archive::{ArchiveIssue, IssueKind, UploadedSet},
     domain::Side,
     shapes::{
-        enums::{EvalEnum, EventTypeEnum, LineupRulesEnum, PhaseEnum, TeamSideEnum},
-        set::Refused,
-        snapshot::{EventEntry, Snapshot},
+        enums::{EvalEnum, EventTypeEnum, TeamSideEnum},
+        snapshot::EventEntry,
     },
 };
 use serde::Serialize;
@@ -122,163 +120,55 @@ fn attribution(event: &EventEntry, winner: TeamSideEnum) -> &'static str {
     }
 }
 
-/// How a rally starts.
-#[derive(Clone, Copy)]
-struct Start {
-    state: usize,
-    score: (u8, u8),
-    phase: PhaseEnum,
-    rotation: u8,
-}
-
-impl Start {
-    fn of(state: usize, snapshot: &Snapshot) -> Option<Self> {
-        Some(Start {
-            state,
-            score: (snapshot.score_us, snapshot.score_them),
-            phase: snapshot.current_lineup.get_current_phase(),
-            rotation: snapshot
-                .current_lineup
-                .get_current_rotation()
-                .ok()?
-                .saturating_add(1),
-        })
-    }
-}
-
-/// How many of the last points `team` won in a row.
-fn streak(points: &[TeamSideEnum], team: TeamSideEnum) -> usize {
-    points.iter().rev().take_while(|p| **p == team).count()
-}
-
-/// The rallies of the sets of a side, by number.
-pub(super) fn rows(
-    archive: &str,
-    side: Side,
-    sets: &[UploadedSet],
-    max_substitutions: u8,
-) -> Result<Vec<RallyRow>, ArchiveIssue> {
-    let mut rows = vec![];
-    let mut won = (0u8, 0u8);
-    let mut next_state = 0;
-    for set in sets {
-        let mut state = next_state;
-        let number = set.start.set_number;
-        // read back, it replayed: not expected
-        let failed = |refused: Refused| ArchiveIssue {
-            side: Some(side),
-            set: Some(number),
-            ..ArchiveIssue::new(
-                IssueKind::NotReplayed,
-                format!("event {:?} of the ones told", refused.index),
-            )
-        };
-        let rules = set.start.lineup_rules.unwrap_or(LineupRulesEnum::CURRENT);
-        let start = set
-            .start
-            .replay_each([], max_substitutions, rules, |_| ())
-            .map_err(failed)?;
-        let mut before = Start::of(state, &start);
-        // the events of the rally being played
-        let mut played: Vec<&EventEntry> = vec![];
-        let mut events = set.events().map(|(_, event)| event);
-        let mut first = None;
-        let mut rally = 0;
-        let end = set
-            .start
-            .replay_each(
-                set.events().map(|(_, event)| event),
-                max_substitutions,
-                rules,
-                |after| {
-                    state += 1;
-                    let Some(event) = events.next() else { return };
-                    if event.event_type.changes_lineup() {
-                        before = Start::of(state, after);
-                        return;
-                    }
-                    played.push(event);
-                    first = after.last_first_rally.clone().or(first.take());
-                    let winner = event.event_type.rally_winner(event.eval);
-                    if let (Some(winner), Some(start)) = (winner, before) {
-                        rally += 1;
-                        let points = after
-                            .points
-                            .split_last()
-                            .map(|(_, before)| before)
-                            .unwrap_or_default();
-                        let situation = after.last_key.as_ref().map(|k| k.situation);
-                        let moment = situation.map(|s| s.moment).unwrap_or_default();
-                        rows.push(RallyRow {
-                            archive: archive.to_string(),
-                            side: side_code(side),
-                            set: number,
-                            rally,
-                            state_before: start.state,
-                            state_after: state,
-                            sets_won_us: won.0,
-                            sets_won_them: won.1,
-                            score_us: start.score.0,
-                            score_them: start.score.1,
-                            score_diff: i16::from(start.score.0) - i16::from(start.score.1),
-                            late: moment.late,
-                            close: moment.close,
-                            point_streak_us: streak(points, TeamSideEnum::Us),
-                            point_streak_them: streak(points, TeamSideEnum::Them),
-                            phase: match start.phase {
-                                PhaseEnum::Break => "break",
-                                PhaseEnum::SideOut => "side_out",
-                            },
-                            rotation: start.rotation,
-                            setter_front_row: (2..=4).contains(&start.rotation),
-                            reception_evaluation: situation.and_then(|s| s.reception),
-                            reception_scheme: situation
-                                .and_then(|s| s.scheme)
-                                .map(|scheme| scheme.players()),
-                            inverted_p1: situation.and_then(|s| s.inverted_p1),
-                            recorded_playing_events: played.len(),
-                            evaluated_fundamentals: evaluated(&played),
-                            recorded_attacks: played
-                                .iter()
-                                .filter(|e| e.event_type == EventTypeEnum::A)
-                                .count(),
-                            covered: evaluated(&played) > 0,
-                            first_rally_ending: first.as_ref().map(|k| k.ending),
-                            first_rally_ending_eval: first.as_ref().and_then(|k| k.ending_eval),
-                            side_out_possessions: after
-                                .last_possession
-                                .as_ref()
-                                .map(|k| k.possession),
-                            won: winner == TeamSideEnum::Us,
-                            terminal_event_type: event.event_type,
-                            terminal_evaluation: event.eval,
-                            point_attribution: attribution(event, winner),
-                            score_us_after: after.score_us,
-                            score_them_after: after.score_them,
-                        });
-                    }
-                    if winner.is_some() {
-                        played.clear();
-                        first = None;
-                        before = Start::of(state, after);
-                    }
-                },
-            )
-            .map_err(failed)?;
-        match end.get_set_winner(number) {
-            Some(TeamSideEnum::Us) => won.0 += 1,
-            Some(TeamSideEnum::Them) => won.1 += 1,
-            None => (),
-        }
-        // the start of the next set
-        next_state = state + 1;
-    }
-    Ok(rows)
-}
-
-fn evaluated(events: &[&EventEntry]) -> usize {
-    events
+/// The row of a rally: `None` for one with no events, there are none.
+pub(super) fn row(archive: &str, side: Side, rally: &Rally) -> Option<RallyRow> {
+    let last = rally.touches.last()?;
+    let event = last.event;
+    let start = &rally.start;
+    let situation = last.key.as_ref().map(|k| k.situation);
+    let moment = situation.map(|s| s.moment).unwrap_or_default();
+    let first = rally.touches.iter().find_map(|t| t.first_rally.as_ref());
+    let evaluated = rally
+        .touches
         .iter()
-        .filter(|e| e.event_type.requires_evaluation() && e.eval.is_some())
-        .count()
+        .filter(|t| t.event.event_type.requires_evaluation() && t.event.eval.is_some())
+        .count();
+    Some(RallyRow {
+        archive: archive.to_string(),
+        side: side_code(side),
+        set: rally.set,
+        rally: rally.number,
+        state_before: start.state,
+        state_after: last.state_after,
+        sets_won_us: rally.sets_won.0,
+        sets_won_them: rally.sets_won.1,
+        score_us: start.score.0,
+        score_them: start.score.1,
+        score_diff: i16::from(start.score.0) - i16::from(start.score.1),
+        late: moment.late,
+        close: moment.close,
+        point_streak_us: rally.streak.0,
+        point_streak_them: rally.streak.1,
+        phase: phase_code(start.phase),
+        rotation: start.rotation,
+        setter_front_row: start.setter_front_row(),
+        reception_evaluation: situation.and_then(|s| s.reception),
+        reception_scheme: situation
+            .and_then(|s| s.scheme)
+            .map(|scheme| scheme.players()),
+        inverted_p1: situation.and_then(|s| s.inverted_p1),
+        recorded_playing_events: rally.touches.len(),
+        evaluated_fundamentals: evaluated,
+        recorded_attacks: rally.attacks_before(rally.touches.len()),
+        covered: evaluated > 0,
+        first_rally_ending: first.map(|k| k.ending),
+        first_rally_ending_eval: first.and_then(|k| k.ending_eval),
+        side_out_possessions: last.possession,
+        won: rally.winner == TeamSideEnum::Us,
+        terminal_event_type: event.event_type,
+        terminal_evaluation: event.eval,
+        point_attribution: attribution(event, rally.winner),
+        score_us_after: rally.score_after.0,
+        score_them_after: rally.score_after.1,
+    })
 }

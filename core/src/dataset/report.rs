@@ -31,6 +31,26 @@ pub struct Summary {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Rows {
     pub rallies: usize,
+    pub touches: usize,
+}
+
+impl Rows {
+    fn text(&self) -> String {
+        format!(
+            "{}, {}",
+            counted(self.rallies, "rally", "rallies"),
+            counted(self.touches, "touch", "touches")
+        )
+    }
+}
+
+impl std::iter::Sum for Rows {
+    fn sum<I: Iterator<Item = Rows>>(rows: I) -> Rows {
+        rows.fold(Rows::default(), |a, b| Rows {
+            rallies: a.rallies + b.rallies,
+            touches: a.touches + b.touches,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -48,6 +68,8 @@ pub struct ArchiveReport {
     pub scouting_rules: Option<RulesReport>,
     /// the rows of the events today's rules leave out
     pub left_out_rows: Vec<RowReport>,
+    /// the rows of the rallies not finished (a set interrupted): in no table
+    pub unfinished_rows: Vec<RowReport>,
     pub rows: Option<Rows>,
     pub errors: Vec<IssueReport>,
 }
@@ -142,7 +164,12 @@ fn left_out(side: Side, sets: &[UploadedSet]) -> impl Iterator<Item = RowReport>
 }
 
 impl ArchiveReport {
-    pub(super) fn extracted(source: &Source, m: &UploadedMatch, rows: Rows) -> Self {
+    pub(super) fn extracted(
+        source: &Source,
+        m: &UploadedMatch,
+        unfinished_rows: Vec<RowReport>,
+        rows: Rows,
+    ) -> Self {
         let (told, differing) = match &m.rules.source {
             RulesSource::Declared => ("declared", &[][..]),
             RulesSource::Deduced => ("deduced", &[][..]),
@@ -167,6 +194,7 @@ impl ArchiveReport {
             left_out_rows: left_out(Side::A, &m.a)
                 .chain(left_out(Side::B, m.b.as_deref().unwrap_or_default()))
                 .collect(),
+            unfinished_rows,
             rows: Some(rows),
             errors: vec![],
         }
@@ -179,6 +207,7 @@ impl ArchiveReport {
             status: Status::Discarded,
             scouting_rules: None,
             left_out_rows: vec![],
+            unfinished_rows: vec![],
             rows: None,
             errors: issues.iter().map(IssueReport::of).collect(),
         }
@@ -192,7 +221,7 @@ impl ArchiveReport {
                 "EXTRACTED  {name:width$}  rules {} ({}), {}",
                 version(rules.version),
                 rules.source,
-                counted(rows.rallies, "rally", "rallies"),
+                rows.text(),
             ));
             if !rules.differing_rows.is_empty() {
                 lines.push(format!(
@@ -206,6 +235,13 @@ impl ArchiveReport {
                     "           {} left out by today's rules: {}",
                     counted(self.left_out_rows.len(), "row", "rows"),
                     places(&self.left_out_rows)
+                ));
+            }
+            if !self.unfinished_rows.is_empty() {
+                lines.push(format!(
+                    "           {} of a rally not finished: {}",
+                    counted(self.unfinished_rows.len(), "row", "rows"),
+                    places(&self.unfinished_rows)
                 ));
             }
         } else {
@@ -251,13 +287,7 @@ impl Report {
                 archives: archives.len(),
                 extracted,
                 discarded: archives.len() - extracted,
-                rows: Rows {
-                    rallies: archives
-                        .iter()
-                        .filter_map(|a| a.rows)
-                        .map(|rows| rows.rallies)
-                        .sum(),
-                },
+                rows: archives.iter().filter_map(|a| a.rows).sum(),
             },
             archives,
         }
@@ -281,7 +311,7 @@ impl Report {
             counted(self.summary.archives, "archive", "archives"),
             self.summary.extracted,
             self.summary.discarded,
-            counted(self.summary.rows.rallies, "rally", "rallies"),
+            self.summary.rows.text(),
         )
     }
 }

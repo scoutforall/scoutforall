@@ -215,6 +215,34 @@ impl EventFlags {
         Self(self.0 & !SERVE_START | bits)
     }
 
+    /// Whether something is written where the target goes: with no
+    /// `target`, a code this version doesn't know. So the ones below.
+    pub fn has_target_code(&self) -> bool {
+        self.0 & TARGET != 0
+    }
+
+    pub fn has_blockers_code(&self) -> bool {
+        self.0 & BLOCKERS != 0
+    }
+
+    pub fn has_serve_start_code(&self) -> bool {
+        self.0 & SERVE_START != 0
+    }
+
+    /// The reception formation written, `None` when nothing is (three, the
+    /// default) or its code isn't known (`has_reception_code`).
+    pub fn written_reception(&self) -> Option<ReceptionSchemeEnum> {
+        match self.0 & RECEPTION {
+            RECEPTION_FOUR => Some(ReceptionSchemeEnum::Four),
+            RECEPTION_TWO => Some(ReceptionSchemeEnum::Two),
+            _ => None,
+        }
+    }
+
+    pub fn has_reception_code(&self) -> bool {
+        self.0 & RECEPTION != 0
+    }
+
     /// The flags of the column: empty is none.
     pub fn parse(column: &str) -> Result<Self, AppError> {
         match column {
