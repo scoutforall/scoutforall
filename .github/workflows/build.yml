@@ -66,7 +66,9 @@ jobs:
         platforms:
           - os: macos-15
             target: aarch64-apple-darwin
-          - os: ubuntu-latest
+          # not the latest: who has an older glibc than the one it's built
+          # with can't start the app
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
