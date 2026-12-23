@@ -18,6 +18,7 @@ pub(crate) mod tests {
         domain::{CompetitionFormat, Side, Stage},
         legacy::archive::{Archive, read_archive},
         shapes::{
+            country::CountryCode,
             enums::{LineupRulesEnum, ScoutingRulesEnum},
             r#match::{MatchEntry, MatchSource},
         },
@@ -161,12 +162,14 @@ pub(crate) mod tests {
             &m,
             files.clone(),
             None,
+            None,
             false,
             MatchContext::default(),
             None,
         )
         .unwrap();
-        let both = match_archive_of(&m, files, None, true, context, Some(side_b)).unwrap();
+        let abroad = CountryCode::parse("SI");
+        let both = match_archive_of(&m, files, None, abroad, true, context, Some(side_b)).unwrap();
         for (archive, has_b) in [(one, false), (both, true)] {
             let read = read_uploaded(&archive).unwrap();
             assert_eq!(read.rules.rules, ScoutingRulesEnum::CURRENT);
@@ -179,6 +182,8 @@ pub(crate) mod tests {
                 MatchContext::default()
             };
             assert_eq!(read.metadata.context, told);
+            // nor those before v1.11 of the country of B
+            assert_eq!(read.metadata.opponent_country, abroad.filter(|_| has_b));
             for sets in [Some(&read.a), read.b.as_ref()].into_iter().flatten() {
                 assert_eq!(sets.len(), m.sets.len());
                 for (read, set) in sets.iter().zip(&m.sets) {

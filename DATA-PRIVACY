@@ -19,6 +19,7 @@ archive with:
 - the match: date, home or away, gender, year, classification and country
   of the team, maximum number of substitutions, where the events come from
   (scouted, or imported from a DataVolley file);
+- the country of the opponent when it is one of your teams and has one;
 - each set: the lineup and the scouted events (time, type, evaluation,
   technique and, for an attack, where it starts, the call of the setter and
   the type of hit);
