@@ -577,7 +577,7 @@ mod tests {
                         // B a team, when its side is a team: the match on both sides
                         let opponent = match team_plan(&file, side.other(), new_team(), &sequence())
                         {
-                            Ok(b) => crate::dvw::import::OpponentPlan::Team(b),
+                            Ok(b) => crate::dvw::import::OpponentPlan::Team(Box::new(b)),
                             Err(_) => crate::dvw::import::OpponentPlan::Name(String::new()),
                         };
                         let labels = crate::localization::Language::default().labels();

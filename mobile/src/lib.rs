@@ -1232,6 +1232,9 @@ pub struct DvwReady {
     /// team: the touches of B left out (TODO/001); none on both sides or
     /// against a name.
     pub one_side: Option<String>,
+    /// The numbers that other players of the teams have already, and who:
+    /// the players of the file go in beside them. None when none.
+    pub shared_numbers: Option<String>,
 }
 
 /// What an import saved.
@@ -6127,6 +6130,15 @@ impl Scout4All {
                 ),
                 ImportedSides::A(None) | ImportedSides::Both(_) => None,
             },
+            shared_numbers: Some(
+                [Some(&team), opponent.team()]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| t.describe_shared_numbers(labels))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+            .filter(|told| !told.is_empty()),
         })
     }
 
@@ -13183,6 +13195,7 @@ pub(crate) mod tests {
                 match_numbers: 0,
                 competition: Some("Test".into()),
                 one_side: None,
+                shared_numbers: None,
             }
         );
         assert!(app.teams().unwrap().is_empty(), "checking saves nothing");
@@ -13321,6 +13334,53 @@ pub(crate) mod tests {
             reason(app.plan_dvw(THREE_SETS.to_vec(), itself)),
             "team B can't be team A"
         );
+    }
+
+    /// A number given to another player during the season: told before
+    /// saving, both in the team, each on the score sheet of its own match.
+    #[test]
+    fn a_datavolley_number_of_another_player_of_the_team() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "en");
+        let first = app
+            .import_dvw(THREE_SETS.to_vec(), dvw_choice(DvwSide::Home, None))
+            .unwrap();
+        let later = String::from_utf8(THREE_SETS.to_vec())
+            .unwrap()
+            .replace("Surname2;Name2;", "Other;Olga;")
+            .replace("01/25/2015", "01/31/2015")
+            .into_bytes();
+        let choice = DvwChoice {
+            day: "2015-01-31".into(),
+            ..dvw_choice(DvwSide::Home, Some(first.team_id.clone()))
+        };
+        let ready = app.plan_dvw(later.clone(), choice.clone()).unwrap();
+        assert_eq!((ready.new_players, ready.match_numbers), (1, 0));
+        assert_eq!(
+            ready.shared_numbers.as_deref(),
+            Some(
+                "Home: numbers another player has already: 2 (Name2 Surname2). The players of \
+                 the file are added beside them. If the team is the wrong one, don't import."
+            )
+        );
+        let second = app.import_dvw(later, choice).unwrap();
+        assert_eq!(second.team_id, first.team_id);
+        let on_sheet = |match_id: &str| -> Vec<String> {
+            app.read_match(&first.team_id, match_id)
+                .unwrap()
+                .roster
+                .iter()
+                .filter_map(|id| {
+                    let team = app.team(first.team_id.clone()).unwrap();
+                    team.players
+                        .into_iter()
+                        .find(|p| p.id == id.to_string() && p.number == 2)
+                        .map(|p| p.name)
+                })
+                .collect()
+        };
+        assert_eq!(on_sheet(&first.match_id), vec!["Name2 Surname2"]);
+        assert_eq!(on_sheet(&second.match_id), vec!["Olga Other"]);
     }
 
     /// Team B a team whose side doesn't translate: the match only from

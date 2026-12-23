@@ -628,10 +628,10 @@ impl DvwScreen {
         let summary = self.summary(s, c);
         match &self.step {
             Step::Ready(ready, _) => {
-                let one_side: Element<'a, Message> = match &ready.one_side {
-                    Some(why) => notice::banner(Level::Warning, why, c),
-                    None => column![].into(),
-                };
+                let warnings = [&ready.shared_numbers, &ready.one_side]
+                    .into_iter()
+                    .flatten()
+                    .map(|why| notice::banner(Level::Warning, why, c));
                 side_by_side(
                     ui::panel(
                         Some(s.import_dvw),
@@ -650,7 +650,7 @@ impl DvwScreen {
                                     .map(|line| ui::body(line).color(c.muted).into())
                             )
                             .spacing(6),
-                            one_side,
+                            Column::with_children(warnings).spacing(8),
                             ui::answers(
                                 Some((theme::icons::CLOSE, s.dvw_dont_import, Message::Skip)),
                                 theme::icons::IMPORT,

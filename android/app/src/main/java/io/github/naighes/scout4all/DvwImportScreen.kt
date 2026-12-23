@@ -462,6 +462,7 @@ private fun DvwContent(
                     Text(stringResource(R.string.dvw_match_numbers, ready.matchNumbers.toInt()))
                 }
                 ready.competition?.let { Text(stringResource(R.string.dvw_competition, it)) }
+                ready.sharedNumbers?.let { told -> Banner(Level.WARNING, told) }
                 ready.oneSide?.let { why -> Banner(Level.WARNING, why) }
             }
             DvwStep.Done -> when (val result = state.result) {
