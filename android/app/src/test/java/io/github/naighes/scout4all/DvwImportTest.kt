@@ -145,7 +145,7 @@ class DvwImportTest {
             rule.waitForText(string(R.string.dvw_similar_found, "Visiting"))
             next()
             rule.waitForText(
-                "Visiting: not imported, Home – Visiting is saved already, played the same day with the same sets",
+                "Home – Visiting is saved already, played the same day with the same sets",
                 substring = true,
             )
             assertEquals(listOf("Home", "Visiting"), teams().map { it.name }.sorted())
@@ -203,9 +203,11 @@ class DvwImportTest {
             rule.waitForText(string(R.string.dvw_same_name), substring = true)
             next()
             rule.waitForText(
-                "Home: not imported, Home – Visiting is saved already, played the same day with the same sets: " +
+                "Home – Visiting is saved already, played the same day with the same sets: " +
                     "to import it again, delete it first",
             )
+            rule.waitForText(string(R.string.dvw_failed))
+            rule.waitForText(string(R.string.dvw_nothing_saved, "Home"))
             assertEquals(1, teams().size)
         }
     }
