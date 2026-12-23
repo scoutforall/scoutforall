@@ -220,7 +220,7 @@ mod tests {
             &file,
             Side::Home,
             &plan.team,
-            OpponentChoice::New,
+            OpponentChoice::New { country: None },
             &sequence(),
         )
         .expect("team B");
@@ -762,7 +762,7 @@ mod tests {
             &with_visiting(),
             Side::Home,
             &a,
-            OpponentChoice::New,
+            OpponentChoice::New { country: None },
             &sequence(),
         )
         .expect("team B");
@@ -778,6 +778,12 @@ mod tests {
         assert_eq!(names, vec!["Ana Novak", "Eva Krajnc"]);
         assert_eq!(b.roster.len(), 2);
         assert_eq!(plan.name(), "Ljubljana");
+        // from abroad
+        let country = CountryCode::parse("SI");
+        let choice = OpponentChoice::New { country };
+        let plan = opponent_plan(&with_visiting(), Side::Home, &a, choice, &sequence());
+        let b = plan.expect("team B").team().map(|b| b.team.clone());
+        assert_eq!(b.expect("a team").country, country);
     }
 
     /// An existing team B: its players paired as those of A, the others

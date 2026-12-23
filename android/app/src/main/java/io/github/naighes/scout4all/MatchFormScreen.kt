@@ -62,6 +62,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.naighes.scout4all.core.MatchField
 import io.github.naighes.scout4all.core.CompetitionChoice
+import io.github.naighes.scout4all.core.CountryChoice
 import io.github.naighes.scout4all.core.FormatChoice
 import io.github.naighes.scout4all.core.MatchForm
 import io.github.naighes.scout4all.core.MatchSide
@@ -75,6 +76,7 @@ import io.github.naighes.scout4all.core.StageChoice
 import io.github.naighes.scout4all.core.TeamListing
 import io.github.naighes.scout4all.core.MobileException
 import io.github.naighes.scout4all.core.RosterPlayer
+import io.github.naighes.scout4all.core.Scout4All
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
@@ -118,6 +120,9 @@ sealed interface MatchFormState {
         /** what team B may be, offered as it's written: the other teams,
          * then the names met */
         val opponents: List<OpponentChoice> = emptyList(),
+        /** of a new team B, as in the form: the one of team A to start
+         * with */
+        val opponentCountry: CountryChoice? = null,
         val competitions: List<CompetitionChoice> = emptyList(),
         val stages: List<StageChoice> = emptyList(),
         val formats: List<FormatChoice> = emptyList(),
@@ -190,6 +195,10 @@ data class NewPlayer(
     val error: String? = null,
 )
 
+/** The country of a team, the one of the settings without its own. */
+private fun Scout4All.countryOf(team: String): CountryChoice? =
+    team(team).form.country?.let { CountryChoice(it, countryName(it)) }
+
 /** As the form offers team B: a team with its year. */
 fun OpponentChoice.label(): String = year?.let { "$name ($it)" } ?: name
 
@@ -228,8 +237,9 @@ class MatchFormViewModel(
                         }
                         else -> core.matchForm(teamId, matchId)
                     }
+                    val country = core.countryOf(teamId)
                     MatchFormState.Editing(
-                        form,
+                        form.copy(opponentCountry = country?.value),
                         teamId,
                         core.matchRoster(teamId, matchId, form, null).players,
                         // A is chosen only for a new match
@@ -238,6 +248,7 @@ class MatchFormViewModel(
                             else -> emptyList()
                         },
                         opponents = core.opponentChoices(teamId),
+                        opponentCountry = country,
                         competitions = core.competitions(),
                         stages = core.stages(),
                         formats = core.competitionFormats(),
@@ -276,6 +287,11 @@ class MatchFormViewModel(
         change(MatchField.OPPONENT) { it.copy(opponent = choice.name, opponentTeam = choice.team) }
     }
 
+    /** The country of a new team B. */
+    fun opponentCountry(country: CountryChoice) = update { s ->
+        s.copy(form = s.form.copy(opponentCountry = country.value), opponentCountry = country)
+    }
+
     /** A competition picked among the ones offered, by its label. */
     fun pickCompetition(label: String) {
         val editing = mutableState.value as? MatchFormState.Editing ?: return
@@ -294,14 +310,22 @@ class MatchFormViewModel(
                 val editing = mutableState.value as? MatchFormState.Editing ?: return@withLock
                 if (editing.teamId == id) return@withLock
                 try {
+                    // a new team B likely of its country
+                    val country = app.core { it.countryOf(id) }
                     val (roster, opponents, roles) = app.core { core ->
                         val form = editing.form.copy(roster = null, numbers = emptyList())
                         Triple(core.matchRoster(id, matchId, form, null), core.opponentChoices(id), core.roles())
                     }
                     update { s ->
-                        val chosen = s.copy(teamId = id, opponents = opponents, roles = roles, players = roster.players)
+                        val chosen = s.copy(teamId = id, opponents = opponents, opponentCountry = country, roles = roles, players = roster.players)
                         chosen.copy(
-                            form = chosen.linked(s.form.copy(roster = roster.form.roster, numbers = roster.form.numbers)),
+                            form = chosen.linked(
+                                s.form.copy(
+                                    roster = roster.form.roster,
+                                    numbers = roster.form.numbers,
+                                    opponentCountry = country?.value,
+                                ),
+                            ),
                             invalid = null,
                             error = null,
                         )
@@ -660,6 +684,13 @@ private fun MatchFormContent(state: MatchFormState.Editing, model: MatchFormView
                 CheckRow(stringResource(R.string.create_opponent), form.createOpponent, onChecked = { create ->
                     model.change(null) { it.copy(createOpponent = create) }
                 })
+                if (form.createOpponent) {
+                    CountryChoiceField(
+                        stringResource(R.string.opponent_country),
+                        state.opponentCountry,
+                        onPick = model::opponentCountry,
+                    )
+                }
             }
             // a team: scouted too, chosen when the match is created
             if (model.isNew && (form.opponentTeam != null || form.createOpponent)) {

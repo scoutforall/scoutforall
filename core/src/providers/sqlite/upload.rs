@@ -14,12 +14,12 @@ use crate::{
         Database,
         competitions::competition_row,
         matches::{match_uuid, replayed},
-        rows::match_rows,
+        rows::{match_rows, team_row},
         sets::numbered,
         sqlite,
         teams::read_team,
     },
-    shapes::{r#match::MatchEntry, team::TeamEntry},
+    shapes::{country::CountryCode, r#match::MatchEntry, team::TeamEntry},
 };
 use async_trait::async_trait;
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -45,20 +45,31 @@ impl UploadSource for SqliteUploads {
             let (entry, _) = replayed(tx, &team, match_id, &self.language)?;
             let file_id = legacy_id(tx, match_uuid(match_id)?, team_id)?
                 .unwrap_or_else(|| match_id.to_string());
-            let (neutral, context, side_b) = details_of(tx, &team, match_id, &self.language)?;
+            let details = details_of(tx, &team, match_id, &self.language)?;
             Ok(ToUpload {
                 set_files: written_set_files(&entry)?,
                 file_id,
                 entry,
-                neutral,
-                context,
-                side_b,
+                opponent_country: details.opponent_country,
+                neutral: details.neutral,
+                context: details.context,
+                side_b: details.side_b,
             })
         })
     }
 }
 
-/// Whether the match was played on neutral ground, what it's played for
+/// What the upload tells of a match besides team A's side.
+#[derive(Default)]
+struct Details {
+    opponent_country: Option<CountryCode>,
+    neutral: bool,
+    context: MatchContext,
+    side_b: Option<SideB>,
+}
+
+/// The country of team B when it's a team (also when removed since),
+/// whether the match was played on neutral ground, what it's played for
 /// (its competition also when removed since), and team B's sets when both
 /// teams were scouted.
 fn details_of(
@@ -66,9 +77,13 @@ fn details_of(
     team: &TeamEntry,
     match_id: &str,
     language: &Language,
-) -> Result<(bool, MatchContext, Option<SideB>), AppError> {
+) -> Result<Details, AppError> {
     let Some(rows) = match_rows(tx, match_uuid(match_id)?)? else {
-        return Ok((false, MatchContext::default(), None));
+        return Ok(Details::default());
+    };
+    let opponent_country = match &rows.row.team_b {
+        TeamRef::Team(b) => team_row(tx, *b)?.and_then(|b| b.country),
+        TeamRef::Name(_) => None,
     };
     let neutral = rows.row.home == Home::Neutral;
     let competition = rows
@@ -97,7 +112,12 @@ fn details_of(
         }
         _ => None,
     };
-    Ok((neutral, context, side_b))
+    Ok(Details {
+        opponent_country,
+        neutral,
+        context,
+        side_b,
+    })
 }
 
 /// Where the match was before the database, when it was in a folder of

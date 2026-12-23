@@ -595,6 +595,7 @@
     <string name="video_more">Więcej</string>
     <string name="team_a">Drużyna</string>
     <string name="create_opponent">Utwórz jako drużynę</string>
+    <string name="opponent_country">Kraj przeciwnika</string>
     <string name="neutral_game">Neutralny</string>
     <string name="friendly">Towarzyski</string>
     <string name="competition">Rozgrywki</string>

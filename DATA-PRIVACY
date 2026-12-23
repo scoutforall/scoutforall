@@ -1,6 +1,6 @@
 Scout4all - Data collection and privacy
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 Data controller: Nicola Baldi, support@scout4all.com
 
@@ -52,13 +52,14 @@ Keys of teams and matches. So that the same team, and the same match, can
 be recognized among the uploads of different users, when the team has a
 gender and a country, before the archive the program and the app send to
 the upload server the name of the team and of the opponent, with the
-country, gender and season of the team, the date of the match and the score
-of each set. The server writes the names in lowercase, without accents and
-punctuation, and turns all of this into three codes (keys) with a secret
-that only the server knows; it sends the keys back to be put in the
-archive, and keeps nothing of the request, neither in its logs nor
-elsewhere. The keys cannot be turned back into the names. With the secret,
-the developer could only check whether a given name gives a given key.
+country, gender and season of the team, the country of the opponent when it
+is one of your teams, the date of the match and the score of each set. The
+server writes the names in lowercase, without accents and punctuation, and
+turns all of this into three codes (keys) with a secret that only the
+server knows; it sends the keys back to be put in the archive, and keeps
+nothing of the request, neither in its logs nor elsewhere. The keys cannot
+be turned back into the names. With the secret, the developer could only
+check whether a given name gives a given key.
 
 The app sends the archive when the phone is connected to the Internet, also
 later if it wasn't when the match ended: Android does it in the background.

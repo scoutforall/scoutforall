@@ -393,8 +393,9 @@ pub enum OpponentChoice<'a> {
     /// a team of ours, with the players of the file added
     Existing(&'a TeamEntry),
     /// a new team with the name and the players of the file, of the
-    /// season, level, gender and country of team A (likely of its league)
-    New,
+    /// season, level and gender of team A (likely of its league); of its
+    /// country too when none is told
+    New { country: Option<CountryCode> },
 }
 
 /// Team B as the import saves it.
@@ -435,7 +436,7 @@ pub fn opponent_plan(
         OpponentChoice::Existing(b) if b.id == a.id => Err(TeamIssue::OpponentIsTeamA),
         OpponentChoice::Existing(b) => with_players(file, other, b.clone(), false, new_id)
             .map(|b| OpponentPlan::Team(Box::new(b))),
-        OpponentChoice::New => {
+        OpponentChoice::New { country } => {
             let b = TeamEntry {
                 name: team_name(file, other),
                 year: a.year,
@@ -443,7 +444,7 @@ pub fn opponent_plan(
                 id: new_id(),
                 classification: a.classification,
                 gender: a.gender,
-                country: a.country,
+                country: country.or(a.country),
             };
             with_players(file, other, b, true, new_id).map(|t| OpponentPlan::Team(Box::new(t)))
         }

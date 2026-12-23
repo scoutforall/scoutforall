@@ -580,6 +580,7 @@
     <string name="video_more">増やす</string>
     <string name="team_a">チーム</string>
     <string name="create_opponent">チームとして作成</string>
+    <string name="opponent_country">相手チームの国</string>
     <string name="neutral_game">中立</string>
     <string name="friendly">親善試合</string>
     <string name="competition">大会</string>

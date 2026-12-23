@@ -174,7 +174,7 @@ fun bothSides(): Triple<String, String, String> {
         classification = null,
         gender = null,
         country = null,
-        opponent = DvwOpponent.NewTeam,
+        opponent = DvwOpponent.NewTeam(null),
     )
     val m = core { it.importDvw(bytes, choice) }.matchId
     val b = core { it.teams() }.firstNotNullOf { t -> (t as? TeamListing.Team)?.takeIf { it.name == "Visiting" }?.id }

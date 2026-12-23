@@ -86,6 +86,29 @@ fun CountryField(label: String, country: CountryChoice?, error: String?, onClick
     )
 }
 
+/** The field of a country with the list it's chosen from. */
+@Composable
+fun CountryChoiceField(
+    label: String,
+    country: CountryChoice?,
+    onPick: (CountryChoice) -> Unit,
+    error: String? = null,
+) {
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    if (choosing) {
+        CountryDialog(
+            title = label,
+            current = country?.value,
+            onPick = {
+                onPick(it)
+                choosing = false
+            },
+            onDismiss = { choosing = false },
+        )
+    }
+    CountryField(label, country, error) { choosing = true }
+}
+
 /** The countries to choose from, on the whole screen: what's typed narrows
  * them (the core searches the name and the code), the chosen one ticked. */
 @OptIn(ExperimentalMaterial3Api::class)

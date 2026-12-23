@@ -146,7 +146,13 @@ mod tests {
         let (a, _) = two_teams(&p).await;
         let m = p
             .match_writer
-            .create(&a, input(Opponent::NewTeam("Volley Pisa".into())))
+            .create(
+                &a,
+                input(Opponent::NewTeam {
+                    name: "Volley Pisa".into(),
+                    country: None,
+                }),
+            )
             .await
             .unwrap();
         let TeamRef::Team(id) = row(&p.db, &m).team_b else {
@@ -166,6 +172,40 @@ mod tests {
         assert!(b.players.is_empty());
         assert_eq!(m.opponent, "Volley Pisa");
         assert_eq!(p.team_reader.read_all().await.unwrap().len(), 3);
+    }
+
+    /// A new team B from abroad has its own country, as the form tells it.
+    #[tokio::test]
+    async fn team_b_created_from_the_form_keeps_its_country() {
+        let p = Sqlite::new();
+        let (a, _) = two_teams(&p).await;
+        let country = CountryCode::parse("SI");
+        assert_ne!(a.country, country);
+        let form = MatchForm {
+            opponent: "Ljubljana".into(),
+            create_opponent: true,
+            opponent_country: country,
+            ..form_of(
+                &p,
+                &a,
+                &p.match_writer
+                    .create(&a, input(Opponent::Name("Ljubljana".into())))
+                    .await
+                    .unwrap(),
+            )
+        };
+        let m = p
+            .match_writer
+            .create(&a, form.validate(&a, None).unwrap())
+            .await
+            .unwrap();
+        let TeamRef::Team(id) = row(&p.db, &m).team_b else {
+            unreachable!("team B should be a team");
+        };
+        assert_eq!(
+            p.team_reader.read_single(&id).await.unwrap().country,
+            country
+        );
     }
 
     #[tokio::test]
@@ -456,7 +496,10 @@ mod tests {
         for other in [
             Opponent::Team(c.id),
             Opponent::Name("Cascina 2".into()),
-            Opponent::NewTeam("Cascina 3".into()),
+            Opponent::NewTeam {
+                name: "Cascina 3".into(),
+                country: None,
+            },
         ] {
             assert!(p.match_writer.update(&m, input(other)).await.is_err());
         }

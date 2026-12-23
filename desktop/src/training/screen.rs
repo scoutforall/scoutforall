@@ -1709,7 +1709,10 @@ mod tests {
     /// the match opens.
     #[test]
     fn a_new_match_is_made_on_a_day_of_the_calendar() {
-        use crate::form::Message::{Input, Save};
+        use crate::{
+            editors::{MATCH_DATE, MATCH_OPPONENT},
+            form::Message::{Input, Save},
+        };
         let s = strings(LanguageEnum::It);
         let dir = tempfile::tempdir().unwrap();
         let core = app(&dir);
@@ -1727,13 +1730,16 @@ mod tests {
         let Mode::Match(editor) = &screen.mode else {
             panic!("the form of the match")
         };
-        assert_eq!(editor.form.text(3), "2026-03-10");
+        assert_eq!(editor.form.text(MATCH_DATE), "2026-03-10");
         press(&mut screen, BACK_KEY);
         assert!(matches!(screen.mode, Mode::List));
         assert_eq!(screen.calendar.cursor_day(), day);
         screen.update(s, Message::Calendar(calendar::Message::NewMatch));
         assert!(matches!(screen.mode, Mode::Match(_)));
-        screen.update(s, Message::MatchForm(Input(1, "Arezzo".into())));
+        screen.update(
+            s,
+            Message::MatchForm(Input(MATCH_OPPONENT, "Arezzo".into())),
+        );
         // the details, the competition, then the score sheet
         assert!(matches!(
             screen.update(s, Message::MatchForm(Save)),

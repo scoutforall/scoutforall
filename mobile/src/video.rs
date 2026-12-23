@@ -2389,7 +2389,7 @@ pub(crate) mod tests {
         let app =
             Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "en".into()).unwrap();
         let choice = DvwChoice {
-            opponent: DvwOpponent::NewTeam,
+            opponent: DvwOpponent::NewTeam { country: None },
             side: DvwSide::Home,
             day: "2015-01-25".into(),
             max_substitutions: 6,

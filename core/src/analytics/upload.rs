@@ -60,6 +60,10 @@ pub struct KeysTeam {
 #[derive(Debug, Serialize)]
 pub struct KeysOpponent {
     pub name: String,
+    /// its own, when it's a team with one: without it the API takes the
+    /// one of the team, and a team met abroad gets another key
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
 }
 
 /// The keys the API gives back: the same team, and the same match, have
@@ -152,7 +156,11 @@ pub enum UploadScouting {
 
 /// The request of the keys of `m`: none when its team lacks gender or
 /// country, or a set doesn't replay.
-pub(crate) fn keys_request(m: &MatchEntry, neutral: bool) -> Option<KeysRequest> {
+pub(crate) fn keys_request(
+    m: &MatchEntry,
+    opponent_country: Option<CountryCode>,
+    neutral: bool,
+) -> Option<KeysRequest> {
     let (country, gender) = (m.team.country?, m.team.gender?);
     let sets = m.set_scores().ok().filter(|s| !s.is_empty())?;
     Some(KeysRequest {
@@ -164,6 +172,7 @@ pub(crate) fn keys_request(m: &MatchEntry, neutral: bool) -> Option<KeysRequest>
         },
         opponent: KeysOpponent {
             name: m.opponent.clone(),
+            country: opponent_country.map(|c| c.to_string()),
         },
         date: m.date.format("%Y-%m-%d").to_string(),
         sets,
@@ -260,6 +269,8 @@ pub struct ToUpload {
     /// the lineup and the events of each set, in the format of the files:
     /// `set_<n>_descriptor.json`, `set_<n>_events.csv`
     pub set_files: Vec<(String, Vec<u8>)>,
+    /// the country of team B, when it's a team with one, scouted or not
+    pub opponent_country: Option<CountryCode>,
     /// played on neutral ground
     pub neutral: bool,
     /// the competition, its stage, a friendly
@@ -365,14 +376,18 @@ pub fn upload_url() -> Option<String> {
 // retrieve signed URL for sending analytics data, and the keys of the match
 // when asked
 async fn get_signed_url(
-    m: &MatchEntry,
-    neutral: bool,
-    file_id: &str,
+    ToUpload {
+        entry: m,
+        file_id,
+        opponent_country,
+        neutral,
+        ..
+    }: &ToUpload,
     upload_url: &str,
 ) -> Result<(String, Option<MatchKeys>), AppError> {
     let client = http_client()?;
     let uuid = generate_upload_id(m.team.id, file_id);
-    let match_keys = keys_request(m, neutral);
+    let match_keys = keys_request(m, *opponent_country, *neutral);
     let asked = match_keys.is_some();
     let payload = UploadRequest {
         filename: format!("{}.zip", uuid),
@@ -492,7 +507,7 @@ pub async fn upload_next<QR: QueueReader + Send + Sync, QW: QueueWriter + Send +
 
 // process a single upload
 pub(crate) async fn process_single_upload(m: ToUpload, upload_url: &str) -> Result<(), AppError> {
-    let (signed_url, keys) = get_signed_url(&m.entry, m.neutral, &m.file_id, upload_url).await?;
+    let (signed_url, keys) = get_signed_url(&m, upload_url).await?;
     let archive = match_archive_of(&m.entry, m.set_files, keys, m.neutral, m.context, m.side_b)?;
     upload_to_signed_url(&signed_url, archive).await
 }

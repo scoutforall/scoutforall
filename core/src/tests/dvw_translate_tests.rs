@@ -2950,7 +2950,7 @@ PR;3;C;O;Rigore;;;;;";
                 &three_sets_won().text(),
                 Side::Home,
                 new_team(),
-                OpponentChoice::New,
+                OpponentChoice::New { country: None },
             );
             let saved = p.save_with(&team, &b, &plan).await.expect("saved");
             let b_id = b.team().expect("a team").team.id;
@@ -3022,8 +3022,12 @@ PR;3;C;O;Rigore;;;;;";
             use crate::dvw::import::OpponentChoice;
             let p = Providers::new();
             let text = three_sets_won().text();
-            let (home, b, plan) =
-                planned_against(&text, Side::Home, new_team(), OpponentChoice::New);
+            let (home, b, plan) = planned_against(
+                &text,
+                Side::Home,
+                new_team(),
+                OpponentChoice::New { country: None },
+            );
             let saved = p.save_with(&home, &b, &plan).await.expect("saved");
             let visiting = p.team(&b.team().expect("a team").team.id).await;
             let first = p.team(&home.team.id).await;
@@ -3043,7 +3047,7 @@ PR;3;C;O;Rigore;;;;;";
                 &text,
                 Side::Visiting,
                 TeamChoice::Existing(&visiting),
-                OpponentChoice::New,
+                OpponentChoice::New { country: None },
             );
             assert_eq!(
                 p.imported_already(&other, &plan).await,
@@ -3054,7 +3058,7 @@ PR;3;C;O;Rigore;;;;;";
                 &text,
                 Side::Home,
                 TeamChoice::Existing(&first),
-                OpponentChoice::New,
+                OpponentChoice::New { country: None },
             );
             assert_eq!(p.imported_already(&other, &plan).await, Some(saved.id));
             let (team, name, plan) =
@@ -3122,7 +3126,7 @@ PR;3;C;O;Rigore;;;;;";
                 &three_sets_won().text(),
                 Side::Home,
                 new_team(),
-                OpponentChoice::New,
+                OpponentChoice::New { country: None },
             );
             let saved = p.save_with(&team, &b, &plan).await.expect("saved");
             assert_eq!(p.sql("SELECT count(DISTINCT team_id) FROM match_roster"), 2);
@@ -3162,7 +3166,7 @@ PR;3;C;O;Rigore;;;;;";
                 &three_sets_won().text(),
                 Side::Home,
                 new_team(),
-                OpponentChoice::New,
+                OpponentChoice::New { country: None },
             );
             assert!(matches!(&plan.sides, ImportedSides::Both(sets) if sets.len() == 3));
             let saved = p.save_with(&team, &b, &plan).await.expect("saved");

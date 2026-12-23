@@ -410,6 +410,8 @@ pub struct MatchForm {
     pub opponent_team: Option<Uuid>,
     #[uniffi(default = false)]
     pub create_opponent: bool,
+    #[uniffi(default = None)]
+    pub opponent_country: Option<CountryCode>,
     #[uniffi(default = false)]
     pub neutral: bool,
     #[uniffi(default = false)]
@@ -1224,8 +1226,9 @@ pub enum DvwOpponent {
     /// a team of ours, with the players of the file added
     Team { id: String },
     /// a new team with the name and the players of the file, of the
-    /// season, level, gender and country of team A
-    NewTeam,
+    /// season, level and gender of team A; of its country too when none
+    /// is told
+    NewTeam { country: Option<CountryCode> },
 }
 
 /// The import checked, ready to save.
@@ -6926,11 +6929,11 @@ impl Scout4All {
         })?;
         let b = match &choice.opponent {
             DvwOpponent::Team { id } => Some(self.read_team(id)?),
-            DvwOpponent::Name | DvwOpponent::NewTeam => None,
+            DvwOpponent::Name | DvwOpponent::NewTeam { .. } => None,
         };
         let opponent_choice = match (&choice.opponent, &b) {
             (DvwOpponent::Team { .. }, Some(b)) => DvwOpponentChoice::Existing(b),
-            (DvwOpponent::NewTeam, _) => DvwOpponentChoice::New,
+            (DvwOpponent::NewTeam { country }, _) => DvwOpponentChoice::New { country: *country },
             (DvwOpponent::Name | DvwOpponent::Team { .. }, _) => DvwOpponentChoice::Name,
         };
         let opponent = opponent_plan(file, side, &team.team, opponent_choice, &self.new_id)
@@ -12040,7 +12043,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = app(&dir, "en");
         let choice = DvwChoice {
-            opponent: DvwOpponent::NewTeam,
+            opponent: DvwOpponent::NewTeam { country: None },
             ..dvw_choice(DvwSide::Home, None)
         };
         let imported = app.import_dvw(THREE_SETS.to_vec(), choice).unwrap();
@@ -12821,7 +12824,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = app(&dir, "en");
         let choice = DvwChoice {
-            opponent: DvwOpponent::NewTeam,
+            opponent: DvwOpponent::NewTeam { country: None },
             ..dvw_choice(DvwSide::Home, None)
         };
         let imported = app.import_dvw(THREE_SETS.to_vec(), choice).unwrap();
@@ -12886,7 +12889,10 @@ pub(crate) mod tests {
             let imported = app.import_dvw(THREE_SETS.to_vec(), choice).unwrap();
             app.match_pdf(imported.team_id, imported.match_id).unwrap()
         };
-        let (one, both) = (report(DvwOpponent::Name), report(DvwOpponent::NewTeam));
+        let (one, both) = (
+            report(DvwOpponent::Name),
+            report(DvwOpponent::NewTeam { country: None }),
+        );
         assert!(one.starts_with(b"%PDF") && both.starts_with(b"%PDF"));
         assert!(both.len() > one.len());
     }
@@ -12908,7 +12914,7 @@ pub(crate) mod tests {
             1,
         );
         let choice = DvwChoice {
-            opponent: DvwOpponent::NewTeam,
+            opponent: DvwOpponent::NewTeam { country: None },
             ..dvw_choice(DvwSide::Home, None)
         };
         app.import_dvw(file.into_bytes(), choice).unwrap();
@@ -12963,7 +12969,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = app(&dir, "en");
         let choice = DvwChoice {
-            opponent: DvwOpponent::NewTeam,
+            opponent: DvwOpponent::NewTeam { country: None },
             ..dvw_choice(DvwSide::Home, None)
         };
         let imported = app.import_dvw(THREE_SETS.to_vec(), choice).unwrap();
@@ -12998,7 +13004,7 @@ pub(crate) mod tests {
             .import_dvw(
                 THREE_SETS.to_vec(),
                 DvwChoice {
-                    opponent: DvwOpponent::NewTeam,
+                    opponent: DvwOpponent::NewTeam { country: None },
                     ..dvw_choice(DvwSide::Home, None)
                 },
             )
@@ -13320,7 +13326,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = app(&dir, "en");
         let home = DvwChoice {
-            opponent: DvwOpponent::NewTeam,
+            opponent: DvwOpponent::NewTeam { country: None },
             ..dvw_choice(DvwSide::Home, None)
         };
         let ready = app.plan_dvw(THREE_SETS.to_vec(), home.clone()).unwrap();
@@ -13442,7 +13448,7 @@ pub(crate) mod tests {
             .replacen("a11SM-", "a12SM-", 1);
         let bytes = text.into_bytes();
         let home = DvwChoice {
-            opponent: DvwOpponent::NewTeam,
+            opponent: DvwOpponent::NewTeam { country: None },
             ..dvw_choice(DvwSide::Home, None)
         };
         let ready = app.plan_dvw(bytes.clone(), home).unwrap();
@@ -13872,7 +13878,7 @@ pub(crate) mod tests {
             .import_dvw(
                 THREE_SETS.to_vec(),
                 DvwChoice {
-                    opponent: DvwOpponent::NewTeam,
+                    opponent: DvwOpponent::NewTeam { country: None },
                     ..dvw_choice(DvwSide::Home, None)
                 },
             )
@@ -14227,7 +14233,7 @@ pub(crate) mod tests {
             .import_dvw(
                 THREE_SETS.to_vec(),
                 DvwChoice {
-                    opponent: DvwOpponent::NewTeam,
+                    opponent: DvwOpponent::NewTeam { country: None },
                     ..dvw_choice(DvwSide::Home, None)
                 },
             )
@@ -14297,7 +14303,7 @@ pub(crate) mod tests {
             .import_dvw(
                 text.into_bytes(),
                 DvwChoice {
-                    opponent: DvwOpponent::NewTeam,
+                    opponent: DvwOpponent::NewTeam { country: None },
                     ..dvw_choice(DvwSide::Home, None)
                 },
             )

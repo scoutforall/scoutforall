@@ -3338,7 +3338,7 @@ pub(crate) mod screen_tests {
     #[test]
     fn the_actions_of_b_open_in_the_video() {
         let dir = tempfile::tempdir().unwrap();
-        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam);
+        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam { country: None });
         let (the_match, _) = core.video(&team, &m).unwrap();
         let path = dir.path().join("a.mp4");
         let profile = VideoProfile {
@@ -3380,7 +3380,7 @@ pub(crate) mod screen_tests {
     #[test]
     fn the_actions_of_a_team_seen_as_b() {
         let dir = tempfile::tempdir().unwrap();
-        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam);
+        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam { country: None });
         let (the_match, _) = core.video(&team, &m).unwrap();
         let path = dir.path().join("a.mp4");
         std::fs::copy(
@@ -3451,7 +3451,7 @@ pub(crate) mod screen_tests {
     #[test]
     fn the_video_from_b_saves_the_profile_of_a() {
         let dir = tempfile::tempdir().unwrap();
-        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam);
+        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam { country: None });
         let mut screen = VideoScreen::new(
             core.clone(),
             dir.path().to_path_buf(),
@@ -3477,7 +3477,7 @@ pub(crate) mod screen_tests {
     #[test]
     fn the_teams_over_the_video_have_their_logos() {
         let dir = tempfile::tempdir().unwrap();
-        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam);
+        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam { country: None });
         let open = |side| {
             VideoScreen::new(
                 core.clone(),
@@ -3516,7 +3516,7 @@ pub(crate) mod screen_tests {
     #[test]
     fn the_photos_of_the_players_in_the_events() {
         let dir = tempfile::tempdir().unwrap();
-        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam);
+        let (core, team, m) = imported_with(&dir, DvwOpponent::NewTeam { country: None });
         let open = || {
             VideoScreen::new(
                 core.clone(),

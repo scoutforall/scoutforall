@@ -125,6 +125,8 @@ data class DvwState(
     val genders: List<GenderChoice> = emptyList(),
     val gender: GenderEnum? = null,
     val country: CountryChoice? = null,
+    /** of a new team B: the one of team A to start with */
+    val opponentCountry: CountryChoice? = null,
     /** a field of the new team missing, said next to it as in the form */
     val invalid: Pair<TeamField, String>? = null,
     /** why team B as chosen can't be: another one may do */
@@ -176,6 +178,9 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
         mutableState.update { it.copy(classification = classification, invalid = null) }
     fun gender(gender: GenderEnum) = mutableState.update { it.copy(gender = gender, invalid = null) }
     fun country(country: CountryChoice) = mutableState.update { it.copy(country = country, invalid = null) }
+
+    fun opponentCountry(country: CountryChoice) =
+        mutableState.update { it.copy(opponentCountry = country, opponentError = null) }
 
     private fun to(step: DvwStep) = mutableState.update {
         it.copy(
@@ -237,7 +242,7 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
                 val selected = s.selected
                     ?: return@work mutableState.update { it.copy(working = false) }
                 val opponent = when (val team = step.similar.teams.getOrNull(selected)) {
-                    null -> if (selected == step.similar.teams.size) DvwOpponent.Name else DvwOpponent.NewTeam
+                    null -> if (selected == step.similar.teams.size) DvwOpponent.Name else DvwOpponent.NewTeam(s.opponentCountry?.value)
                     else -> DvwOpponent.Team(team.id)
                 }
                 val choice = step.choice.copy(opponent = opponent)
@@ -320,6 +325,11 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
             app.core { it.planDvw(bytes, choice) }
             val first = file?.teamId?.takeIf { it != teamId }
             val similar = app.core { it.dvwSimilarOpponents(bytes, choice, first) }
+            val country = app.core { core ->
+                val code = if (teamId == null) choice.country else core.team(teamId).form.country
+                code?.let { CountryChoice(it, core.countryName(it)) }
+            }
+            mutableState.update { it.copy(opponentCountry = country) }
             to(DvwStep.Opponent(similar, choice))
         } catch (e: MobileException.InvalidTeam) {
             // the new team still to fill in, as in the form
@@ -459,6 +469,14 @@ private fun DvwContent(
                     model::select,
                 )
                 if (state.selected == null) Text(stringResource(R.string.dvw_choose_team))
+                // the last option, a new team: from another country, maybe
+                if (state.selected == step.similar.teams.size + 1) {
+                    CountryChoiceField(
+                        stringResource(R.string.opponent_country),
+                        state.opponentCountry,
+                        onPick = model::opponentCountry,
+                    )
+                }
                 state.opponentError?.let { FieldNote(it) }
             }
             is DvwStep.Ready -> {
@@ -568,19 +586,6 @@ private fun similar(team: DvwSimilarTeam): String {
  * of a team: the country of the settings to start with. */
 @Composable
 private fun NewTeamFields(state: DvwState, model: DvwImportViewModel) {
-    var choosingCountry by rememberSaveable { mutableStateOf(false) }
-    val country = stringResource(R.string.country)
-    if (choosingCountry) {
-        CountryDialog(
-            title = country,
-            current = state.country?.value,
-            onPick = {
-                model.country(it)
-                choosingCountry = false
-            },
-            onDismiss = { choosingCountry = false },
-        )
-    }
     val error = { field: TeamField -> state.invalid?.takeIf { it.first == field }?.second }
     FieldTitle(stringResource(R.string.gender), error(TeamField.GENDER))
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -592,7 +597,7 @@ private fun NewTeamFields(state: DvwState, model: DvwImportViewModel) {
             ) { Text(choice.name) }
         }
     }
-    CountryField(country, state.country, error(TeamField.COUNTRY)) { choosingCountry = true }
+    CountryChoiceField(stringResource(R.string.country), state.country, model::country, error(TeamField.COUNTRY))
     FieldTitle(stringResource(R.string.classification), error(TeamField.CLASSIFICATION))
     Column(Modifier.selectableGroup()) {
         state.classifications.forEach { choice ->

@@ -3,6 +3,10 @@ package io.github.naighes.scout4all
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -154,6 +158,39 @@ class DvwImportTest {
             assertEquals(listOf("Home", "Visiting"), teams().map { it.name }.sorted())
             val home = teams().first { it.name == "Home" }
             assertEquals(1, core { it.matches(home.id) }.size)
+        }
+    }
+
+    /** Team B a new team from another country than A: asked only for a new
+     * team, the one of A to start with. */
+    @Test
+    fun aNewTeamBFromAbroadHasItsCountry() {
+        val label = string(R.string.opponent_country)
+        val slovenia = hasText("Slovenia") and hasClickAction() and !hasSetTextAction()
+        share().use {
+            rule.waitForText(string(R.string.dvw_which_team))
+            next()
+            rule.waitForText(string(R.string.dvw_substitutions))
+            next()
+            rule.waitForText(string(R.string.dvw_new_team_of, "Home", "2014"))
+            fillNewTeam()
+            next()
+            rule.waitForText(string(R.string.dvw_opponent_question, "Visiting"))
+            rule.onAllNodesWithContentDescription("$label, Austria").assertCountEquals(0)
+            choose(string(R.string.dvw_opponent_new, "Visiting"))
+            rule.onNodeWithContentDescription("$label, Austria").performScrollTo().performClick()
+            rule.onNodeWithText(string(R.string.search_country)).performTextInput("Slovenia")
+            rule.waitUntil(5_000) { rule.onAllNodes(slovenia).fetchSemanticsNodes().size == 1 }
+            rule.onNode(slovenia).performClick()
+            rule.onNodeWithContentDescription("$label, Slovenia").assertExists()
+            next()
+            rule.waitForText(string(R.string.dvw_against_team, "Visiting", 7))
+            tap(string(R.string.save))
+            rule.waitForText(string(R.string.dvw_imported, "Home"))
+            assertEquals(
+                mapOf("Home" to "AT", "Visiting" to "SI"),
+                teams().associate { t -> t.name to core { it.team(t.id) }.form.country },
+            )
         }
     }
 

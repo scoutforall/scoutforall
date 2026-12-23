@@ -9,6 +9,7 @@
 use scout4all_mobile::clock::ClockExt;
 use {
     crate::{
+        countries,
         form::{self, Field, Form},
         notice::{self, Level},
         strings::Strings,
@@ -90,6 +91,9 @@ const CLASSIFICATION: usize = 0;
 const GENDER: usize = 1;
 const SEARCH: usize = 2;
 const COUNTRY: usize = 3;
+
+// the country of a new team B, after the teams it may be
+const OPPONENT_COUNTRY: usize = 1;
 
 /// The first option of a choice that can be left empty.
 const EMPTY: &str = "–";
@@ -251,18 +255,26 @@ impl DvwScreen {
                     Some(ui::fill(s.dvw_new_team_of, &[team, season])),
                 )
             }
-            Step::Opponent(similar, _) => {
+            Step::Opponent(similar, choice) => {
                 let b = self.opponent_name();
                 (
-                    vec![similar_field(
-                        s,
-                        &ui::fill(s.dvw_opponent_question, std::slice::from_ref(&b)),
-                        similar,
-                        vec![
-                            ui::fill(s.dvw_opponent_name, std::slice::from_ref(&b)),
-                            ui::fill(s.dvw_opponent_new, std::slice::from_ref(&b)),
-                        ],
-                    )],
+                    vec![
+                        similar_field(
+                            s,
+                            &ui::fill(s.dvw_opponent_question, std::slice::from_ref(&b)),
+                            similar,
+                            vec![
+                                ui::fill(s.dvw_opponent_name, std::slice::from_ref(&b)),
+                                ui::fill(s.dvw_opponent_new, std::slice::from_ref(&b)),
+                            ],
+                        ),
+                        Field::dropdown(
+                            s.opponent_country,
+                            self.country_of_a(choice)
+                                .map(|c| self.core.country_name(c))
+                                .unwrap_or_default(),
+                        ),
+                    ],
                     None,
                 )
             }
@@ -277,6 +289,7 @@ impl DvwScreen {
         self.form = form;
         self.step = step;
         self.offer_countries(s);
+        self.show_country_of_b();
     }
 
     /// The countries found by the search, the one chosen first.
@@ -290,7 +303,29 @@ impl DvwScreen {
         }
     }
 
+    /// The country of team A as chosen: of a new team B, likely.
+    fn country_of_a(&self, choice: &DvwChoice) -> Option<CountryCode> {
+        match &choice.team_id {
+            Some(id) => self.core.team(id.clone()).ok().and_then(|t| t.form.country),
+            None => choice.country,
+        }
+    }
+
+    /// The country of team B asked only for a new one.
+    fn show_country_of_b(&mut self) {
+        if let Step::Opponent(similar, _) = &self.step {
+            let new = picked(similar, self.form.index(0)) == Some(similar.teams.len() + 1);
+            self.form.hidden = (!new).then_some(OPPONENT_COUNTRY).into_iter().collect();
+        }
+    }
+
     fn changed(&mut self, s: &Strings, field: usize) {
+        if let (Step::Opponent(..), OPPONENT_COUNTRY) = (&self.step, field) {
+            let (written, all) = (self.form.text(field), self.form.browsing(field));
+            self.form
+                .suggest(field, countries::offered(&self.core, &written, all));
+        }
+        self.show_country_of_b();
         if let (Step::NewTeam(_), SEARCH) = (&self.step, field) {
             self.countries = self
                 .core
@@ -404,7 +439,17 @@ impl DvwScreen {
                         id: team.id.clone(),
                     },
                     None if option == similar.teams.len() => DvwOpponent::Name,
-                    None => DvwOpponent::NewTeam,
+                    None => {
+                        let written = self.form.text(OPPONENT_COUNTRY);
+                        let Ok(Some(country)) = countries::chosen(&self.core, &written) else {
+                            self.step = Step::Opponent(similar, choice);
+                            self.form.reject(OPPONENT_COUNTRY, s.no_country_found);
+                            return;
+                        };
+                        DvwOpponent::NewTeam {
+                            country: Some(country),
+                        }
+                    }
                 };
                 let choice = DvwChoice { opponent, ..choice };
                 match self.core.plan_dvw(self.bytes.to_vec(), choice.clone()) {
@@ -1111,7 +1156,20 @@ mod tests {
         new_team(&mut dvw);
         dvw.key(s, key!(enter));
         // a new team with the players of the file: the last option
+        assert_eq!(dvw.form.hidden, vec![OPPONENT_COUNTRY]);
         dvw.update(s, Message::Form(form::Message::Choose(0, 1)));
+        // its country: the one of A, until another is written
+        assert!(dvw.form.hidden.is_empty());
+        assert_eq!(dvw.form.text(OPPONENT_COUNTRY), "Italia");
+        let write = |dvw: &mut DvwScreen, country: &str| {
+            let input = form::Message::Input(OPPONENT_COUNTRY, country.into());
+            dvw.update(s, Message::Form(input));
+        };
+        write(&mut dvw, "Atlantis");
+        dvw.key(s, key!(enter));
+        assert!(matches!(dvw.step, Step::Opponent(..)));
+        assert_eq!(dvw.form.told().as_deref(), Some(s.no_country_found));
+        write(&mut dvw, "Slovenia");
         dvw.key(s, key!(enter));
         let Step::Ready(ready, _) = &dvw.step else {
             unreachable!("the import is checked: {:?}", dvw.form.told())
@@ -1122,7 +1180,25 @@ mod tests {
         );
         dvw.key(s, key!(enter));
         assert!(matches!(dvw.step, Step::Done));
-        assert_eq!(core.teams().unwrap().len(), 2);
+        let mut countries: Vec<_> = core
+            .teams()
+            .unwrap()
+            .into_iter()
+            .filter_map(|t| match t {
+                scout4all_mobile::TeamListing::Team { id, name, .. } => {
+                    Some((name, core.team(id).unwrap().form.country))
+                }
+                scout4all_mobile::TeamListing::Unreadable { .. } => None,
+            })
+            .collect();
+        countries.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            countries,
+            vec![
+                ("Home".to_string(), CountryCode::known("IT")),
+                ("Visiting".to_string(), CountryCode::known("SI")),
+            ]
+        );
 
         let mut dvw = screen(&core);
         dvw.update(s, Message::Form(form::Message::Choose(0, 1)));
