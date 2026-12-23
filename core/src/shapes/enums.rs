@@ -665,7 +665,7 @@ impl EvalEnum {
 
             (Positive, D) => Some(labels.first_tempo_still_available.to_string()),
             (Exclamative, D) => Some(labels.rebuilt_after_the_block.to_string()),
-            (Negative, D) => Some(labels.limited_attack_options.to_string()),
+            (Negative, D) => Some(labels.attack_hard_or_impossible.to_string()),
             (Over, D) => Some(labels.ball_goes_straight_over_the_net.to_string()),
 
             (Positive, P) => Some(labels.first_tempo_still_available.to_string()),

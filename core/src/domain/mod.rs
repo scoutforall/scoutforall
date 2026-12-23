@@ -74,8 +74,10 @@ pub struct Membership {
     pub deleted: bool,
 }
 
-/// How a competition is played (D12).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// How a competition is played (D12). Its codes in the uploads are the
+/// words of the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CompetitionFormat {
     League,
     Cup,
@@ -113,9 +115,21 @@ pub struct Competition {
     pub deleted: bool,
 }
 
+/// The first year written in a season as the user or a file tells it
+/// (`2014/2015` → 2014): a run of four digits that is a plausible year.
+pub fn first_year(season: &str) -> Option<u16> {
+    season
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|digits| digits.len() == 4)
+        .filter_map(|digits| digits.parse::<u16>().ok())
+        .find(|year| (1950..=2200).contains(year))
+}
+
 /// The phase of a competition a match is played in, as FIVB and CEV name
-/// them, the playouts too (D12).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// them, the playouts too (D12). Its codes in the uploads are the words of
+/// the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Stage {
     Regular,
     Pool,

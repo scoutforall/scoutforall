@@ -170,6 +170,15 @@ mod tests {
             Over.friendly_description(S, EN).as_deref(),
             Some(EN.ball_back_or_forced_freeball)
         );
+        // the dig `-` may give no attack at all, the reception `-` limits it
+        assert_eq!(
+            Negative.friendly_description(D, EN).as_deref(),
+            Some(EN.attack_hard_or_impossible)
+        );
+        assert_eq!(
+            Negative.friendly_description(P, EN).as_deref(),
+            Some(EN.limited_attack_options)
+        );
         // the reception `!` is still subpositive
         assert_eq!(Exclamative.friendly_name(P, EN), EN.subpositive);
     }

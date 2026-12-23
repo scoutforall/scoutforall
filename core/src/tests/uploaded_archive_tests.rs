@@ -10,10 +10,12 @@ pub(crate) mod tests {
                 ArchiveIssue, FoundRules, IssueKind, RowPlace, RulesSource, UploadedMatch,
                 read_uploaded,
             },
-            upload::{SideB, match_archive_of, written_set_files, written_set_files_of_b},
+            upload::{
+                MatchContext, SideB, match_archive_of, written_set_files, written_set_files_of_b,
+            },
         },
         constants::LEGACY_MAX_SUBSTITUTIONS,
-        domain::Side,
+        domain::{CompetitionFormat, Side, Stage},
         legacy::archive::{Archive, read_archive},
         shapes::{
             enums::{LineupRulesEnum, ScoutingRulesEnum},
@@ -149,13 +151,34 @@ pub(crate) mod tests {
             set_files: written_set_files_of_b(&m).unwrap(),
         };
         let files = written_set_files(&m).unwrap();
-        let one = match_archive_of(&m, files.clone(), None, false, None).unwrap();
-        let both = match_archive_of(&m, files, None, true, Some(side_b)).unwrap();
+        let context = MatchContext {
+            friendly: Some(false),
+            competition_format: Some(CompetitionFormat::Cup),
+            competition_season: Some(2026),
+            competition_stage: Some(Stage::FinalRound),
+        };
+        let one = match_archive_of(
+            &m,
+            files.clone(),
+            None,
+            false,
+            MatchContext::default(),
+            None,
+        )
+        .unwrap();
+        let both = match_archive_of(&m, files, None, true, context, Some(side_b)).unwrap();
         for (archive, has_b) in [(one, false), (both, true)] {
             let read = read_uploaded(&archive).unwrap();
             assert_eq!(read.rules.rules, ScoutingRulesEnum::CURRENT);
             assert_eq!(read.rules.source, RulesSource::Declared);
             assert_eq!(read.b.is_some(), has_b);
+            // the archives before v1.9 tell nothing of it
+            let told = if has_b {
+                context
+            } else {
+                MatchContext::default()
+            };
+            assert_eq!(read.metadata.context, told);
             for sets in [Some(&read.a), read.b.as_ref()].into_iter().flatten() {
                 assert_eq!(sets.len(), m.sets.len());
                 for (read, set) in sets.iter().zip(&m.sets) {
