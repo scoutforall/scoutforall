@@ -1,0 +1,3 @@
+- Statistiche delle partite: se l'invio è attivo, comprendono anche tipo, stagione e fase della competizione, e se è un'amichevole.
+- Descrizione più chiara della difesa negativa.
+- Correzioni e migliorie.

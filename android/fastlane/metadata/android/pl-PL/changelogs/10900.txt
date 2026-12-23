@@ -1,0 +1,3 @@
+- Statystyki meczów: gdy wysyłanie jest włączone, obejmują też rodzaj, sezon i etap rozgrywek oraz informację, czy to mecz towarzyski.
+- Jaśniejszy opis negatywnej obrony.
+- Poprawki i ulepszenia.

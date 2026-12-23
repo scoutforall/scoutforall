@@ -1,0 +1,3 @@
+- Match statistics: when sending is on, they also include the type, season and stage of the competition, and whether it is a friendly.
+- Clearer description of the negative dig.
+- Fixes and improvements.
