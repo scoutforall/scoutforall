@@ -169,6 +169,7 @@ mod tests {
                 file_id: entry.id.clone(),
                 set_files,
                 entry,
+                opponent_country: None,
                 neutral: false,
                 context: MatchContext::new(false, None, None),
                 side_b: None,
@@ -303,8 +304,14 @@ mod tests {
                 assert_eq!(upload.file_id, *folder, "{at}");
                 assert_eq!(upload.entry.team.id, *team, "{at}");
                 assert_eq!(
-                    format!("{:?}", keys_request(&upload.entry, upload.neutral)),
-                    format!("{:?}", keys_request(&file.entry, file.neutral)),
+                    format!(
+                        "{:?}",
+                        keys_request(&upload.entry, upload.opponent_country, upload.neutral)
+                    ),
+                    format!(
+                        "{:?}",
+                        keys_request(&file.entry, file.opponent_country, file.neutral)
+                    ),
                     "{at}"
                 );
                 let (ours, theirs) = (archive(&upload), archive(file));
@@ -830,6 +837,50 @@ mod tests {
         );
     }
 
+    /// Team B in the request of the keys with its own country, not the one
+    /// of A, also when only A was scouted or B was removed since; without
+    /// one when it isn't known, as a name or as a team.
+    #[tokio::test]
+    async fn the_request_of_the_keys_tells_the_country_of_b() {
+        let db = migrated_v018().await;
+        let team = id(TEAM);
+        let m = moved(&db, team, "2025-10-04_rivali_pisa");
+        execute(
+            &db,
+            &format!("UPDATE teams SET country = 'IT', gender = 'women' WHERE id = '{team}';"),
+        );
+        let source = SqliteUploads::new(db.clone(), en());
+        let asked = async || {
+            let upload = source.read(&team, &m.to_string()).await.unwrap();
+            let request = keys_request(&upload.entry, upload.opponent_country, upload.neutral);
+            serde_json::to_value(request.unwrap()).unwrap()
+        };
+        let named = asked().await;
+        assert_eq!(named["team"]["country"], "IT");
+        assert!(named["opponent"].get("country").is_none(), "{named}");
+        let b = new_id();
+        execute(
+            &db,
+            &format!(
+                "INSERT INTO teams (id, name, year, gender) VALUES ('{b}', 'Team B', 2025, 'women');
+                 UPDATE matches SET team_b = '{b}', team_b_name = NULL WHERE id = '{m}';"
+            ),
+        );
+        assert_eq!(
+            asked().await["opponent"],
+            serde_json::json!({ "name": "Team B" })
+        );
+        for change in ["country = 'SI'", "deleted = 1"] {
+            execute(&db, &format!("UPDATE teams SET {change} WHERE id = '{b}';"));
+            let request = asked().await;
+            assert_eq!(
+                request["opponent"],
+                serde_json::json!({ "name": "Team B", "country": "SI" })
+            );
+            assert_eq!(request["team"]["country"], "IT");
+        }
+    }
+
     /// The request of the keys tells the neutral ground only when true: the
     /// older APIs ignore it, and a match not neutral asks as before.
     #[test]
@@ -843,7 +894,10 @@ mod tests {
                     gender: "women".into(),
                     year: 2025,
                 },
-                opponent: KeysOpponent { name: "B".into() },
+                opponent: KeysOpponent {
+                    name: "B".into(),
+                    country: None,
+                },
                 date: "2025-10-04".into(),
                 sets: vec![(25, 20)],
                 neutral,

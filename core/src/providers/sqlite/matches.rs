@@ -622,9 +622,9 @@ impl SqliteMatchWriter {
 }
 
 /// Team B as saved for a match of team A `team`: a team not removed, a
-/// new one without players (the year, classification, gender and country
-/// of A: likely of the same league),
-/// or a name; the team, for its name.
+/// new one without players (the year, classification and gender
+/// of A: likely of the same league; its country too when none is told), or
+/// a name; the team, for its name.
 fn saved_team_b(
     tx: &Transaction,
     team: &TeamEntry,
@@ -637,14 +637,14 @@ fn saved_team_b(
             .filter(|b| !b.deleted && b.id != team.id)
             .map(|b| (TeamRef::Team(b.id), Some(b)))
             .ok_or_else(|| not_found(&format!("team {id}"))),
-        Opponent::NewTeam(name) => {
+        Opponent::NewTeam { name, country } => {
             let b = TeamEntry {
                 id: new_id(),
                 name: name.clone(),
                 year: team.year,
                 classification: team.classification,
                 gender: team.gender,
-                country: team.country,
+                country: country.or(team.country),
                 players: vec![],
             };
             write_team(tx, &b)?;

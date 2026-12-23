@@ -18,6 +18,9 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import io.github.naighes.scout4all.core.CompetitionFormat
@@ -276,6 +279,28 @@ class MatchFormTest {
         val pisa = core { it.teams() }.filterIsInstance<TeamListing.Team>().single { it.name == "Pisa" }
         assertEquals(pisa.id, formOf(saved.single()).opponentTeam)
         assertEquals(0u, pisa.players)
+        assertEquals("IT", core { it.team(pisa.id) }.form.country)
+    }
+
+    /** A new team from abroad: its country asked, the one of A to start
+     * with. */
+    @Test
+    fun aNewOpponentFromAbroadHasItsCountry() {
+        show()
+        val label = string(R.string.opponent_country)
+        val slovenia = hasText("Slovenia") and hasClickAction() and !hasSetTextAction()
+        rule.type(string(R.string.opponent), "Ljubljana")
+        rule.onAllNodesWithContentDescription("$label, Italy").assertCountEquals(0)
+        tap(string(R.string.create_opponent))
+        rule.onNodeWithContentDescription("$label, Italy").performScrollTo().performClick()
+        rule.onNodeWithText(string(R.string.search_country)).performTextInput("Slovenia")
+        rule.waitFor { rule.onAllNodes(slovenia).fetchSemanticsNodes().size == 1 }
+        rule.onNode(slovenia).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("$label, Slovenia").assertExists()
+        saveFromTheFields()
+        val b = core { it.teams() }.filterIsInstance<TeamListing.Team>().single { it.name == "Ljubljana" }
+        assertEquals("SI", core { it.team(b.id) }.form.country)
     }
 
     @Test

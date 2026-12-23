@@ -1500,6 +1500,7 @@ mod tests {
     use {
         super::*,
         crate::{
+            editors::{MATCH_DATE, MATCH_OPPONENT, MATCH_TIME},
             game::{self, MatchScreen},
             home::{self, HomeScreen},
             strings::strings,
@@ -1726,9 +1727,9 @@ mod tests {
         }
         team.key(s, key!(left));
         team.key(s, key!(n));
-        team.update(s, Message::Form(Input(1, "Arezzo".into())));
-        team.update(s, Message::Form(Input(3, "2026-11-05".into())));
-        team.update(s, Message::Form(Input(4, "2030".into())));
+        team.update(s, Message::Form(Input(MATCH_OPPONENT, "Arezzo".into())));
+        team.update(s, Message::Form(Input(MATCH_DATE, "2026-11-05".into())));
+        team.update(s, Message::Form(Input(MATCH_TIME, "2030".into())));
         // the details, the competition, then the score sheet
         assert!(matches!(team.update(s, Message::Form(Save)), Outcome::Stay));
         assert!(matches!(team.update(s, Message::Form(Save)), Outcome::Stay));

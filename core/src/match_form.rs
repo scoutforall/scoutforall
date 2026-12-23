@@ -8,6 +8,7 @@ use crate::{
     localization::Labels,
     player_form::parse_number,
     shapes::{
+        country::CountryCode,
         enums::{EventTypeEnum, RoleEnum},
         r#match::MatchEntry,
         player::PlayerEntry,
@@ -43,6 +44,8 @@ pub struct MatchForm {
     pub roster: Option<Vec<Uuid>>,
     pub opponent_team: Option<Uuid>,
     pub create_opponent: bool,
+    /// of the team created: that of A when none
+    pub opponent_country: Option<CountryCode>,
     pub neutral: bool,
     pub friendly: bool,
     pub competition: String,
@@ -76,7 +79,10 @@ pub enum Opponent {
     Team(Uuid),
     Name(String),
     /// a new team, without players, with this name
-    NewTeam(String),
+    NewTeam {
+        name: String,
+        country: Option<CountryCode>,
+    },
 }
 
 /// The competition as the form saves it (D12).
@@ -236,6 +242,7 @@ impl MatchForm {
                 TeamRef::Name(_) => None,
             },
             create_opponent: false,
+            opponent_country: None,
             neutral: row.home == Home::Neutral,
             friendly: row.friendly,
             competition: competition.map(|c| c.name.clone()).unwrap_or_default(),
@@ -265,7 +272,10 @@ impl MatchForm {
         match (self.opponent_team, name.is_empty(), self.create_opponent) {
             (Some(id), _, _) => Some(Opponent::Team(id)),
             (None, true, _) => None,
-            (None, false, true) => Some(Opponent::NewTeam(name)),
+            (None, false, true) => Some(Opponent::NewTeam {
+                name,
+                country: self.opponent_country,
+            }),
             (None, false, false) => Some(Opponent::Name(name)),
         }
     }

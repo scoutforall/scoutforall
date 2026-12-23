@@ -3855,7 +3855,7 @@ pub(crate) mod tests {
             .import_dvw(
                 include_bytes!("../../core/src/tests/fixtures/three_sets.dvw").to_vec(),
                 DvwChoice {
-                    opponent: DvwOpponent::NewTeam,
+                    opponent: DvwOpponent::NewTeam { country: None },
                     side: DvwSide::Home,
                     day: "2015-01-25".into(),
                     max_substitutions: 6,
@@ -4475,7 +4475,7 @@ pub(crate) mod tests {
         core.import_dvw(
             text.into_bytes(),
             DvwChoice {
-                opponent: DvwOpponent::NewTeam,
+                opponent: DvwOpponent::NewTeam { country: None },
                 side: DvwSide::Home,
                 day: "2015-01-25".into(),
                 max_substitutions: 6,
@@ -4659,7 +4659,7 @@ pub(crate) mod tests {
             [Filter::Scope, Filter::Rotation, Filter::Phase]
         );
 
-        let both = import(DvwOpponent::NewTeam);
+        let both = import(DvwOpponent::NewTeam { country: None });
         let mut screen =
             StatsScreen::new(core.clone(), both.team_id.clone(), both.match_id.clone()).unwrap();
         assert_eq!(

@@ -587,6 +587,7 @@
     <string name="video_more">More</string>
     <string name="team_a">Team</string>
     <string name="create_opponent">Create as a team</string>
+    <string name="opponent_country">Country of the opponent</string>
     <string name="neutral_game">Neutral</string>
     <string name="friendly">Friendly</string>
     <string name="competition">Competition</string>

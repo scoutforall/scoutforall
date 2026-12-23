@@ -596,6 +596,14 @@ impl Form {
             .unwrap_or_default()
     }
 
+    /// Whether the check `field` is on.
+    pub fn checked(&self, field: usize) -> bool {
+        matches!(
+            self.fields.get(field).map(|f| &f.value),
+            Some(Value::Check { on: true, .. })
+        )
+    }
+
     pub fn index(&self, field: usize) -> usize {
         match self.fields.get(field).map(|f| &f.value) {
             Some(Value::Choice { index, .. } | Value::Segments { index, .. }) => *index,

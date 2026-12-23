@@ -380,21 +380,22 @@ impl MatchStep {
 // the fields of the match in their steps, then a check for each player of
 // the roster
 const MATCH_TEAM: usize = 0;
-const MATCH_OPPONENT: usize = 1;
+pub(crate) const MATCH_OPPONENT: usize = 1;
 const MATCH_CREATE_OPPONENT: usize = 2;
-const MATCH_DATE: usize = 3;
-const MATCH_TIME: usize = 4;
-const MATCH_COURT: usize = 5;
-const MATCH_VENUE: usize = 6;
-const MATCH_SCOUTING: usize = 7;
-const MATCH_COMPETITION: usize = 8;
-const MATCH_FORMAT: usize = 9;
-const MATCH_FRIENDLY: usize = 10;
-const MATCH_STAGE: usize = 11;
-const MATCH_ROUND: usize = 12;
-const MATCH_SUBSTITUTIONS: usize = 13;
-const MATCH_NOTES: usize = 14;
-const MATCH_ROSTER: usize = 15;
+const MATCH_OPPONENT_COUNTRY: usize = 3;
+pub(crate) const MATCH_DATE: usize = 4;
+pub(crate) const MATCH_TIME: usize = 5;
+const MATCH_COURT: usize = 6;
+const MATCH_VENUE: usize = 7;
+const MATCH_SCOUTING: usize = 8;
+const MATCH_COMPETITION: usize = 9;
+const MATCH_FORMAT: usize = 10;
+const MATCH_FRIENDLY: usize = 11;
+const MATCH_STAGE: usize = 12;
+const MATCH_ROUND: usize = 13;
+const MATCH_SUBSTITUTIONS: usize = 14;
+const MATCH_NOTES: usize = 15;
+const MATCH_ROSTER: usize = 16;
 
 // the options of the scouting
 const SCOUTING_A: usize = 0;
@@ -580,6 +581,13 @@ fn team_fields(
         Field::dropdown(s.country, country),
     ];
     (fields, classifications, genders)
+}
+
+/// The country of a team, the one of the settings without its own.
+fn country_of(core: &Scout4All, team_id: &str) -> Option<CountryCode> {
+    core.team(team_id.to_string())
+        .ok()
+        .and_then(|t| t.form.country)
 }
 
 /// The team as its fields have it.
@@ -992,6 +1000,11 @@ impl Editor {
             Some(id) => core.match_form(team_id.clone(), id.clone())?,
             None => MatchForm::new(new),
         };
+        let country = country_of(core, &team_id);
+        let data = MatchForm {
+            opponent_country: country,
+            ..data
+        };
         // a saved match keeps its team A
         let teams: Vec<(String, String)> = core
             .teams()?
@@ -1020,6 +1033,10 @@ impl Editor {
             ),
             Field::search(s.opponent, data.opponent.clone()),
             Field::check(s.create_opponent, data.create_opponent, false),
+            Field::dropdown(
+                s.opponent_country,
+                country.map(|c| core.country_name(c)).unwrap_or_default(),
+            ),
             Field::masked(
                 s.date,
                 &date_text(data.date, DATE_FORMAT),
@@ -1201,13 +1218,13 @@ impl Editor {
                 fixed: false,
             };
         }
+        let not_a_name = opponent.trim().is_empty() || m.data.opponent_team.is_some();
+        let created = f.checked(MATCH_CREATE_OPPONENT);
         f.hidden = [
             // chosen when the match is created, never changed
             (MATCH_SCOUTING, m.id.is_some()),
-            (
-                MATCH_CREATE_OPPONENT,
-                opponent.trim().is_empty() || m.data.opponent_team.is_some(),
-            ),
+            (MATCH_CREATE_OPPONENT, not_a_name),
+            (MATCH_OPPONENT_COUNTRY, not_a_name || !created),
             (
                 MATCH_FORMAT,
                 competition.trim().is_empty() || m.data.competition_id.is_some(),
@@ -1224,12 +1241,6 @@ impl Editor {
         let f = &self.form;
         let court = f.index(MATCH_COURT);
         // "create as a team" left on for a team: the team wins
-        let checked = |field: usize| {
-            matches!(
-                f.fields.get(field).map(|x| &x.value),
-                Some(form::Value::Check { on: true, .. })
-            )
-        };
         MatchForm {
             callups_later: m.later,
             opponent: f.text(MATCH_OPPONENT),
@@ -1241,9 +1252,10 @@ impl Editor {
                 .and_then(|id| uuid::Uuid::parse_str(&id).ok()),
             roster: m.data.roster.clone(),
             opponent_team: m.data.opponent_team,
-            create_opponent: checked(MATCH_CREATE_OPPONENT),
+            create_opponent: f.checked(MATCH_CREATE_OPPONENT),
+            opponent_country: m.data.opponent_country,
             neutral: court == COURT_NEUTRAL,
-            friendly: checked(MATCH_FRIENDLY),
+            friendly: f.checked(MATCH_FRIENDLY),
             competition: f.text(MATCH_COMPETITION),
             competition_id: m.data.competition_id,
             competition_format: m
@@ -1731,6 +1743,12 @@ impl Editor {
                     m.data.numbers.clear();
                     m.opponents = core.opponent_choices(team.clone()).unwrap_or_default();
                     m.logos = opponent_logos(core, &m.opponents);
+                    // a new team B likely of its country
+                    m.data.opponent_country = country_of(core, team);
+                    let name = m.data.opponent_country.map(|c| core.country_name(c));
+                    if let Some(field) = self.form.fields.get_mut(MATCH_OPPONENT_COUNTRY) {
+                        field.value = Field::dropdown("", name.unwrap_or_default()).value;
+                    }
                 }
                 self.linked();
                 if let Err(e) = self.toggle(core, None) {
@@ -1766,6 +1784,18 @@ impl Editor {
                         .collect();
                 self.form.suggest(MATCH_OPPONENT, offered);
                 self.linked();
+            }
+            (Kind::Match(_), MATCH_CREATE_OPPONENT) => self.linked(),
+            (Kind::Match(m), MATCH_OPPONENT_COUNTRY) => {
+                let (written, all) = (
+                    self.form.text(MATCH_OPPONENT_COUNTRY),
+                    self.form.browsing(MATCH_OPPONENT_COUNTRY),
+                );
+                m.data.opponent_country = countries::chosen(core, &written).ok().flatten();
+                self.form.suggest(
+                    MATCH_OPPONENT_COUNTRY,
+                    countries::offered(core, &written, all),
+                );
             }
             (Kind::Match(m), MATCH_COMPETITION) => {
                 let names = m.competitions.iter().map(|c| c.name.clone()).collect();
@@ -1979,6 +2009,12 @@ impl Editor {
                 self.changed(core, s, field);
                 Edited::Stay
             }
+            // the country of a new team B, corrected before going on
+            Outcome::Save if self.lacks_country_of_b() => {
+                self.form.clear();
+                self.form.reject(MATCH_OPPONENT_COUNTRY, s.no_country_found);
+                Edited::Stay
+            }
             // the details of a match, then its score sheet
             Outcome::Save if self.step(false) => {
                 self.form.clear();
@@ -2084,6 +2120,14 @@ impl Editor {
             }
             None => false,
         }
+    }
+
+    /// A new team B to create, and what's written is no country.
+    fn lacks_country_of_b(&self) -> bool {
+        matches!(
+            &self.kind,
+            Kind::Match(m) if m.step == MatchStep::Match && m.data.opponent_country.is_none()
+        ) && !self.form.hidden.contains(&MATCH_OPPONENT_COUNTRY)
     }
 
     /// The columns of the score sheet as drawn.
@@ -3310,12 +3354,28 @@ mod tests {
         assert!(!e.form.hidden.contains(&MATCH_CREATE_OPPONENT));
         press(&mut e, &core, key!(tab));
         assert_eq!(e.form.focused, MATCH_CREATE_OPPONENT);
+        assert!(e.form.hidden.contains(&MATCH_OPPONENT_COUNTRY));
         press(&mut e, &core, key!(space));
         let Kind::Match(m) = &e.kind else {
             unreachable!("a match")
         };
         let data = e.match_data(m);
         assert_eq!((data.opponent_team, data.create_opponent), (None, true));
+        // its country: the one of A, until another is written
+        assert!(!e.form.hidden.contains(&MATCH_OPPONENT_COUNTRY));
+        assert_eq!(
+            e.form.text(MATCH_OPPONENT_COUNTRY),
+            core.country_name(country_of(&core, &cortona).unwrap())
+        );
+        send(
+            &mut e,
+            &core,
+            Input(MATCH_OPPONENT_COUNTRY, "Atlantis".into()),
+        );
+        press(&mut e, &core, key!(enter));
+        assert_eq!(step(&e), MatchStep::Match);
+        assert!(e.form.told().is_some());
+        send(&mut e, &core, Input(MATCH_OPPONENT_COUNTRY, "SI".into()));
         for _ in 0..3 {
             press(&mut e, &core, key!(enter));
         }
@@ -3327,6 +3387,8 @@ mod tests {
             _ => None,
         });
         assert!(matches!(pisa, Some((_, 0))), "{teams:?}");
+        let pisa = pisa.map(|(id, _)| id).unwrap();
+        assert_eq!(country_of(&core, &pisa), CountryCode::known("SI"));
         // the check left on, the name of a team written: no team created
         let mut e = new_match(&core, &cortona);
         send(&mut e, &core, Input(MATCH_OPPONENT, "Arezzo".into()));
