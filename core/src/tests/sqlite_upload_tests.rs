@@ -238,6 +238,7 @@ mod tests {
             &upload.entry,
             upload.set_files.clone(),
             None,
+            upload.opponent_country,
             upload.neutral,
             upload.context,
             upload.side_b.clone(),
@@ -879,6 +880,47 @@ mod tests {
             );
             assert_eq!(request["team"]["country"], "IT");
         }
+    }
+
+    /// The country of B in the archive too, only when it's known: never the
+    /// one of A in its place, nor the name of B.
+    #[tokio::test]
+    async fn the_archive_tells_the_country_of_b() {
+        let db = migrated_v018().await;
+        let team = id(TEAM);
+        let m = moved(&db, team, "2025-10-04_rivali_pisa");
+        execute(
+            &db,
+            &format!("UPDATE teams SET country = 'IT' WHERE id = '{team}';"),
+        );
+        let source = SqliteUploads::new(db.clone(), en());
+        let files = async || archive(&source.read(&team, &m.to_string()).await.unwrap());
+        // a name, then a team without a country
+        let named = match_json(&files().await);
+        assert_eq!(named["country"], "IT");
+        assert_eq!(named.get("opponent_country"), None);
+        let b = new_id();
+        execute(
+            &db,
+            &format!(
+                "INSERT INTO teams (id, name, year) VALUES ('{b}', 'secret', 2025);
+                 UPDATE matches SET team_b = '{b}', team_b_name = NULL WHERE id = '{m}';"
+            ),
+        );
+        assert_eq!(match_json(&files().await).get("opponent_country"), None);
+        execute(
+            &db,
+            &format!("UPDATE teams SET country = 'SI' WHERE id = '{b}';"),
+        );
+        let files = files().await;
+        let told = match_json(&files);
+        assert_eq!(told["country"], "IT");
+        assert_eq!(told["opponent_country"], "SI");
+        assert!(
+            files
+                .iter()
+                .all(|(_, data)| !String::from_utf8_lossy(data).contains("secret"))
+        );
     }
 
     /// The request of the keys tells the neutral ground only when true: the

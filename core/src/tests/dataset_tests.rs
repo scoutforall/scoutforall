@@ -133,6 +133,7 @@ mod tests {
             &m,
             files,
             None,
+            None,
             false,
             MatchContext::default(),
             Some(side_b),

@@ -86,6 +86,10 @@ pub struct MatchMetadata {
     /// missing for the teams without one
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<CountryCode>,
+    /// since v1.11, the country of team B when it's a team with one,
+    /// scouted or not: missing is not known, never the one of team A
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opponent_country: Option<CountryCode>,
     /// since v0.3
     #[serde(default = "legacy_max_substitutions")]
     pub max_substitutions: u8,
@@ -327,15 +331,24 @@ pub(crate) fn match_archive(
     set_files: Vec<(String, Vec<u8>)>,
     keys: Option<MatchKeys>,
 ) -> Result<Vec<u8>, AppError> {
-    match_archive_of(m, set_files, keys, false, MatchContext::default(), None)
+    match_archive_of(
+        m,
+        set_files,
+        keys,
+        None,
+        false,
+        MatchContext::default(),
+        None,
+    )
 }
 
-/// The archive of an upload, with the neutral ground, what the match is
-/// played for and team B when both were scouted.
+/// The archive of an upload, with the country of team B, the neutral
+/// ground, what the match is played for and team B when both were scouted.
 pub(crate) fn match_archive_of(
     m: &MatchEntry,
     set_files: Vec<(String, Vec<u8>)>,
     keys: Option<MatchKeys>,
+    opponent_country: Option<CountryCode>,
     neutral: bool,
     context: MatchContext,
     side_b: Option<SideB>,
@@ -348,6 +361,7 @@ pub(crate) fn match_archive_of(
         year: m.team.year,
         classification: m.team.classification,
         country: m.team.country,
+        opponent_country,
         max_substitutions: m.max_substitutions,
         source: m.source,
         keys,
@@ -508,6 +522,14 @@ pub async fn upload_next<QR: QueueReader + Send + Sync, QW: QueueWriter + Send +
 // process a single upload
 pub(crate) async fn process_single_upload(m: ToUpload, upload_url: &str) -> Result<(), AppError> {
     let (signed_url, keys) = get_signed_url(&m, upload_url).await?;
-    let archive = match_archive_of(&m.entry, m.set_files, keys, m.neutral, m.context, m.side_b)?;
+    let archive = match_archive_of(
+        &m.entry,
+        m.set_files,
+        keys,
+        m.opponent_country,
+        m.neutral,
+        m.context,
+        m.side_b,
+    )?;
     upload_to_signed_url(&signed_url, archive).await
 }
