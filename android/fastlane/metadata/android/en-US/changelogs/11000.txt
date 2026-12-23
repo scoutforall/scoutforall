@@ -1,0 +1,3 @@
+- DataVolley import: when it fails, it now says clearly that nothing was saved, and why.
+- DataVolley import: two players of a team can have the same number in different matches; you're told before saving.
+- DataVolley import: freeballs sent straight back over the net are now read.

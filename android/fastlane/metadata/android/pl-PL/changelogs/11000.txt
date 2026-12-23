@@ -1,0 +1,3 @@
+- Import z DataVolley: gdy się nie powiedzie, aplikacja jasno informuje, że nic nie zapisano, i dlaczego.
+- Import z DataVolley: dwóch zawodników drużyny może mieć ten sam numer w różnych meczach; ostrzeżenie pojawia się przed zapisem.
+- Import z DataVolley: odczytywane są też freeballe odesłane od razu na drugą stronę.

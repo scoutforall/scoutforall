@@ -1,0 +1,3 @@
+- Importação do DataVolley: quando falha, agora diz claramente que nada foi salvo, e por quê.
+- Importação do DataVolley: dois jogadores de uma equipe podem ter o mesmo número em partidas diferentes; um aviso aparece antes de salvar.
+- Importação do DataVolley: agora lê também as freeballs devolvidas de primeira.
