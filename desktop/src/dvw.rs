@@ -24,7 +24,7 @@ use {
     scout4all_keys::{BACK_KEY, KeyCombination, key},
     scout4all_mobile::{
         ClassificationChoice, DvwChoice, DvwOpponent, DvwPreview, DvwReady, DvwSide,
-        DvwSimilarTeam, GenderChoice, MobileError, Scout4All, TeamField,
+        DvwSimilarTeam, DvwSimilarTeams, GenderChoice, MobileError, Scout4All, TeamField,
     },
     std::sync::Arc,
 };
@@ -34,11 +34,11 @@ enum Step {
     Day,
     Substitutions,
     /// ours like the one of the file, and a new one last
-    Team(Vec<DvwSimilarTeam>),
-    NewTeam(Vec<DvwSimilarTeam>),
+    Team(DvwSimilarTeams),
+    NewTeam(DvwSimilarTeams),
     /// team B: ours like it, then only its name, then a new team with the
     /// players of the file; team A as chosen
-    Opponent(Vec<DvwSimilarTeam>, DvwChoice),
+    Opponent(DvwSimilarTeams, DvwChoice),
     Ready(DvwReady, DvwChoice),
     Done,
 }
@@ -209,14 +209,11 @@ impl DvwScreen {
                 None,
             ),
             Step::Team(similar) => (
-                vec![Field::choice(
+                vec![similar_field(
+                    s,
                     &ui::fill(s.dvw_similar_found, &[team]),
-                    similar
-                        .iter()
-                        .map(|t| similar_label(s, t))
-                        .chain([s.dvw_new_team.to_string()])
-                        .collect(),
-                    0,
+                    similar,
+                    vec![s.dvw_new_team.to_string()],
                 )],
                 None,
             ),
@@ -236,7 +233,11 @@ impl DvwScreen {
                         Field::choice(
                             s.gender,
                             with_empty(self.genders.iter().map(|g| g.name.clone())),
-                            0,
+                            // the one of the file, when it tells it
+                            self.genders
+                                .iter()
+                                .position(|g| Some(g.value) == self.preview.gender)
+                                .map_or(0, |i| i + 1),
                         ),
                         Field::text(
                             s.country,
@@ -253,17 +254,14 @@ impl DvwScreen {
             Step::Opponent(similar, _) => {
                 let b = self.opponent_name();
                 (
-                    vec![Field::choice(
+                    vec![similar_field(
+                        s,
                         &ui::fill(s.dvw_opponent_question, std::slice::from_ref(&b)),
-                        similar
-                            .iter()
-                            .map(|t| similar_label(s, t))
-                            .chain([
-                                ui::fill(s.dvw_opponent_name, std::slice::from_ref(&b)),
-                                ui::fill(s.dvw_opponent_new, std::slice::from_ref(&b)),
-                            ])
-                            .collect(),
-                        0,
+                        similar,
+                        vec![
+                            ui::fill(s.dvw_opponent_name, std::slice::from_ref(&b)),
+                            ui::fill(s.dvw_opponent_new, std::slice::from_ref(&b)),
+                        ],
                     )],
                     None,
                 )
@@ -377,24 +375,35 @@ impl DvwScreen {
                     self.form.reject(0, s.dvw_substitutions);
                 }
             },
-            Step::Team(similar) => match similar.get(self.form.index(0)) {
-                Some(team) => {
-                    let id = team.id.clone();
+            Step::Team(similar) => match picked(&similar, self.form.index(0)) {
+                Some(option) => match similar.teams.get(option) {
+                    Some(team) => {
+                        let id = team.id.clone();
+                        self.step = Step::Team(similar);
+                        self.plan(s, Some(id));
+                    }
+                    None => self.to(s, Step::NewTeam(similar)),
+                },
+                None => {
                     self.step = Step::Team(similar);
-                    self.plan(s, Some(id));
+                    self.form.reject(0, s.dvw_choose_team);
                 }
-                None => self.to(s, Step::NewTeam(similar)),
             },
             Step::NewTeam(similar) => {
                 self.step = Step::NewTeam(similar);
                 self.plan(s, None);
             }
             Step::Opponent(similar, choice) => {
-                let opponent = match similar.get(self.form.index(0)) {
+                let Some(option) = picked(&similar, self.form.index(0)) else {
+                    self.step = Step::Opponent(similar, choice);
+                    self.form.reject(0, s.dvw_choose_team);
+                    return;
+                };
+                let opponent = match similar.teams.get(option) {
                     Some(team) => DvwOpponent::Team {
                         id: team.id.clone(),
                     },
-                    None if self.form.index(0) == similar.len() => DvwOpponent::Name,
+                    None if option == similar.teams.len() => DvwOpponent::Name,
                     None => DvwOpponent::NewTeam,
                 };
                 let choice = DvwChoice { opponent, ..choice };
@@ -427,7 +436,7 @@ impl DvwScreen {
                 _ => self.to(s, Step::Day),
             },
             Step::Team(_) => self.to(s, Step::Substitutions),
-            Step::NewTeam(similar) => match similar.is_empty() {
+            Step::NewTeam(similar) => match similar.teams.is_empty() {
                 true => self.to(s, Step::Substitutions),
                 false => self.to(s, Step::Team(similar)),
             },
@@ -451,7 +460,7 @@ impl DvwScreen {
             self.from.as_ref().is_some_and(|from| {
                 self.core
                     .dvw_similar_teams(self.bytes.to_vec(), side, None)
-                    .is_ok_and(|similar| similar.iter().any(|t| t.id == *from))
+                    .is_ok_and(|similar| similar.teams.iter().any(|t| t.id == *from))
             })
         };
         match (like(DvwSide::Home), like(DvwSide::Visiting)) {
@@ -467,7 +476,7 @@ impl DvwScreen {
             .core
             .dvw_similar_teams(self.bytes.to_vec(), self.side, self.from.clone())
         {
-            Ok(similar) if similar.is_empty() => self.to(s, Step::NewTeam(similar)),
+            Ok(similar) if similar.teams.is_empty() => self.to(s, Step::NewTeam(similar)),
             Ok(similar) => self.to(s, Step::Team(similar)),
             Err(e) => {
                 let team = self.team_name();
@@ -506,12 +515,7 @@ impl DvwScreen {
             .filter(|id| choice.team_id.as_ref() != Some(id));
         let similar = self
             .core
-            .dvw_similar_opponents(
-                self.bytes.to_vec(),
-                choice.side,
-                choice.team_id.clone(),
-                first,
-            )
+            .dvw_similar_opponents(self.bytes.to_vec(), choice.clone(), first)
             .unwrap_or_default();
         self.to(s, Step::Opponent(similar, choice));
     }
@@ -759,7 +763,38 @@ fn with_empty(names: impl Iterator<Item = String>) -> Vec<String> {
     std::iter::once(EMPTY.to_string()).chain(names).collect()
 }
 
-/// A similar team, and why.
+/// The teams like the one of the file, then the `others`: when none is
+/// proposed, an empty option first and what to do under it.
+fn similar_field(
+    s: &Strings,
+    label: &str,
+    similar: &DvwSimilarTeams,
+    others: Vec<String>,
+) -> Field {
+    let options = similar
+        .teams
+        .iter()
+        .map(|t| similar_label(s, t))
+        .chain(others);
+    match similar.proposed {
+        Some(proposed) => Field::choice(
+            label,
+            options.collect(),
+            usize::try_from(proposed).unwrap_or_default(),
+        ),
+        None => Field::choice(label, with_empty(options), 0).hint(s.dvw_choose_team),
+    }
+}
+
+/// The option chosen in a `similar_field`: none on the empty one.
+fn picked(similar: &DvwSimilarTeams, index: usize) -> Option<usize> {
+    match similar.proposed {
+        Some(_) => Some(index),
+        None => index.checked_sub(1),
+    }
+}
+
+/// A similar team, its gender and level when known, and why.
 fn similar_label(s: &Strings, team: &DvwSimilarTeam) -> String {
     let why = [
         team.same_name.then(|| s.dvw_same_name.to_string()),
@@ -774,9 +809,18 @@ fn similar_label(s: &Strings, team: &DvwSimilarTeam) -> String {
     .flatten()
     .collect::<Vec<_>>()
     .join(", ");
+    let team = [
+        Some(format!("{} {}", team.name, team.year)),
+        team.gender.clone(),
+        team.classification.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     match why.is_empty() {
-        true => format!("{} {}", team.name, team.year),
-        false => format!("{} {} ({why})", team.name, team.year),
+        true => team,
+        false => format!("{team} ({why})"),
     }
 }
 
@@ -856,7 +900,7 @@ mod tests {
         let Step::Opponent(similar, _) = &dvw.step else {
             unreachable!("team B to choose: {:?}", dvw.form.told())
         };
-        assert!(similar.is_empty());
+        assert!(similar.teams.is_empty());
         assert_eq!(dvw.form.index(0), 0);
         dvw.key(s, key!(enter));
         let Step::Ready(ready, _) = &dvw.step else {
@@ -937,14 +981,20 @@ mod tests {
         let Step::Team(similar) = &dvw.step else {
             unreachable!("the team asked from is offered")
         };
-        assert_eq!(similar.first().map(|t| t.id.clone()), Some(cortona.clone()));
-        assert_eq!(similar_label(s, &similar[0]), "Cortona 2014");
+        assert_eq!(
+            similar.teams.first().map(|t| t.id.clone()),
+            Some(cortona.clone())
+        );
+        assert_eq!(
+            similar_label(s, &similar.teams[0]),
+            "Cortona 2014 · femminile · regionale"
+        );
         dvw.key(s, key!(enter));
         // team B: Cortona left out
         let Step::Opponent(similar, _) = &dvw.step else {
             unreachable!("team B to choose")
         };
-        assert!(similar.is_empty());
+        assert!(similar.teams.is_empty());
         dvw.key(s, key!(enter));
         assert!(matches!(dvw.step, Step::Ready(..)));
         dvw.key(s, key!(enter));
@@ -1081,7 +1131,7 @@ mod tests {
         let Step::Team(similar) = &dvw.step else {
             unreachable!("the visiting team is like team B")
         };
-        assert_eq!(similar.len(), 1);
+        assert_eq!(similar.teams.len(), 1);
         dvw.key(s, key!(enter));
         assert!(matches!(dvw.step, Step::Done));
         assert_eq!(
@@ -1102,17 +1152,87 @@ mod tests {
             id: "t".to_string(),
             name: "Cortona".to_string(),
             year: 2026,
+            gender: Some("femminile".to_string()),
+            classification: Some("regionale".to_string()),
             same_name,
             same_players,
             players: 12,
         };
         assert_eq!(
             similar_label(s, &team(true, 9)),
-            "Cortona 2026 (stesso nome, 9 giocatori su 12 uguali)"
+            "Cortona 2026 · femminile · regionale (stesso nome, 9 giocatori su 12 uguali)"
         );
         assert_eq!(
             similar_label(s, &team(true, 0)),
-            "Cortona 2026 (stesso nome)"
+            "Cortona 2026 · femminile · regionale (stesso nome)"
         );
+        let unknown = DvwSimilarTeam {
+            gender: None,
+            classification: None,
+            ..team(false, 0)
+        };
+        assert_eq!(similar_label(s, &unknown), "Cortona 2026");
+    }
+
+    /// Two teams with the name of the file, of two levels: none chosen, the
+    /// user has to; the gender of the file in a new team.
+    #[test]
+    fn two_teams_with_the_name_are_left_to_the_user() {
+        let s = strings(LanguageEnum::It);
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(&dir);
+        use scout4all_core::shapes::enums::{GenderEnum, TeamClassificationEnum};
+        for level in [
+            TeamClassificationEnum::TopInternational,
+            TeamClassificationEnum::Regional,
+        ] {
+            let form = scout4all_core::team_form::TeamForm {
+                name: "Home".into(),
+                classification: Some(level),
+                gender: Some(GenderEnum::Women),
+                country: CountryCode::known("IT"),
+                year: "2014".into(),
+            };
+            core.save_team(None, form).unwrap();
+        }
+        let bytes = String::from_utf8_lossy(THREE_SETS)
+            .replacen(";Test;", ";Serie B1 Femminile;", 1)
+            .into_bytes();
+        let open = || {
+            let mut dvw = DvwScreen::new(
+                core.clone(),
+                s,
+                "m.dvw".into(),
+                Arc::new(bytes.clone()),
+                None,
+            )
+            .unwrap();
+            dvw.key(s, key!(enter));
+            dvw.key(s, key!(enter));
+            assert!(matches!(dvw.step, Step::Team(_)));
+            dvw
+        };
+        let mut dvw = open();
+        dvw.key(s, key!(enter));
+        assert!(matches!(dvw.step, Step::Team(_)));
+        assert_eq!(dvw.form.told().as_deref(), Some(s.dvw_choose_team));
+        // the second one, after the empty option
+        let Step::Team(similar) = &dvw.step else {
+            unreachable!("still on the team")
+        };
+        let second = similar.teams[1].id.clone();
+        dvw.update(s, Message::Form(form::Message::Choose(0, 2)));
+        dvw.key(s, key!(enter));
+        let Step::Opponent(_, choice) = &dvw.step else {
+            unreachable!("team B to choose: {:?}", dvw.form.told())
+        };
+        assert_eq!(choice.team_id, Some(second));
+        // a new team, the last option
+        let mut dvw = open();
+        dvw.update(s, Message::Form(form::Message::Choose(0, 3)));
+        dvw.key(s, key!(enter));
+        assert!(matches!(dvw.step, Step::NewTeam(_)));
+        let gender = dvw.form.index(GENDER) - 1;
+        assert_eq!(dvw.genders[gender].value, GenderEnum::Women);
     }
 }

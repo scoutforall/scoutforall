@@ -29,8 +29,9 @@ use scout4all_core::{
         import::{
             ImportedSides, MatchPlan, OpponentChoice as DvwOpponentChoice, OpponentPlan,
             TeamChoice as DvwTeamChoice, TeamIssue, TeamPlan, default_max_substitutions,
-            imported_already, imported_already_message, match_date, match_plan, opponent_plan,
-            save_import, season_year, similar_teams, similarity, team_name, team_plan,
+            file_gender, imported_already, imported_already_message, match_date, match_plan,
+            of_other_gender, offered_teams, opponent_plan, save_import, season_year, team_name,
+            team_plan,
         },
         model::{DvwFile, MatchDate as DvwDate, Side},
     },
@@ -1167,15 +1168,31 @@ pub struct DvwPreview {
     pub days: Vec<String>,
     /// The first year of the season, when it can be told.
     pub season: Option<u16>,
+    /// Who plays, when the competition tells it: the gender of a new team
+    /// to start with.
+    pub gender: Option<GenderEnum>,
     pub sets: Vec<DvwSetScore>,
 }
 
+/// Our teams like the one of the file, and the option to start with.
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct DvwSimilarTeams {
+    pub teams: Vec<DvwSimilarTeam>,
+    /// A team by its place, the count of the teams for the first option
+    /// after them; none when more than one may be the right one: the user
+    /// has to choose.
+    pub proposed: Option<u32>,
+}
+
 /// A team of ours like the one of the file, and why.
-#[derive(Debug, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DvwSimilarTeam {
     pub id: String,
     pub name: String,
     pub year: u16,
+    /// to tell apart the teams of a club, when known
+    pub gender: Option<String>,
+    pub classification: Option<String>,
     pub same_name: bool,
     /// the players of the file found in the team, of `players`
     pub same_players: u32,
@@ -6026,6 +6043,7 @@ impl Scout4All {
                 DvwDate::Missing => vec![],
             },
             season: season_year(&file),
+            gender: file_gender(&file),
             sets: file
                 .sets
                 .iter()
@@ -6045,54 +6063,39 @@ impl Scout4All {
 
     /// Our teams like the one of the side, the most alike first; `first`,
     /// the team the import was asked from, before them all even if not
-    /// alike.
+    /// alike; those of the other gender than the one of the file last.
     pub fn dvw_similar_teams(
         &self,
         bytes: Vec<u8>,
         side: DvwSide,
         first: Option<String>,
-    ) -> Result<Vec<DvwSimilarTeam>, MobileError> {
+    ) -> Result<DvwSimilarTeams, MobileError> {
         let file = self.parse_dvw(&bytes)?;
         let teams = self.readable_teams()?;
-        let side = side.into();
-        let first = first.and_then(|id| teams.iter().find(|t| t.id.to_string() == id));
-        let similar = similar_teams(&file, side, &teams)
-            .into_iter()
-            .filter(|s| first.is_none_or(|f| f.id != s.team.id));
-        Ok(first
-            .map(|team| similarity(&file, side, team))
-            .into_iter()
-            .chain(similar)
-            .map(|s| DvwSimilarTeam {
-                id: s.team.id.to_string(),
-                name: s.team.name.clone(),
-                year: s.team.year,
-                same_name: s.same_name,
-                same_players: count_of(s.same_players),
-                players: count_of(s.players),
-            })
-            .collect())
+        Ok(self.dvw_offered(&file, side.into(), &teams, file_gender(&file), first))
     }
 
-    /// Our teams like team B of the side, the most alike first, team A
-    /// `team_id` left out; `first`, the team of the side imported before,
-    /// before them all even if not alike.
+    /// Our teams like team B of the import, the most alike first, team A
+    /// as chosen left out, with those of the other gender than its own;
+    /// `first`, the team the import was asked from, before them all even
+    /// if not alike.
     pub fn dvw_similar_opponents(
         &self,
         bytes: Vec<u8>,
-        side: DvwSide,
-        team_id: Option<String>,
+        choice: DvwChoice,
         first: Option<String>,
-    ) -> Result<Vec<DvwSimilarTeam>, MobileError> {
-        let other = match side {
-            DvwSide::Home => DvwSide::Visiting,
-            DvwSide::Visiting => DvwSide::Home,
-        };
-        Ok(self
-            .dvw_similar_teams(bytes, other, first)?
-            .into_iter()
-            .filter(|t| team_id.as_ref() != Some(&t.id))
-            .collect())
+    ) -> Result<DvwSimilarTeams, MobileError> {
+        let file = self.parse_dvw(&bytes)?;
+        let mut teams = self.readable_teams()?;
+        let is_a = |t: &TeamEntry| choice.team_id.as_ref() == Some(&t.id.to_string());
+        let gender = match choice.team_id {
+            Some(_) => teams.iter().find(|t| is_a(t)).and_then(|a| a.gender),
+            None => choice.gender,
+        }
+        .or_else(|| file_gender(&file));
+        teams.retain(|t| !is_a(t) && !of_other_gender(t, gender));
+        let side: Side = choice.side.into();
+        Ok(self.dvw_offered(&file, side.other(), &teams, gender, first))
     }
 
     /// The import as chosen, checked: what it saves, or why it can't.
@@ -6853,6 +6856,40 @@ impl Scout4All {
         dvw::parse(bytes).map_err(|e| MobileError::Failed {
             reason: e.describe(self.language.labels()),
         })
+    }
+
+    /// The teams offered for a side, in the language of the app.
+    fn dvw_offered(
+        &self,
+        file: &DvwFile,
+        side: Side,
+        teams: &[TeamEntry],
+        gender: Option<GenderEnum>,
+        first: Option<String>,
+    ) -> DvwSimilarTeams {
+        let labels = self.language.labels();
+        let first = first.and_then(|id| Uuid::parse_str(&id).ok());
+        let offered = offered_teams(file, side, teams, gender, first);
+        DvwSimilarTeams {
+            teams: offered
+                .teams
+                .into_iter()
+                .map(|s| DvwSimilarTeam {
+                    id: s.team.id.to_string(),
+                    name: s.team.name.clone(),
+                    year: s.team.year,
+                    gender: s.team.gender.map(|g| g.friendly_name(labels).to_string()),
+                    classification: s
+                        .team
+                        .classification
+                        .map(|c| c.friendly_name(labels).to_string()),
+                    same_name: s.same_name,
+                    same_players: count_of(s.same_players),
+                    players: count_of(s.players),
+                })
+                .collect(),
+            proposed: offered.proposed.map(count_of),
+        }
     }
 
     /// The team and the match of the import as chosen, or why not, in the
@@ -13066,6 +13103,7 @@ pub(crate) mod tests {
                 visiting: "Visiting".into(),
                 days: vec!["2015-01-25".into()],
                 season: Some(2014),
+                gender: None,
                 sets: (0..3)
                     .map(|_| DvwSetScore {
                         home: 25,
@@ -13181,6 +13219,7 @@ pub(crate) mod tests {
         assert!(
             app.dvw_similar_teams(THREE_SETS.to_vec(), DvwSide::Home, None)
                 .unwrap()
+                .teams
                 .is_empty()
         );
         let ready = app.plan_dvw(THREE_SETS.to_vec(), choice.clone()).unwrap();
@@ -13234,14 +13273,19 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(
             similar,
-            vec![DvwSimilarTeam {
-                id: first.team_id.clone(),
-                name: "Visiting".into(),
-                year: 2014,
-                same_name: true,
-                same_players: 7,
-                players: 7,
-            }]
+            DvwSimilarTeams {
+                teams: vec![DvwSimilarTeam {
+                    id: first.team_id.clone(),
+                    name: "Visiting".into(),
+                    year: 2014,
+                    gender: Some("women".into()),
+                    classification: Some("regional".into()),
+                    same_name: true,
+                    same_players: 7,
+                    players: 7,
+                }],
+                proposed: Some(0),
+            }
         );
         let choice = dvw_choice(DvwSide::Visiting, Some(first.team_id.clone()));
         // the match saved already: refused, to delete first
@@ -13289,6 +13333,7 @@ pub(crate) mod tests {
         let visiting = app
             .dvw_similar_teams(THREE_SETS.to_vec(), DvwSide::Visiting, None)
             .unwrap()
+            .teams
             .into_iter()
             .map(|t| t.id)
             .collect::<Vec<_>>();
@@ -13296,8 +13341,10 @@ pub(crate) mod tests {
         // the visiting side into team B of the first: team A first among
         // its opponents, itself left out
         let opponents = |team_id: Option<String>, first: Option<String>| {
-            app.dvw_similar_opponents(THREE_SETS.to_vec(), DvwSide::Visiting, team_id, first)
+            let choice = dvw_choice(DvwSide::Visiting, team_id);
+            app.dvw_similar_opponents(THREE_SETS.to_vec(), choice, first)
                 .unwrap()
+                .teams
                 .into_iter()
                 .map(|t| t.id)
                 .collect::<Vec<_>>()
@@ -13412,6 +13459,65 @@ pub(crate) mod tests {
         assert_eq!(name.one_side, None);
     }
 
+    /// The men and the women of a club, with one name: for team A those of
+    /// the file proposed, the others last; for team B only those who play
+    /// against team A, whatever the file tells.
+    #[test]
+    fn the_men_and_the_women_of_a_club_are_told_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "en");
+        let save = |name: &str, gender| {
+            let form = TeamForm {
+                gender: Some(gender),
+                year: "2014".into(),
+                ..form(name)
+            };
+            app.save_team(None, form).unwrap()
+        };
+        let men = save("Visiting", GenderEnum::Men);
+        let women = save("Visiting", GenderEnum::Women);
+        let told = |league: &str| {
+            String::from_utf8_lossy(THREE_SETS)
+                .replacen(";Test;", &format!(";{league};"), 1)
+                .into_bytes()
+        };
+        let ids = |s: &DvwSimilarTeams| s.teams.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        for (league, gender, order) in [
+            ("Serie C Maschile", GenderEnum::Men, [&men, &women]),
+            ("Serie C Femminile", GenderEnum::Women, [&women, &men]),
+        ] {
+            let bytes = told(league);
+            assert_eq!(app.preview_dvw(bytes.clone()).unwrap().gender, Some(gender));
+            let similar = app
+                .dvw_similar_teams(bytes, DvwSide::Visiting, None)
+                .unwrap();
+            assert_eq!(ids(&similar), order.map(String::clone).to_vec());
+            assert_eq!(similar.proposed, Some(0));
+        }
+        // the file doesn't tell: the user does
+        let similar = app
+            .dvw_similar_teams(THREE_SETS.to_vec(), DvwSide::Visiting, None)
+            .unwrap();
+        assert_eq!((similar.teams.len(), similar.proposed), (2, None));
+        // team B, against a new team and one of ours
+        let against = |team_id, gender| {
+            let choice = DvwChoice {
+                gender,
+                ..dvw_choice(DvwSide::Home, team_id)
+            };
+            let similar = app
+                .dvw_similar_opponents(told("Serie C Femminile"), choice, None)
+                .unwrap();
+            (ids(&similar), similar.proposed)
+        };
+        assert_eq!(
+            against(None, Some(GenderEnum::Men)),
+            (vec![men.clone()], Some(0))
+        );
+        let home = save("Home", GenderEnum::Men);
+        assert_eq!(against(Some(home), None), (vec![men], Some(0)));
+    }
+
     /// Asked from a team, the import offers it first: before the alike
     /// ones, even if not alike; once only.
     #[test]
@@ -13426,6 +13532,7 @@ pub(crate) mod tests {
         let offered = |first: Option<String>| {
             app.dvw_similar_teams(THREE_SETS.to_vec(), DvwSide::Visiting, first)
                 .unwrap()
+                .teams
                 .into_iter()
                 .map(|t| (t.id, t.same_name))
                 .collect::<Vec<_>>()

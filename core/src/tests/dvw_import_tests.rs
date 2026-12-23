@@ -5,8 +5,9 @@
 mod tests {
     use crate::dvw::{
         import::{
-            MatchDetails, OpponentChoice, TeamChoice, TeamIssue, match_details, normalized,
-            opponent_plan, season_year, similar_teams, team_name, team_plan,
+            MatchDetails, OpponentChoice, TeamChoice, TeamIssue, file_gender, match_details,
+            normalized, offered_teams, opponent_plan, season_year, similar_teams, team_name,
+            team_plan,
         },
         model::{DvwFile, DvwRole, MatchDate, MatchInfo, Player, Side, Team},
     };
@@ -204,7 +205,7 @@ mod tests {
         let plan = team_plan(&file, Side::Home, new_team(), &sequence()).expect("a plan");
         assert_eq!(plan.team.name, "VOLLEY WIEN");
         let saved = ours("Volley Wien", 2021, &[]);
-        let similar = similar_teams(&file, Side::Home, std::slice::from_ref(&saved));
+        let similar = similar_teams(&file, Side::Home, std::slice::from_ref(&saved), None);
         assert!(similar.first().is_some_and(|s| s.same_name));
         let by_name = opponent_plan(
             &file,
@@ -263,7 +264,7 @@ mod tests {
             most.clone(),
             same_name.clone(),
         ];
-        let similar = similar_teams(&wien(), Side::Home, &teams);
+        let similar = similar_teams(&wien(), Side::Home, &teams, None);
         let found: Vec<(Uuid, bool, usize, usize)> = similar
             .iter()
             .map(|s| (s.team.id, s.same_name, s.same_players, s.players))
@@ -276,6 +277,111 @@ mod tests {
                 (half.id, false, 3, 6),
             ]
         );
+    }
+
+    fn in_league(league: &str, phase: &str) -> DvwFile {
+        DvwFile {
+            match_info: MatchInfo {
+                league: Some(league.to_string()),
+                phase: Some(phase.to_string()),
+                ..wien().match_info
+            },
+            ..wien()
+        }
+    }
+
+    /// The gender only from whole words that tell it, as real files write
+    /// them; none when they disagree.
+    #[test]
+    fn the_gender_told_by_the_competition() {
+        use GenderEnum::{Men, Women};
+        for (league, phase, expected) in [
+            (
+                "MEVZA League Men 2021/2022 - League",
+                "Main phase (M)",
+                Some(Men),
+            ),
+            (
+                "MEVZA League Women 2021/2022 - League",
+                "Final",
+                Some(Women),
+            ),
+            ("Serie C Maschile", "Andata", Some(Men)),
+            ("SERIE B1 FEMMINILE", "", Some(Women)),
+            ("1. DOL Radenska Classic - Pokal moški", "", Some(Men)),
+            ("1. Bundesliga Männer", "", Some(Men)),
+            ("Liga mężczyzn", "", Some(Men)),
+            ("Bundesliga", "Damen", Some(Women)),
+            ("Women's Cup", "", Some(Women)),
+            ("全日本女子選手権", "", Some(Women)),
+            ("League Div1", "", None),
+            ("Tournament Mental", "Omen", None),
+            ("Men and Women Cup", "", None),
+            ("", "", None),
+        ] {
+            assert_eq!(
+                file_gender(&in_league(league, phase)),
+                expected,
+                "{league:?}"
+            );
+        }
+        assert_eq!(file_gender(&wien()), None);
+    }
+
+    fn of(gender: Option<GenderEnum>, players: &[(u8, &str)]) -> TeamEntry {
+        TeamEntry {
+            gender,
+            ..ours("Volley Wien", 2021, players)
+        }
+    }
+
+    /// The teams offered, by their place in `teams`, and the one proposed.
+    fn offered(
+        teams: &[TeamEntry],
+        gender: Option<GenderEnum>,
+        first: Option<usize>,
+    ) -> (Vec<usize>, Option<usize>) {
+        let first = first.map(|i| teams[i].id);
+        let offered = offered_teams(&wien(), Side::Home, teams, gender, first);
+        let place = |id: Uuid| teams.iter().position(|t| t.id == id).expect("ours");
+        (
+            offered.teams.iter().map(|s| place(s.team.id)).collect(),
+            offered.proposed,
+        )
+    }
+
+    /// The men and the women of a club, with one name: those of the other
+    /// gender last, even with more players alike, and never proposed.
+    #[test]
+    fn the_teams_of_the_other_gender_are_last_and_not_proposed() {
+        use GenderEnum::{Men, Women};
+        let teams = vec![
+            of(Some(Men), &[(1, "Martha Vassilakopoulos")]),
+            of(Some(Women), &[]),
+        ];
+        assert_eq!(offered(&teams, Some(Women), None), (vec![1, 0], Some(0)));
+        assert_eq!(offered(&teams, Some(Men), None), (vec![0, 1], Some(0)));
+        // asked from the men, a file of women: not theirs
+        assert_eq!(offered(&teams, Some(Women), Some(0)), (vec![1, 0], Some(0)));
+        // the gender not told: the user knows
+        assert_eq!(offered(&teams, None, None), (vec![0, 1], None));
+        assert_eq!(offered(&teams, None, Some(1)), (vec![1, 0], Some(0)));
+        // only the men: a new team proposed, after them
+        assert_eq!(offered(&teams[..1], Some(Women), None), (vec![0], Some(1)));
+        assert_eq!(offered(&[], Some(Women), None), (vec![], Some(0)));
+    }
+
+    /// Two levels of a club, with one name: none proposed. A team without
+    /// its gender may be the one.
+    #[test]
+    fn more_teams_with_the_name_leave_the_choice_to_the_user() {
+        use GenderEnum::Women;
+        let two = vec![of(Some(Women), &[]), of(Some(Women), &[])];
+        assert_eq!(offered(&two, Some(Women), None), (vec![0, 1], None));
+        assert_eq!(offered(&two, Some(Women), Some(1)), (vec![1, 0], Some(0)));
+        let unknown = vec![of(None, &[]), of(Some(Women), &[])];
+        assert_eq!(offered(&unknown, Some(Women), None).1, None);
+        assert_eq!(offered(&unknown[..1], Some(Women), None).1, Some(0));
     }
 
     /// A removed player doesn't make the team similar; another number, or
@@ -307,7 +413,7 @@ mod tests {
             &[(1, "Martha Rossi"), (2, "Diana Bianchi"), (7, "Aida Verdi")],
         );
         let teams = vec![removed, other_numbers, other_surnames];
-        assert!(similar_teams(&wien(), Side::Home, &teams).is_empty());
+        assert!(similar_teams(&wien(), Side::Home, &teams, None).is_empty());
     }
 
     /// A new team: the name and the season of the file, the gender and the
@@ -505,7 +611,7 @@ mod tests {
         assert!(again.shared_numbers.is_empty());
         assert!(again.match_numbers.is_empty());
         assert_eq!(
-            crate::dvw::import::similarity(&wien(), Side::Home, &first.team).same_players,
+            crate::dvw::import::similarity(&wien(), Side::Home, &first.team, None).same_players,
             wien().players(Side::Home).len()
         );
     }
