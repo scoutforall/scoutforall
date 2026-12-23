@@ -395,6 +395,7 @@
     <string name="dvw_similar_found">%1$sに似たチームが見つかりました: どれかを使うか、新しいチームを作成してください</string>
     <string name="dvw_same_name">同じ名前</string>
     <string name="dvw_same_players">%2$d人中%1$d人が一致</string>
+    <string name="dvw_choose_team">該当するチームが複数あります: どれかを選んでください</string>
     <string name="dvw_new_team">新しいチームを作成</string>
     <string name="dvw_new_team_of">新しいチーム %1$s %2$s: 性別、国とレベル</string>
     <string name="dvw_ready">%1$s: %2$dセット、新しい選手%3$d人。保存しますか?</string>

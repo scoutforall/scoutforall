@@ -3,6 +3,8 @@ package io.github.naighes.scout4all
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -16,6 +18,7 @@ import androidx.test.espresso.Espresso.pressBack
 import io.github.naighes.scout4all.core.GenderEnum
 import io.github.naighes.scout4all.core.MatchListing
 import io.github.naighes.scout4all.core.TeamClassificationEnum
+import io.github.naighes.scout4all.core.TeamForm
 import io.github.naighes.scout4all.core.TeamListing
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -209,6 +212,56 @@ class DvwImportTest {
             rule.waitForText(string(R.string.dvw_failed))
             rule.waitForText(string(R.string.dvw_nothing_saved, "Home"))
             assertEquals(1, teams().size)
+        }
+    }
+
+    private fun save(gender: GenderEnum, level: TeamClassificationEnum) =
+        core { it.saveTeam(null, TeamForm("Home", level, gender, "IT", "2014")) }
+
+    /** Two levels of a club with one name: each says its gender and level,
+     * none chosen until the user does. */
+    @Test
+    fun twoTeamsWithTheNameAreLeftToTheUser() {
+        save(GenderEnum.WOMEN, TeamClassificationEnum.TOP_INTERNATIONAL)
+        save(GenderEnum.WOMEN, TeamClassificationEnum.REGIONAL)
+        share(threeSets.replaceFirst(";Test;", ";Serie B1 Femminile;")).use {
+            rule.waitForText(string(R.string.dvw_which_team))
+            next()
+            rule.waitForText(string(R.string.dvw_substitutions))
+            next()
+            rule.waitForText(string(R.string.dvw_choose_team))
+            rule.onNodeWithText(string(R.string.dvw_next)).assertIsNotEnabled()
+            choose("Home 2014 · women · regional (same name)")
+            rule.onAllNodesWithText(string(R.string.dvw_choose_team)).assertCountEquals(0)
+            rule.onNodeWithText(string(R.string.dvw_next)).assertIsEnabled()
+            next()
+            rule.waitForText(string(R.string.dvw_opponent_question, "Visiting"))
+        }
+    }
+
+    /** Only the men of the club, a file of women: a new team proposed, its
+     * gender the one of the file. */
+    @Test
+    fun aTeamOfTheOtherGenderIsNotProposed() {
+        save(GenderEnum.MEN, TeamClassificationEnum.REGIONAL)
+        share(threeSets.replaceFirst(";Test;", ";Serie B1 Femminile;")).use {
+            rule.waitForText(string(R.string.dvw_which_team))
+            next()
+            rule.waitForText(string(R.string.dvw_substitutions))
+            next()
+            rule.waitForText("Home 2014 · men · regional (same name)")
+            next()
+            rule.waitForText(string(R.string.dvw_new_team_of, "Home", "2014"))
+            classification(TeamClassificationEnum.REGIONAL)
+            next()
+            rule.waitForText(string(R.string.dvw_opponent_question, "Visiting"))
+            next()
+            tap(string(R.string.save))
+            rule.waitForText(string(R.string.dvw_imported, "Home"))
+            assertEquals(
+                listOf(GenderEnum.MEN, GenderEnum.WOMEN),
+                teams().map { t -> core { it.team(t.id) }.form.gender }.sortedBy { it?.name },
+            )
         }
     }
 

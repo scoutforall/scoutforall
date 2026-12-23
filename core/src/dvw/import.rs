@@ -67,10 +67,23 @@ pub enum TeamIssue {
 pub struct SimilarTeam<'a> {
     pub team: &'a TeamEntry,
     pub same_name: bool,
+    /// Of the other gender than the one expected, both known: of the same
+    /// club, likely, but not this one.
+    pub other_gender: bool,
     /// The players of the file found in the team.
     pub same_players: usize,
     /// The players of the file.
     pub players: usize,
+}
+
+/// The teams to choose from, and the one to start with.
+#[derive(Debug, Clone)]
+pub struct OfferedTeams<'a> {
+    pub teams: Vec<SimilarTeam<'a>>,
+    /// The option chosen to start with: a team by its place, their count
+    /// for the first option after them; none when more than one may be the
+    /// right one, and only the user knows.
+    pub proposed: Option<usize>,
 }
 
 /// The team the side is imported into, as the user chose it.
@@ -178,31 +191,157 @@ fn year_of(date: NaiveDate) -> u16 {
     }
 }
 
+// how a competition tells who plays it, as whole words, normalized: in the
+// languages of the files seen and of the apps
+const MEN: [&str; 21] = [
+    "men",
+    "mens",
+    "male",
+    "maschile",
+    "maschili",
+    "masculino",
+    "masculina",
+    "masculin",
+    "masculine",
+    "homens",
+    "hombres",
+    "hommes",
+    "herren",
+    "manner",
+    "maenner",
+    "heren",
+    "mezczyzn",
+    "mezczyzni",
+    "moski",
+    "muski",
+    "muzi",
+];
+const WOMEN: [&str; 21] = [
+    "women",
+    "womens",
+    "female",
+    "ladies",
+    "femminile",
+    "femminili",
+    "feminino",
+    "feminina",
+    "femenino",
+    "femenina",
+    "feminin",
+    "feminine",
+    "mulheres",
+    "mujeres",
+    "femmes",
+    "damen",
+    "frauen",
+    "dames",
+    "kobiet",
+    "kobiety",
+    "zenske",
+];
+
+/// Who plays the match, from the league and the phase: the file has no
+/// field for it. None when no word tells it, or they disagree.
+pub fn file_gender(file: &DvwFile) -> Option<GenderEnum> {
+    let info = &file.match_info;
+    let text = [info.league.as_deref(), info.phase.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let words = words(&text);
+    // Japanese has no spaces between the words
+    let any = |told: &[&str], ja: &str| {
+        text.contains(ja) || words.iter().any(|w| told.contains(&w.as_str()))
+    };
+    match (any(&MEN, "男子"), any(&WOMEN, "女子")) {
+        (true, false) => Some(GenderEnum::Men),
+        (false, true) => Some(GenderEnum::Women),
+        (true, true) | (false, false) => None,
+    }
+}
+
+/// Whether the team is of the other gender than `expected`: false when
+/// either isn't known.
+pub fn of_other_gender(team: &TeamEntry, expected: Option<GenderEnum>) -> bool {
+    matches!((team.gender, expected), (Some(ours), Some(expected)) if ours != expected)
+}
+
+/// Our teams to offer for the side: `first`, the team the import was asked
+/// from, before the similar ones even if not alike; those of the other
+/// gender than `gender` last, and never proposed.
+pub fn offered_teams<'a>(
+    file: &DvwFile,
+    side: Side,
+    teams: &'a [TeamEntry],
+    gender: Option<GenderEnum>,
+    first: Option<Uuid>,
+) -> OfferedTeams<'a> {
+    let first = first.and_then(|id| teams.iter().find(|t| t.id == id));
+    let mut offered: Vec<SimilarTeam<'a>> = first
+        .map(|team| similarity(file, side, team, gender))
+        .into_iter()
+        .chain(
+            similar_teams(file, side, teams, gender)
+                .into_iter()
+                .filter(|s| first.is_none_or(|f| f.id != s.team.id)),
+        )
+        .collect();
+    offered.sort_by_key(|s| s.other_gender);
+    let likely = || offered.iter().filter(|s| !s.other_gender);
+    let asked_from = likely().any(|s| first.is_some_and(|f| f.id == s.team.id));
+    let proposed = match (likely().count(), likely().filter(|s| s.same_name).count()) {
+        (0, _) => Some(offered.len()),
+        // the same name twice: two levels of a club, or genders not known
+        (_, 2..) if !asked_from => None,
+        _ => Some(0),
+    };
+    OfferedTeams {
+        teams: offered,
+        proposed,
+    }
+}
+
 /// Our teams like the one of the side, the most alike first: the same
-/// season, and the same name or at least half of the players.
+/// season, and the same name or at least half of the players; those of
+/// the other gender than `gender` last.
 pub fn similar_teams<'a>(
     file: &DvwFile,
     side: Side,
     teams: &'a [TeamEntry],
+    gender: Option<GenderEnum>,
 ) -> Vec<SimilarTeam<'a>> {
     let year = season_year(file);
     let mut similar: Vec<SimilarTeam<'a>> = teams
         .iter()
         .filter(|team| Some(team.year) == year)
-        .map(|team| similarity(file, side, team))
+        .map(|team| similarity(file, side, team, gender))
         .filter(|s| s.same_name || (s.players > 0 && s.same_players * 2 >= s.players))
         .collect();
-    similar.sort_by_key(|s| (!s.same_name, std::cmp::Reverse(s.same_players)));
+    similar.sort_by_key(|s| {
+        (
+            s.other_gender,
+            !s.same_name,
+            std::cmp::Reverse(s.same_players),
+        )
+    });
     similar
 }
 
-/// How much `team` is like the one of the side: the name, the players.
-pub fn similarity<'a>(file: &DvwFile, side: Side, team: &'a TeamEntry) -> SimilarTeam<'a> {
+/// How much `team` is like the one of the side: the name, the players, the
+/// gender expected.
+pub fn similarity<'a>(
+    file: &DvwFile,
+    side: Side,
+    team: &'a TeamEntry,
+    gender: Option<GenderEnum>,
+) -> SimilarTeam<'a> {
     let name = normalized(&team_name(file, side));
     let players = file.players(side);
     SimilarTeam {
         team,
         same_name: !name.is_empty() && normalized(&team.name) == name,
+        other_gender: of_other_gender(team, gender),
         same_players: players
             .iter()
             .filter(|p| active_with_number(team, p).is_some())

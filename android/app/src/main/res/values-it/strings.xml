@@ -399,6 +399,7 @@
     <string name="dvw_similar_found">Squadre simili trovate per %1$s: usane una, o crea una squadra nuova</string>
     <string name="dvw_same_name">stesso nome</string>
     <string name="dvw_same_players">%1$d giocatori su %2$d uguali</string>
+    <string name="dvw_choose_team">Più di una squadra può essere quella giusta: scegli quale</string>
     <string name="dvw_new_team">Crea una squadra nuova</string>
     <string name="dvw_new_team_of">La nuova squadra %1$s %2$s: genere, nazione e classificazione</string>
     <string name="dvw_ready">%1$s: set %2$d, giocatori nuovi %3$d. La salvi?</string>

@@ -56,6 +56,7 @@ import io.github.naighes.scout4all.core.DvwPreview
 import io.github.naighes.scout4all.core.DvwReady
 import io.github.naighes.scout4all.core.DvwSide
 import io.github.naighes.scout4all.core.DvwSimilarTeam
+import io.github.naighes.scout4all.core.DvwSimilarTeams
 import io.github.naighes.scout4all.core.GenderChoice
 import io.github.naighes.scout4all.core.GenderEnum
 import io.github.naighes.scout4all.core.MobileException
@@ -99,11 +100,11 @@ sealed interface DvwStep {
     data object Sides : DvwStep
     data object Day : DvwStep
     data object Substitutions : DvwStep
-    data class Team(val similar: List<DvwSimilarTeam>) : DvwStep
-    data class NewTeam(val similar: List<DvwSimilarTeam>) : DvwStep
+    data class Team(val similar: DvwSimilarTeams) : DvwStep
+    data class NewTeam(val similar: DvwSimilarTeams) : DvwStep
     /** team B: ours like it, then only its name, then a new team; team A
      * as chosen */
-    data class Opponent(val similar: List<DvwSimilarTeam>, val choice: DvwChoice) : DvwStep
+    data class Opponent(val similar: DvwSimilarTeams, val choice: DvwChoice) : DvwStep
     data class Ready(val ready: DvwReady, val choice: DvwChoice) : DvwStep
     data object Done : DvwStep
 }
@@ -111,8 +112,9 @@ sealed interface DvwStep {
 data class DvwState(
     val step: DvwStep = DvwStep.Loading,
     val preview: DvwPreview? = null,
-    /** the option of a list chosen */
-    val selected: Int = 0,
+    /** the option of a list chosen: none when only the user knows which
+     * team it is, until they choose */
+    val selected: Int? = 0,
     /** the side being imported, once chosen */
     val side: DvwSide? = null,
     /** `YYYY-MM-DD` */
@@ -148,7 +150,7 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
                     // from a team: the side like it to start, the home one
                     // when neither
                     val like = { side: DvwSide ->
-                        file?.teamId?.let { id -> core.dvwSimilarTeams(bytes, side, null).any { it.id == id } } == true
+                        file?.teamId?.let { id -> core.dvwSimilarTeams(bytes, side, null).teams.any { it.id == id } } == true
                     }
                     val fromSide = if (!like(DvwSide.HOME) && like(DvwSide.VISITING)) 1 else 0
                     DvwState(
@@ -178,7 +180,12 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
     private fun to(step: DvwStep) = mutableState.update {
         it.copy(
             step = step,
-            selected = if (step == DvwStep.Sides) it.fromSide else 0,
+            selected = when (step) {
+                DvwStep.Sides -> it.fromSide
+                is DvwStep.Team -> step.similar.proposed?.toInt()
+                is DvwStep.Opponent -> step.similar.proposed?.toInt()
+                else -> 0
+            },
             working = false,
             opponentError = null,
         )
@@ -205,7 +212,7 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
             }
             DvwStep.Day -> {
                 val days = s.preview?.days.orEmpty()
-                val day = if (days.size == 2) days.getOrNull(s.selected) else s.day
+                val day = if (days.size == 2) s.selected?.let(days::getOrNull) else s.day
                 when (day) {
                     null -> mutableState.update { it.copy(working = false) }
                     else -> {
@@ -218,14 +225,19 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
                 null -> mutableState.update { it.copy(working = false) }
                 else -> team(s)
             }
-            is DvwStep.Team -> when (val team = step.similar.getOrNull(s.selected)) {
-                null -> to(DvwStep.NewTeam(step.similar))
-                else -> plan(s, team.id)
+            is DvwStep.Team -> when (s.selected) {
+                null -> mutableState.update { it.copy(working = false) }
+                else -> when (val team = step.similar.teams.getOrNull(s.selected)) {
+                    null -> to(DvwStep.NewTeam(step.similar))
+                    else -> plan(s, team.id)
+                }
             }
             is DvwStep.NewTeam -> plan(s, null)
             is DvwStep.Opponent -> {
-                val opponent = when (val team = step.similar.getOrNull(s.selected)) {
-                    null -> if (s.selected == step.similar.size) DvwOpponent.Name else DvwOpponent.NewTeam
+                val selected = s.selected
+                    ?: return@work mutableState.update { it.copy(working = false) }
+                val opponent = when (val team = step.similar.teams.getOrNull(selected)) {
+                    null -> if (selected == step.similar.teams.size) DvwOpponent.Name else DvwOpponent.NewTeam
                     else -> DvwOpponent.Team(team.id)
                 }
                 val choice = step.choice.copy(opponent = opponent)
@@ -256,7 +268,7 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
             DvwStep.Day -> to(DvwStep.Sides)
             DvwStep.Substitutions -> to(if (s.preview?.days?.size == 1) DvwStep.Sides else DvwStep.Day)
             is DvwStep.Team -> to(DvwStep.Substitutions)
-            is DvwStep.NewTeam -> to(if (step.similar.isEmpty()) DvwStep.Substitutions else DvwStep.Team(step.similar))
+            is DvwStep.NewTeam -> to(if (step.similar.teams.isEmpty()) DvwStep.Substitutions else DvwStep.Team(step.similar))
             is DvwStep.Opponent -> work { team(it) }
             is DvwStep.Ready -> skip()
         }
@@ -279,10 +291,10 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
      * team the import was chosen from first. */
     private suspend fun team(s: DvwState) {
         val side = s.side ?: return to(DvwStep.Done)
-        mutableState.update { it.copy(classification = null, gender = null, invalid = null) }
+        mutableState.update { it.copy(classification = null, gender = it.preview?.gender, invalid = null) }
         try {
             val similar = app.core { it.dvwSimilarTeams(bytes, side, file?.teamId) }
-            to(if (similar.isEmpty()) DvwStep.NewTeam(similar) else DvwStep.Team(similar))
+            to(if (similar.teams.isEmpty()) DvwStep.NewTeam(similar) else DvwStep.Team(similar))
         } catch (e: MobileException) {
             done(DvwResult.Refused(side(s), e.reason))
         }
@@ -307,7 +319,7 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
         try {
             app.core { it.planDvw(bytes, choice) }
             val first = file?.teamId?.takeIf { it != teamId }
-            val similar = app.core { it.dvwSimilarOpponents(bytes, choice.side, teamId, first) }
+            val similar = app.core { it.dvwSimilarOpponents(bytes, choice, first) }
             to(DvwStep.Opponent(similar, choice))
         } catch (e: MobileException.InvalidTeam) {
             // the new team still to fill in, as in the form
@@ -427,10 +439,11 @@ private fun DvwContent(
             is DvwStep.Team -> {
                 Question(stringResource(R.string.dvw_similar_found, team))
                 Options(
-                    step.similar.map { similar(it) } + stringResource(R.string.dvw_new_team),
+                    step.similar.teams.map { similar(it) } + stringResource(R.string.dvw_new_team),
                     state.selected,
                     model::select,
                 )
+                if (state.selected == null) Text(stringResource(R.string.dvw_choose_team))
             }
             is DvwStep.NewTeam -> {
                 Question(stringResource(R.string.dvw_new_team_of, team, preview.season?.toString().orEmpty()))
@@ -439,12 +452,13 @@ private fun DvwContent(
             is DvwStep.Opponent -> {
                 Question(stringResource(R.string.dvw_opponent_question, opponent))
                 Options(
-                    step.similar.map { similar(it) } +
+                    step.similar.teams.map { similar(it) } +
                         stringResource(R.string.dvw_opponent_name, opponent) +
                         stringResource(R.string.dvw_opponent_new, opponent),
                     state.selected,
                     model::select,
                 )
+                if (state.selected == null) Text(stringResource(R.string.dvw_choose_team))
                 state.opponentError?.let { FieldNote(it) }
             }
             is DvwStep.Ready -> {
@@ -500,7 +514,11 @@ private fun DvwContent(
         DvwStep.Done -> Button(onClick = onBack, modifier = button.padding(vertical = 16.dp)) {
             Text(stringResource(R.string.ok))
         }
-        else -> Button(onClick = { model.next() }, enabled = !state.working, modifier = button.padding(vertical = 16.dp)) {
+        else -> Button(
+            onClick = { model.next() },
+            enabled = !state.working && state.selected != null,
+            modifier = button.padding(vertical = 16.dp),
+        ) {
             Text(stringResource(R.string.dvw_next))
         }
     }
@@ -519,7 +537,7 @@ private fun Summary(preview: DvwPreview) = Column {
 private fun Question(text: String) = Text(text, Modifier.title(), style = MaterialTheme.typography.titleSmall)
 
 @Composable
-private fun Options(options: List<String>, selected: Int, onSelect: (Int) -> Unit) = Column(Modifier.selectableGroup()) {
+private fun Options(options: List<String>, selected: Int?, onSelect: (Int) -> Unit) = Column(Modifier.selectableGroup()) {
     options.forEachIndexed { index, option ->
         Row(
             Modifier
@@ -534,7 +552,7 @@ private fun Options(options: List<String>, selected: Int, onSelect: (Int) -> Uni
     }
 }
 
-/** A similar team, and why. */
+/** A similar team, its gender and level when known, and why. */
 @Composable
 private fun similar(team: DvwSimilarTeam): String {
     val why = listOfNotNull(
@@ -542,7 +560,8 @@ private fun similar(team: DvwSimilarTeam): String {
         stringResource(R.string.dvw_same_players, team.samePlayers.toInt(), team.players.toInt())
             .takeIf { team.samePlayers > 0u },
     ).joinToString(", ")
-    return if (why.isEmpty()) "${team.name} ${team.year}" else "${team.name} ${team.year} ($why)"
+    val name = listOfNotNull("${team.name} ${team.year}", team.gender, team.classification).joinToString(" · ")
+    return if (why.isEmpty()) name else "$name ($why)"
 }
 
 /** The gender, the country and the level of the new team, as in the form

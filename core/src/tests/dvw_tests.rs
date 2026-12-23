@@ -525,8 +525,8 @@ mod tests {
     #[ignore]
     fn dvw_import_probe() {
         use crate::dvw::import::{
-            ImportedSides, MatchIssue, TeamChoice, match_date, match_plan, season_year,
-            similar_teams, team_plan,
+            ImportedSides, MatchIssue, TeamChoice, file_gender, match_date, match_plan,
+            season_year, similar_teams, team_plan,
         };
         use crate::dvw::model::MatchDate;
         let new_team = || TeamChoice::New {
@@ -545,7 +545,7 @@ mod tests {
             let name = path.file_name().unwrap().to_string_lossy().to_string();
             let file = parse(&std::fs::read(path).unwrap()).unwrap();
             for side in [Side::Home, Side::Visiting] {
-                let similar: Vec<String> = similar_teams(&file, side, &teams)
+                let similar: Vec<String> = similar_teams(&file, side, &teams, file_gender(&file))
                     .iter()
                     .map(|s| {
                         format!(
@@ -557,8 +557,9 @@ mod tests {
                 match team_plan(&file, side, new_team(), &sequence()) {
                     Ok(plan) => {
                         println!(
-                            "{name}\t{side:?}\t{:?}\t{}\t{}\tliberos {:?}\tsimilar {similar:?}\t{:?}",
+                            "{name}\t{side:?}\t{:?}\t{:?}\t{}\t{}\tliberos {:?}\tsimilar {similar:?}\t{:?}",
                             season_year(&file),
+                            file_gender(&file),
                             plan.team.name,
                             plan.team.players.len(),
                             plan.liberos,
