@@ -59,10 +59,30 @@ pub enum Outcome {
     Team(String),
 }
 
-/// What happened to a team of the file: imported (its id) or why not.
-struct TeamResult {
-    message: String,
-    team_id: Option<String>,
+/// What happened to a team of the file: imported (its id), left out by the
+/// user, or refused and why, nothing saved.
+#[derive(Debug, PartialEq)]
+enum TeamResult {
+    Imported { team: String, id: String },
+    Cancelled { team: String },
+    Refused { team: String, reason: String },
+}
+
+impl TeamResult {
+    fn refused(team: String, why: &MobileError) -> Self {
+        TeamResult::Refused {
+            team,
+            reason: why.to_string(),
+        }
+    }
+
+    fn title(&self, s: &'static Strings) -> &'static str {
+        match self {
+            TeamResult::Imported { .. } => s.dvw_done,
+            TeamResult::Cancelled { .. } => s.dvw_cancelled,
+            TeamResult::Refused { .. } => s.dvw_failed,
+        }
+    }
 }
 
 // the fields of the new team
@@ -413,8 +433,7 @@ impl DvwScreen {
             },
             Step::Opponent(..) => self.team(s),
             Step::Ready(ready, _) => {
-                let message = ui::fill(s.dvw_skipped, &[ready.team]);
-                self.done(s, message, None);
+                self.done(s, TeamResult::Cancelled { team: ready.team });
             }
         }
         true
@@ -451,8 +470,8 @@ impl DvwScreen {
             Ok(similar) if similar.is_empty() => self.to(s, Step::NewTeam(similar)),
             Ok(similar) => self.to(s, Step::Team(similar)),
             Err(e) => {
-                let message = ui::fill(s.dvw_not_imported, &[self.team_name(), e.to_string()]);
-                self.done(s, message, None);
+                let team = self.team_name();
+                self.done(s, TeamResult::refused(team, &e));
             }
         }
     }
@@ -472,8 +491,8 @@ impl DvwScreen {
                 self.form.fail(reason);
             }
             Err(e) => {
-                let message = ui::fill(s.dvw_not_imported, &[self.team_name(), e.to_string()]);
-                self.done(s, message, None);
+                let team = self.team_name();
+                self.done(s, TeamResult::refused(team, &e));
             }
         }
     }
@@ -501,27 +520,26 @@ impl DvwScreen {
         let imported = self.core.import_dvw(self.bytes.to_vec(), choice.clone());
         let team = ready.team.clone();
         match imported {
-            Ok(imported) => self.done(s, ui::fill(s.dvw_imported, &[team]), Some(imported.team_id)),
-            Err(e) => self.done(
-                s,
-                ui::fill(s.dvw_not_imported, &[team, e.to_string()]),
-                None,
-            ),
+            Ok(imported) => {
+                let id = imported.team_id;
+                self.done(s, TeamResult::Imported { team, id });
+            }
+            Err(e) => self.done(s, TeamResult::refused(team, &e)),
         }
     }
 
     /// The side imported or not: why, and its team.
-    fn done(&mut self, s: &Strings, message: String, team_id: Option<String>) {
-        self.result = Some(TeamResult { message, team_id });
+    fn done(&mut self, s: &Strings, result: TeamResult) {
+        self.result = Some(result);
         self.to(s, Step::Done);
     }
 
-    /// The team of the result, once imported.
+    /// The team of the result, once imported; back when nothing was.
     fn open(&self) -> Outcome {
-        self.result
-            .as_ref()
-            .and_then(|r| r.team_id.clone())
-            .map_or(Outcome::Stay, Outcome::Team)
+        match &self.result {
+            Some(TeamResult::Imported { id, .. }) => Outcome::Team(id.clone()),
+            _ => Outcome::Back,
+        }
     }
 
     fn form_outcome(&mut self, s: &Strings, outcome: form::Outcome) -> Outcome {
@@ -588,11 +606,14 @@ impl DvwScreen {
                 ("Enter".to_string(), s.save.to_string()),
                 ("Esc".to_string(), s.dvw_dont_import.to_string()),
             ],
-            Step::Done => vec![
-                ("↑ ↓".to_string(), String::new()),
-                ("Enter".to_string(), s.open.to_string()),
-                ("Esc".to_string(), s.back.to_string()),
-            ],
+            Step::Done => match &self.result {
+                Some(TeamResult::Imported { .. }) => vec![
+                    ("↑ ↓".to_string(), String::new()),
+                    ("Enter".to_string(), s.open.to_string()),
+                    ("Esc".to_string(), s.back.to_string()),
+                ],
+                _ => vec![("Enter".to_string(), s.ok.to_string())],
+            },
             _ => vec![
                 ("↑ ⇧⇥".to_string(), s.previous.to_string()),
                 ("↓ ⇥".to_string(), s.next.to_string()),
@@ -607,10 +628,10 @@ impl DvwScreen {
         let summary = self.summary(s, c);
         match &self.step {
             Step::Ready(ready, _) => {
-                let one_side: Element<'a, Message> = match &ready.one_side {
-                    Some(why) => notice::banner(Level::Warning, why, c),
-                    None => column![].into(),
-                };
+                let warnings = [&ready.shared_numbers, &ready.one_side]
+                    .into_iter()
+                    .flatten()
+                    .map(|why| notice::banner(Level::Warning, why, c));
                 side_by_side(
                     ui::panel(
                         Some(s.import_dvw),
@@ -629,7 +650,7 @@ impl DvwScreen {
                                     .map(|line| ui::body(line).color(c.muted).into())
                             )
                             .spacing(6),
-                            one_side,
+                            Column::with_children(warnings).spacing(8),
                             ui::answers(
                                 Some((theme::icons::CLOSE, s.dvw_dont_import, Message::Skip)),
                                 theme::icons::IMPORT,
@@ -645,19 +666,29 @@ impl DvwScreen {
                 )
             }
             Step::Done => {
-                let rows = self.result.iter().map(|r| {
-                    ui::list_row(
-                        ui::body(r.message.clone()),
-                        true,
-                        r.team_id.as_ref().map(|_| Message::Open),
-                        c,
-                    )
-                });
+                let nothing_saved = |team: &String| {
+                    ui::body(ui::fill(s.dvw_nothing_saved, std::slice::from_ref(team)))
+                };
+                let told: Option<Element<'a, Message>> =
+                    self.result.as_ref().map(|result| match result {
+                        TeamResult::Imported { team, .. } => ui::list_row(
+                            ui::body(ui::fill(s.dvw_imported, std::slice::from_ref(team))),
+                            true,
+                            Some(Message::Open),
+                            c,
+                        ),
+                        TeamResult::Cancelled { team } => nothing_saved(team).into(),
+                        TeamResult::Refused { team, reason } => {
+                            column![notice::banner(Level::Error, reason, c), nothing_saved(team),]
+                                .spacing(12)
+                                .into()
+                        }
+                    });
                 side_by_side(
                     ui::panel(
-                        Some(s.dvw_done),
+                        self.result.as_ref().map(|r| r.title(s)),
                         column![
-                            Column::with_children(rows).spacing(3),
+                            Column::with_children(told),
                             ui::answers(None, theme::icons::CHECK, s.ok, Some(Message::Close), c),
                         ]
                         .spacing(16),
@@ -854,15 +885,20 @@ mod tests {
         dvw.key(s, key!(enter));
         assert!(matches!(dvw.step, Step::Done));
         assert_eq!(
-            dvw.result
-                .iter()
-                .map(|r| r.message.as_str())
-                .collect::<Vec<_>>(),
-            vec![
-                "Home: non importata, Home – Visiting è già salvata, giocata lo stesso giorno \
-                 con gli stessi set: per importarla di nuovo, eliminala prima"
-            ]
+            dvw.result,
+            Some(TeamResult::Refused {
+                team: "Home".into(),
+                reason: "Home – Visiting è già salvata, giocata lo stesso giorno con gli \
+                         stessi set: per importarla di nuovo, eliminala prima"
+                    .into()
+            })
         );
+        assert_eq!(
+            dvw.result.as_ref().map(|r| r.title(s)),
+            Some("Importazione non riuscita")
+        );
+        // no team to open: Enter leaves
+        assert!(matches!(dvw.key(s, key!(enter)), Outcome::Back));
         assert_eq!(core.matches(team_id).unwrap().len(), 1);
     }
 
@@ -1049,14 +1085,13 @@ mod tests {
         dvw.key(s, key!(enter));
         assert!(matches!(dvw.step, Step::Done));
         assert_eq!(
-            dvw.result
-                .iter()
-                .map(|r| r.message.as_str())
-                .collect::<Vec<_>>(),
-            vec![
-                "Visiting: non importata, Home – Visiting è già salvata, giocata lo stesso \
-                 giorno con gli stessi set: per importarla di nuovo, eliminala prima"
-            ]
+            dvw.result,
+            Some(TeamResult::Refused {
+                team: "Visiting".into(),
+                reason: "Home – Visiting è già salvata, giocata lo stesso giorno con gli \
+                         stessi set: per importarla di nuovo, eliminala prima"
+                    .into()
+            })
         );
     }
 

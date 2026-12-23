@@ -412,9 +412,10 @@
     <string name="dvw_competition">Competition: %1$s</string>
     <string name="dvw_dont_import">Don\'t import it</string>
     <string name="dvw_imported">%1$s: imported</string>
-    <string name="dvw_not_imported">%1$s: not imported, %2$s</string>
-    <string name="dvw_skipped">%1$s: not imported</string>
-    <string name="dvw_done">The import is over</string>
+    <string name="dvw_nothing_saved">%1$s: nothing was saved, neither the team nor the match.</string>
+    <string name="dvw_done">Import complete</string>
+    <string name="dvw_failed">Import failed</string>
+    <string name="dvw_cancelled">Import cancelled</string>
     <string name="dvw_season">season</string>
     <string name="dvw_sets">sets</string>
     <string name="dvw_next">Next</string>

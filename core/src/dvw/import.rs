@@ -55,14 +55,6 @@ pub enum TeamIssue {
     /// and country, in this order.
     #[error("the new team: {0:?}")]
     Incomplete(TeamFormError),
-    /// A player of the team with the number of a player of the file and
-    /// another surname.
-    #[error("number {number}: {file} in the file, {team} in the team")]
-    PlayerConflict {
-        number: u8,
-        file: String,
-        team: String,
-    },
     /// Team B chosen is team A.
     #[error("team B is team A")]
     OpponentIsTeamA,
@@ -110,8 +102,30 @@ pub struct TeamPlan {
     /// The players of the team with another number in the file: the
     /// number of the match (D9), the team unchanged.
     pub match_numbers: Vec<RosterNumber>,
+    /// The numbers of the new players that another player of the team has
+    /// too, and who: a number given to another during the season. Unique in
+    /// a match, not in a team.
+    pub shared_numbers: Vec<(u8, String)>,
     /// The numbers of the liberos of the file.
     pub liberos: Vec<u8>,
+}
+
+impl TeamPlan {
+    /// The numbers another player of the team has already, to tell before
+    /// saving: the team chosen may be the wrong one.
+    pub fn describe_shared_numbers(&self, labels: &Labels) -> Option<String> {
+        let shared: Vec<String> = self
+            .shared_numbers
+            .iter()
+            .map(|(number, name)| format!("{number} ({name})"))
+            .collect();
+        (!shared.is_empty()).then(|| {
+            labels
+                .dvw_shared_numbers
+                .replace("{team}", &self.team.name)
+                .replace("{players}", &shared.join(", "))
+        })
+    }
 }
 
 /// Lowercase, without accents and punctuation, the spaces compacted: how
@@ -191,7 +205,7 @@ pub fn similarity<'a>(file: &DvwFile, side: Side, team: &'a TeamEntry) -> Simila
         same_name: !name.is_empty() && normalized(&team.name) == name,
         same_players: players
             .iter()
-            .filter(|p| active_with_number(team, p.number).is_some_and(|t| same(t, p)))
+            .filter(|p| active_with_number(team, p).is_some())
             .count(),
         players: players.len(),
     }
@@ -248,7 +262,7 @@ pub enum OpponentChoice<'a> {
 #[derive(Debug, Clone)]
 pub enum OpponentPlan {
     Name(String),
-    Team(TeamPlan),
+    Team(Box<TeamPlan>),
 }
 
 impl OpponentPlan {
@@ -280,9 +294,8 @@ pub fn opponent_plan(
     match choice {
         OpponentChoice::Name => Ok(OpponentPlan::Name(team_name(file, other))),
         OpponentChoice::Existing(b) if b.id == a.id => Err(TeamIssue::OpponentIsTeamA),
-        OpponentChoice::Existing(b) => {
-            with_players(file, other, b.clone(), false, new_id).map(OpponentPlan::Team)
-        }
+        OpponentChoice::Existing(b) => with_players(file, other, b.clone(), false, new_id)
+            .map(|b| OpponentPlan::Team(Box::new(b))),
         OpponentChoice::New => {
             let b = TeamEntry {
                 name: team_name(file, other),
@@ -293,7 +306,7 @@ pub fn opponent_plan(
                 gender: a.gender,
                 country: a.country,
             };
-            with_players(file, other, b, true, new_id).map(OpponentPlan::Team)
+            with_players(file, other, b, true, new_id).map(|t| OpponentPlan::Team(Box::new(t)))
         }
     }
 }
@@ -310,11 +323,12 @@ fn with_players(
     let mut new_players = vec![];
     let mut numbers: HashMap<u8, Uuid> = HashMap::new();
     let mut match_numbers = vec![];
+    let mut shared_numbers = vec![];
     for p in file_players {
         let taken: Vec<Uuid> = numbers.values().copied().collect();
         let free = |t: &&PlayerEntry| !taken.contains(&t.id);
         let id = match (
-            active_with_number(&team, p.number).filter(|t| same(t, p)),
+            active_with_number(&team, p),
             team.players
                 .iter()
                 .filter(free)
@@ -324,11 +338,10 @@ fn with_players(
                 .iter()
                 .filter(free)
                 .find(|t| t.deleted && same_name(t, p)),
-            active_with_number(&team, p.number),
         ) {
             (Some(t), ..) => t.id,
             // with another number in the file: the one of the match
-            (None, Some(t), ..) | (None, None, None, Some(t), _) => {
+            (None, Some(t), ..) | (None, None, None, Some(t)) => {
                 match_numbers.push(RosterNumber {
                     player: t.id,
                     number: p.number,
@@ -338,14 +351,15 @@ fn with_players(
             }
             // removed since: the same player, still there for the match
             (None, None, Some(t), ..) => t.id,
-            (None, None, None, None, Some(t)) => {
-                return Err(TeamIssue::PlayerConflict {
-                    number: p.number,
-                    file: full_name(p),
-                    team: t.name.clone(),
-                });
-            }
-            (None, None, None, None, None) => {
+            (None, None, None, None) => {
+                // the number of another player of the team: theirs in other
+                // matches
+                shared_numbers.extend(
+                    team.players
+                        .iter()
+                        .filter(|t| !t.deleted && t.number == p.number)
+                        .map(|t| (p.number, t.name.clone())),
+                );
                 let player = PlayerEntry {
                     name: full_name(p),
                     role: role(p),
@@ -375,14 +389,17 @@ fn with_players(
         roster: by_number.into_iter().map(|(_, id)| id).collect(),
         numbers,
         match_numbers,
+        shared_numbers,
         liberos,
     })
 }
 
-fn active_with_number(team: &TeamEntry, number: u8) -> Option<&PlayerEntry> {
+// by surname too: two players of a team may have the same number, in
+// different matches
+fn active_with_number<'a>(team: &'a TeamEntry, p: &Player) -> Option<&'a PlayerEntry> {
     team.players
         .iter()
-        .find(|t| !t.deleted && t.number == number)
+        .find(|t| !t.deleted && t.number == p.number && same(t, p))
 }
 
 fn removed_with_number<'a>(team: &'a TeamEntry, p: &Player) -> Option<&'a PlayerEntry> {
@@ -942,11 +959,6 @@ impl TeamIssue {
             TeamIssue::NoYear => labels.dvw_no_year.to_string(),
             TeamIssue::OpponentIsTeamA => labels.opponent_is_team_a.to_string(),
             TeamIssue::Incomplete(e) => e.message(labels),
-            TeamIssue::PlayerConflict { number, file, team } => labels
-                .dvw_player_conflict
-                .replace("{number}", &number.to_string())
-                .replace("{file}", file)
-                .replace("{team}", team),
         }
     }
 }

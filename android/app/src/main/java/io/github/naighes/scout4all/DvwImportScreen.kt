@@ -79,8 +79,15 @@ class DvwOpened(val bytes: ByteArray, val fileName: String?, val teamId: String?
 /** Whether the file is a DataVolley one: by its name, as the TUI. */
 fun isDvw(fileName: String?) = fileName?.endsWith(".dvw", ignoreCase = true) == true
 
-/** What happened to a team of the file: imported (its id) or why not. */
-data class DvwResult(val team: String, val message: String, val teamId: String? = null)
+/** What happened to a team of the file: imported (its id), left out by the
+ * user, or refused and why, nothing saved. */
+sealed interface DvwResult {
+    val team: String
+
+    data class Imported(override val team: String, val teamId: String) : DvwResult
+    data class Cancelled(override val team: String) : DvwResult
+    data class Refused(override val team: String, val reason: String) : DvwResult
+}
 
 /** The steps of the import, as the TUI: the teams to import, the day when
  * the file can't tell it, the substitutions, then for each team ours (a
@@ -237,7 +244,7 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
     /** The side left as it is: done. */
     fun skip() = work { s ->
         val team = side(s)
-        done(DvwResult(team, app.getString(R.string.dvw_skipped, team)))
+        done(DvwResult.Cancelled(team))
     }
 
     /** Back a step: false before the first one. */
@@ -277,7 +284,7 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
             val similar = app.core { it.dvwSimilarTeams(bytes, side, file?.teamId) }
             to(if (similar.isEmpty()) DvwStep.NewTeam(similar) else DvwStep.Team(similar))
         } catch (e: MobileException) {
-            done(DvwResult(side(s), app.getString(R.string.dvw_not_imported, side(s), e.reason)))
+            done(DvwResult.Refused(side(s), e.reason))
         }
     }
 
@@ -306,7 +313,7 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
             // the new team still to fill in, as in the form
             mutableState.update { it.copy(invalid = e.field to e.reason, working = false) }
         } catch (e: MobileException) {
-            done(DvwResult(side(s), app.getString(R.string.dvw_not_imported, side(s), e.reason)))
+            done(DvwResult.Refused(side(s), e.reason))
         }
     }
 
@@ -316,9 +323,9 @@ class DvwImportViewModel(private val app: Scout4AllApplication, private val file
             val imported = app.core { it.importDvw(bytes, step.choice) }
             // queued for the statistics: sent now, not at the next start
             app.sendUploads(ExistingWorkPolicy.APPEND_OR_REPLACE)
-            DvwResult(team, app.getString(R.string.dvw_imported, team), imported.teamId)
+            DvwResult.Imported(team, imported.teamId)
         } catch (e: MobileException) {
-            DvwResult(team, app.getString(R.string.dvw_not_imported, team, e.reason))
+            DvwResult.Refused(team, e.reason)
         }
         done(result)
     }
@@ -455,16 +462,26 @@ private fun DvwContent(
                     Text(stringResource(R.string.dvw_match_numbers, ready.matchNumbers.toInt()))
                 }
                 ready.competition?.let { Text(stringResource(R.string.dvw_competition, it)) }
+                ready.sharedNumbers?.let { told -> Banner(Level.WARNING, told) }
                 ready.oneSide?.let { why -> Banner(Level.WARNING, why) }
             }
-            DvwStep.Done -> {
-                Question(stringResource(R.string.dvw_done))
-                state.result?.let { result ->
-                    when (val id = result.teamId) {
-                        null -> Text(result.message)
-                        else -> TextButton(onClick = { onTeam(id) }) { Text(result.message) }
+            DvwStep.Done -> when (val result = state.result) {
+                is DvwResult.Imported -> {
+                    Question(stringResource(R.string.dvw_done))
+                    TextButton(onClick = { onTeam(result.teamId) }) {
+                        Text(stringResource(R.string.dvw_imported, result.team))
                     }
                 }
+                is DvwResult.Cancelled -> {
+                    Question(stringResource(R.string.dvw_cancelled))
+                    Text(stringResource(R.string.dvw_nothing_saved, result.team))
+                }
+                is DvwResult.Refused -> {
+                    Question(stringResource(R.string.dvw_failed))
+                    Banner(Level.ERROR, result.reason)
+                    Text(stringResource(R.string.dvw_nothing_saved, result.team))
+                }
+                null -> {}
             }
             DvwStep.Loading, is DvwStep.Failed -> {}
         }

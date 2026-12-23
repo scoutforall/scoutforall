@@ -474,23 +474,39 @@ mod tests {
         assert!(id.is_some_and(|id| plan.new_players.contains(&id)));
     }
 
-    /// The same number with another surname: the import stops, saying who.
+    /// The same number with another surname (a number given to another
+    /// during the season): a new player beside the one there, told. The
+    /// next file finds each of the two by surname.
     #[test]
-    fn the_same_number_with_another_surname_is_a_conflict() {
+    fn the_same_number_with_another_surname_is_another_player() {
         let chosen = ours("Wien", 2021, &[(7, "Anna Huber")]);
+        let plan = |team: &TeamEntry| {
+            team_plan(&wien(), Side::Home, TeamChoice::Existing(team), &sequence()).expect("a plan")
+        };
+        let first = plan(&chosen);
+        let aida = first.numbers.get(&7).copied().expect("the number 7");
+        assert_ne!(aida, chosen.players[0].id);
+        assert!(first.new_players.contains(&aida));
+        assert!(!first.roster.contains(&chosen.players[0].id));
+        assert_eq!(first.shared_numbers, vec![(7, "Anna Huber".to_string())]);
+        assert!(first.match_numbers.is_empty());
+        let sevens: Vec<&str> = first
+            .team
+            .players
+            .iter()
+            .filter(|p| p.number == 7 && !p.deleted)
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(sevens, vec!["Anna Huber", "Aida Mehic"]);
+
+        let again = plan(&first.team);
+        assert_eq!(again.numbers.get(&7), Some(&aida));
+        assert!(again.new_players.is_empty());
+        assert!(again.shared_numbers.is_empty());
+        assert!(again.match_numbers.is_empty());
         assert_eq!(
-            team_plan(
-                &wien(),
-                Side::Home,
-                TeamChoice::Existing(&chosen),
-                &sequence()
-            )
-            .map(|p| p.team.id),
-            Err(TeamIssue::PlayerConflict {
-                number: 7,
-                file: "Aida Mehic".to_string(),
-                team: "Anna Huber".to_string(),
-            })
+            crate::dvw::import::similarity(&wien(), Side::Home, &first.team).same_players,
+            wien().players(Side::Home).len()
         );
     }
 
@@ -664,16 +680,18 @@ mod tests {
     fn an_existing_team_b_with_the_new_players() {
         let a = ours("Wien", 2021, &[]);
         let b = ours("Olimpija", 2021, &[(3, "Ana Novak"), (5, "Maja Kos")]);
-        assert!(matches!(
-            opponent_plan(
-                &with_visiting(),
-                Side::Home,
-                &a,
-                OpponentChoice::Existing(&b),
-                &sequence()
-            ),
-            Err(TeamIssue::PlayerConflict { number: 5, .. })
-        ));
+        let plan = opponent_plan(
+            &with_visiting(),
+            Side::Home,
+            &a,
+            OpponentChoice::Existing(&b),
+            &sequence(),
+        )
+        .expect("team B");
+        assert_eq!(
+            plan.team().map(|t| t.shared_numbers.clone()),
+            Some(vec![(5, "Maja Kos".to_string())])
+        );
         let b = ours("Olimpija", 2021, &[(3, "Ana Novak"), (9, "Eva Krajnc")]);
         let plan = opponent_plan(
             &with_visiting(),
@@ -804,15 +822,14 @@ mod tests {
     #[test]
     fn the_surname_as_whole_words() {
         let chosen = ours("Wien", 2021, &[(16, "Sara Abaji")]);
-        assert!(matches!(
-            team_plan(
-                &wien(),
-                Side::Home,
-                TeamChoice::Existing(&chosen),
-                &sequence()
-            ),
-            Err(TeamIssue::PlayerConflict { number: 16, .. })
-        ));
+        let plan = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&chosen),
+            &sequence(),
+        )
+        .expect("a plan");
+        assert_ne!(plan.numbers.get(&16), Some(&chosen.players[0].id));
         let chosen = ours("Wien", 2021, &[(16, "Baji")]);
         let plan = team_plan(
             &wien(),
@@ -916,14 +933,19 @@ mod tests {
             refusal::Refusal,
         };
         let (en, it) = (labels(LanguageEnum::En), labels(LanguageEnum::It));
-        let conflict = TeamIssue::PlayerConflict {
-            number: 7,
-            file: "Aida Mehic".to_string(),
-            team: "Anna Huber".to_string(),
-        };
+        let shared = team_plan(
+            &wien(),
+            Side::Home,
+            TeamChoice::Existing(&ours("Wien", 2021, &[(7, "Anna Huber")])),
+            &sequence(),
+        )
+        .expect("a plan");
         assert_eq!(
-            conflict.describe(it),
-            "numero 7: Aida Mehic nel file, Anna Huber nella squadra"
+            shared.describe_shared_numbers(it).as_deref(),
+            Some(
+                "Wien: numeri che ha già un altro giocatore: 7 (Anna Huber). I giocatori \
+                 del file si aggiungono a loro. Se la squadra è quella sbagliata, non importare."
+            )
         );
         let set = |line, issue| {
             MatchIssue::Set(TranslateError {

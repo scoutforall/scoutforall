@@ -419,9 +419,10 @@
     <string name="dvw_competition">Rozgrywki: %1$s</string>
     <string name="dvw_dont_import">Nie importuj</string>
     <string name="dvw_imported">%1$s: zaimportowano</string>
-    <string name="dvw_not_imported">%1$s: nie zaimportowano, %2$s</string>
-    <string name="dvw_skipped">%1$s: nie zaimportowano</string>
+    <string name="dvw_nothing_saved">%1$s: nic nie zapisano, ani drużyny, ani meczu.</string>
     <string name="dvw_done">Import zakończony</string>
+    <string name="dvw_failed">Import się nie powiódł</string>
+    <string name="dvw_cancelled">Import anulowany</string>
     <string name="dvw_season">sezon</string>
     <string name="dvw_sets">sety</string>
     <string name="dvw_next">Dalej</string>

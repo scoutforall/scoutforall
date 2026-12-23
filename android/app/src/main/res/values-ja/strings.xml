@@ -407,9 +407,10 @@
     <string name="dvw_competition">大会: %1$s</string>
     <string name="dvw_dont_import">インポートしない</string>
     <string name="dvw_imported">%1$s: インポートしました</string>
-    <string name="dvw_not_imported">%1$s: インポートしませんでした、%2$s</string>
-    <string name="dvw_skipped">%1$s: インポートしませんでした</string>
-    <string name="dvw_done">インポートが終わりました</string>
+    <string name="dvw_nothing_saved">%1$s: チームも試合も保存されていません。</string>
+    <string name="dvw_done">インポートが完了しました</string>
+    <string name="dvw_failed">インポートできませんでした</string>
+    <string name="dvw_cancelled">インポートを中止しました</string>
     <string name="dvw_season">シーズン</string>
     <string name="dvw_sets">セット</string>
     <string name="dvw_next">次へ</string>
