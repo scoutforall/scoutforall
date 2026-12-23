@@ -162,7 +162,7 @@ pub(crate) fn decide<'a>(
 /// or its cover; right after another touch of the team keeping the ball a
 /// pass (left out, its freeball when over); otherwise the freeball the team
 /// who had the ball sends over, left out when its last touch sent it over
-/// already. A reception right after the other team's attack is a dig.
+/// already (its own freeball when it goes straight back, `/`). A reception right after the other team's attack is a dig.
 fn freeballs_received<'a>(
     touches: &[Lined<'a>],
     symbols: &WinningSymbols,
@@ -201,9 +201,12 @@ fn received(
     // an error receiving it: the error of the team stays, after the
     // freeball sent
     let error = ending(symbols, code);
-    let sent_by = |team: Side| match error {
-        true => vec![sent(team), touch.clone()],
-        false => vec![sent(team)],
+    // sent straight back (`/`): the one going back told too
+    let back = code.evaluation == '/';
+    let sent_by = |team: Side| match (error, back) {
+        (true, _) => vec![sent(team), touch.clone()],
+        (false, true) => vec![sent(team), sent(side)],
+        (false, false) => vec![sent(team)],
     };
     match (code.skill, before == side, skill, ball) {
         (_, _, _, Ball::Ended) => None,
@@ -218,6 +221,10 @@ fn received(
         }
         (Skill::Freeball, false, Skill::Serve, _) => None,
         (Skill::Freeball, false, _, Ball::Other) if error => None,
+        (Skill::Freeball, false, _, Ball::Other) if back => Some((
+            "F after the ball sent over, over again: FB",
+            vec![sent(side)],
+        )),
         (Skill::Freeball, false, _, Ball::Other) => {
             Some(("F after the ball sent over: left out", vec![]))
         }

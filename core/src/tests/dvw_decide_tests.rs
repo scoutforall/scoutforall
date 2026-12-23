@@ -519,6 +519,44 @@ mod tests {
         assert_eq!(decided(&["*13EH/", "a04FH+"]), Ok(vec!["*E/".into()]));
     }
 
+    /// The ball sent over and straight back (`F/`): the freeball going
+    /// back is told, so the first team plays on. `&MIL-73.dvw`,
+    /// `&WIL-17.dvw` after a reception, `&WIL-7.dvw` after a dig.
+    #[test]
+    fn a_freeball_straight_back_leaves_the_ball_to_the_first_team() {
+        assert_eq!(
+            decided(&["a04SQ/", "*05RQ/", "a17FH/", "*09EQ+", "*08AQ#"]),
+            Ok(vec![
+                "aS/".into(),
+                "*R/".into(),
+                "a>".into(),
+                "*E+".into(),
+                "*A#".into()
+            ])
+        );
+        assert_eq!(
+            decided(&["*10AT+", "a10DT/", "*04FH/", "a07AO+", "*01EH+"]),
+            Ok(vec![
+                "*A+".into(),
+                "aD/".into(),
+                "*>".into(),
+                "aA+".into(),
+                "*E+".into()
+            ])
+        );
+        // the freeball before it untold: both told (`&WIL-8.dvw`)
+        assert_eq!(
+            decided(&["*02AH+", "a20DH+", "*07FH/", "a09AH#"]),
+            Ok(vec![
+                "*A-".into(),
+                "aD+".into(),
+                "a>".into(),
+                "*>".into(),
+                "aA#".into()
+            ])
+        );
+    }
+
     /// A freeball received with an error keeps the error of the team
     /// receiving it, after the freeball sent: the point is its fault.
     #[test]
