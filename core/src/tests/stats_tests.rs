@@ -10,13 +10,15 @@ mod tests {
         ZoneDetail, by_player, by_rotation, by_rotation_in, evaluations,
     };
     use crate::overview::{
-        Errors, Fundamental, Overview, balance, distribution, stats_of as sets_stats,
+        Errors, Fundamental, MIN_BLOCKS_FOR_UNPREDICTABILITY, Overview, Unpredictability, balance,
+        distribution, stats_of as sets_stats, unpredictability,
     };
     use crate::shapes::{
         enums::{
             ErrorTypeEnum, EvalEnum, EventTypeEnum, LineupRulesEnum, PhaseEnum, TeamSideEnum,
             ZoneEnum,
         },
+        flags::{BlockersEnum, EventFlags},
         set::SetEntry,
         snapshot::{EventEntry, Snapshot},
         stats::{
@@ -872,6 +874,8 @@ mod tests {
                 situation: Default::default(),
                 role: None,
                 set_type: None,
+                blockers: None,
+                setter_busy: false,
             })
         };
         attack(ZoneEnum::Four, Perfect);
@@ -915,6 +919,8 @@ mod tests {
                     situation: Default::default(),
                     role: None,
                     set_type,
+                    blockers: None,
+                    setter_busy: false,
                 })
             };
             attack(ZoneEnum::Four, Perfect, P, Some(SetTypeEnum::High));
@@ -974,6 +980,8 @@ mod tests {
                 situation: Default::default(),
                 role: None,
                 set_type: None,
+                blockers: None,
+                setter_busy: false,
             })
         };
         attack(ZoneEnum::Four, Perfect, P);
@@ -2170,6 +2178,176 @@ mod tests {
         assert_eq!(Overview::of(&stats).attack.total, 1);
         assert_eq!(Overview::of(&stats).attack.perfect, 1);
         assert!(distribution(&stats, None).is_empty());
+    }
+
+    // --- the unpredictability ---------------------------------------------
+
+    /// An attack with the block told, or not.
+    fn against(player: Uuid, blockers: Option<BlockersEnum>) -> EventEntry {
+        EventEntry {
+            flags: EventFlags::default().with_blockers(blockers),
+            ..act(A, player, Error)
+        }
+    }
+
+    fn unpredictable(stats: &Stats, counter_attack: bool) -> Option<Unpredictability> {
+        unpredictability(stats, counter_attack, &all())
+    }
+
+    /// The five blocks told and the one untold, on our reception: a hole
+    /// is worth half, the untold only among the attacks.
+    #[test]
+    fn unpredictability_by_block() {
+        use BlockersEnum::*;
+        let t = Team::new();
+        let mut stats = Stats::new();
+        for (blockers, reception) in [
+            (Some(NoBlock), Perfect),
+            (Some(One), Positive),
+            (Some(Hole), Perfect),
+            (Some(Two), Positive),
+            (Some(Three), Perfect),
+            (None, Perfect),
+        ] {
+            let set = t.receiving(vec![act(P, t.oh2, reception), against(t.oh1, blockers)]);
+            stats.merge(&set.stats);
+        }
+        let expected = Unpredictability {
+            attacks: 6,
+            open: 2,
+            hole: 1,
+            closed: 2,
+        };
+        assert_eq!(unpredictable(&stats, false), Some(expected));
+        assert_eq!(expected.told(), 5);
+        assert_eq!(unpredictable(&stats, true), None);
+        // too few told, then twice as many: the sets add up
+        assert_eq!(expected.index(), None);
+        let again = stats.clone();
+        stats.merge(&again);
+        let index = unpredictable(&stats, false).and_then(|u| u.index());
+        assert_eq!(index, Some(50.0));
+    }
+
+    /// The match of the sample 007: 53.9, whatever the untold ones; always
+    /// two or three blockers is a real 0.
+    #[test]
+    fn unpredictability_index() {
+        let u = Unpredictability {
+            attacks: 52,
+            open: 22,
+            hole: 11,
+            closed: 18,
+        };
+        assert_eq!(u.index().map(|i| (i * 10.0).round()), Some(539.0));
+        let closed = |closed| Unpredictability {
+            attacks: 20,
+            closed,
+            ..Default::default()
+        };
+        assert_eq!(closed(MIN_BLOCKS_FOR_UNPREDICTABILITY).index(), Some(0.0));
+        assert_eq!(closed(MIN_BLOCKS_FOR_UNPREDICTABILITY - 1).index(), None);
+        assert_eq!(closed(0).index(), None);
+    }
+
+    /// What comes right before the attack tells whether the setter could
+    /// choose, not the reception of the rally.
+    #[test]
+    fn unpredictability_counts_the_free_choices() {
+        let t = Team::new();
+        let one = Some(BlockersEnum::One);
+        let counted = |events: Vec<EventEntry>| {
+            let stats = t.receiving(events).stats;
+            [false, true].map(|c| unpredictable(&stats, c).map_or(0, |u| u.attacks))
+        };
+        for (reception, expected) in [(Perfect, 1), (Positive, 1), (Exclamative, 0), (Negative, 0)]
+        {
+            assert_eq!(
+                counted(vec![act(P, t.oh2, reception), against(t.oh1, one)]),
+                [expected, 0],
+                "{reception:?}"
+            );
+        }
+        // a perfect reception, then the attack defended: the second attack
+        // is on our dig
+        for (dig, expected) in [(Perfect, 1), (Positive, 0), (Negative, 0)] {
+            assert_eq!(
+                counted(vec![
+                    act(P, t.oh2, Perfect),
+                    act(A, t.oh1, Negative),
+                    act(D, t.oh2, dig),
+                    against(t.oh1, one),
+                ]),
+                [1, expected],
+                "{dig:?}"
+            );
+        }
+        // their freeball
+        assert_eq!(
+            counted(vec![
+                act(P, t.oh2, Perfect),
+                act(A, t.oh1, Positive),
+                ev(OF, None, None),
+                against(t.oh1, one),
+            ]),
+            [1, 1]
+        );
+        // our attack blocked and covered, our block: played again, no dig
+        assert_eq!(
+            counted(vec![
+                act(P, t.oh2, Negative),
+                act(A, t.oh1, Exclamative),
+                against(t.oh1, one),
+            ]),
+            [0, 0]
+        );
+        let block = |dig: Option<EvalEnum>| {
+            let mut events = vec![
+                act(P, t.oh2, Negative),
+                act(A, t.oh1, Negative),
+                act(B, t.mb2, Positive),
+            ];
+            events.extend(dig.map(|d| act(D, t.oh2, d)));
+            events.push(against(t.oh1, one));
+            counted(events)
+        };
+        assert_eq!(block(None), [0, 0]);
+        assert_eq!(block(Some(Perfect)), [0, 1]);
+    }
+
+    /// The attacks with no set, and the ones with the setter on court at
+    /// the first touch or attacking, aren't choices of the setter: the
+    /// setter of the moment, also after a change.
+    #[test]
+    fn unpredictability_leaves_out_what_the_setter_did_not_set() {
+        use crate::shapes::technique::{SetTypeEnum, TechniqueEnum};
+        let t = Team::new();
+        let one = Some(BlockersEnum::One);
+        let front = |events| {
+            let stats = t.replay(TeamSideEnum::Them, t.rotation_3(), events).stats;
+            unpredictable(&stats, false).map_or(0, |u| u.attacks)
+        };
+        let set = |set_type| EventEntry {
+            technique: Some(TechniqueEnum::Set(set_type)),
+            ..against(t.oh1, one)
+        };
+        let received = |attack| front(vec![act(P, t.oh2, Perfect), attack]);
+        assert_eq!(received(set(SetTypeEnum::High)), 1);
+        assert_eq!(received(set(SetTypeEnum::SecondTouch)), 0);
+        assert_eq!(received(set(SetTypeEnum::Overpass)), 0);
+        assert_eq!(received(against(t.setter, one)), 0);
+        let by_setter = vec![act(P, t.setter, Perfect), against(t.oh1, one)];
+        assert_eq!(front(by_setter), 0);
+        // the opposite becomes the setter: the old one can receive
+        let changed = |receiver| {
+            front(vec![
+                ev(CS, Some(t.opposite), None),
+                act(P, receiver, Perfect),
+                against(t.oh1, one),
+            ])
+        };
+        assert_eq!(changed(t.setter), 1);
+        assert_eq!(changed(t.opposite), 0);
     }
 
     /// Serving: our ace, a block point, a block invasion.

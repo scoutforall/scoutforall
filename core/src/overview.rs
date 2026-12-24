@@ -5,6 +5,7 @@
 //! each target.
 use crate::errors::AppError;
 use crate::shapes::enums::{ErrorTypeEnum, EvalEnum, EventTypeEnum, PhaseEnum, ZoneEnum};
+use crate::shapes::flags::BlockersEnum;
 use crate::shapes::set::SetEntry;
 use crate::shapes::stats::{
     AttackSummary, LAST_POSSESSION, Metric, PossessionSummary, Stats, StatsFilter,
@@ -219,4 +220,67 @@ pub fn distribution_in(
             attacks,
         })
         .collect()
+}
+
+/// The attacks with the block told needed for the index of
+/// unpredictability: on fewer, it would mislead.
+pub const MIN_BLOCKS_FOR_UNPREDICTABILITY: u32 = 10;
+
+/// How often our choices left the attacker with one blocker at most, among
+/// the attacks of the distribution the setter could choose freely (see
+/// `AttackKey::is_free_choice`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unpredictability {
+    /// all of them, the block told or not
+    pub attacks: u32,
+    /// against no block or one blocker
+    pub open: u32,
+    /// against a hole block
+    pub hole: u32,
+    /// against two or three blockers
+    pub closed: u32,
+}
+
+impl Unpredictability {
+    /// The attacks with the block told, the only ones in the index.
+    pub fn told(&self) -> u32 {
+        self.open + self.hole + self.closed
+    }
+
+    /// 0 (always two or three blockers) to 100 (never more than one), a
+    /// hole block worth half; `None` with fewer than
+    /// `MIN_BLOCKS_FOR_UNPREDICTABILITY` told.
+    pub fn index(&self) -> Option<f64> {
+        let told = self.told();
+        (told >= MIN_BLOCKS_FOR_UNPREDICTABILITY)
+            .then(|| (f64::from(self.open) + 0.5 * f64::from(self.hole)) / f64::from(told) * 100.0)
+    }
+}
+
+/// The unpredictability on our reception or in counter-attack, never the
+/// two together: after a dig the choices are others. `None` with no attack
+/// chosen freely.
+pub fn unpredictability(
+    stats: &Stats,
+    counter_attack: bool,
+    filter: &StatsFilter,
+) -> Option<Unpredictability> {
+    let found = stats
+        .set_attacks(filter)
+        .filter(|(k, _)| {
+            k.is_free_choice()
+                && k.is_counter_attack() == counter_attack
+                && DISTRIBUTION_ZONES.contains(&k.zone)
+        })
+        .fold(Unpredictability::default(), |mut u, (k, v)| {
+            u.attacks += v;
+            match k.blockers {
+                Some(BlockersEnum::NoBlock | BlockersEnum::One) => u.open += v,
+                Some(BlockersEnum::Hole) => u.hole += v,
+                Some(BlockersEnum::Two | BlockersEnum::Three) => u.closed += v,
+                None => {}
+            }
+            u
+        });
+    (found.attacks > 0).then_some(found)
 }

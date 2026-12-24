@@ -582,9 +582,29 @@ pub struct AttackKey {
     pub role: Option<RoleEnum>,
     /// the set, when told
     pub set_type: Option<SetTypeEnum>,
+    /// how many blocked against it, when told
+    pub blockers: Option<BlockersEnum>,
+    /// the setter on court made the touch before or attacked: somebody
+    /// else set it, or nobody
+    pub setter_busy: bool,
 }
 
 impl AttackKey {
+    /// Whether the setter could choose among all the attackers: on our
+    /// reception `#` or `+` (still allowing the first tempo), on our dig
+    /// `#` (after `+`, a high ball in the middle of the court, the attack is
+    /// obvious) or on their freeball. Never right after our block or attack:
+    /// the scouting doesn't tell how the ball came.
+    pub fn is_free_choice(&self) -> bool {
+        use EvalEnum::*;
+        use EventTypeEnum::*;
+        !self.setter_busy
+            && matches!(
+                (self.prev_type, self.prev_eval),
+                (P, Some(Perfect | Positive)) | (D, Some(Perfect)) | (OF, _)
+            )
+    }
+
     /// A counter-attack: every attack but the one built on our reception
     /// keeping the ball (side out on first rally). After our reception going
     /// straight over (`/`) they played the ball, and our dig or block
@@ -1075,7 +1095,7 @@ impl Stats {
         let won = self
             .rallies
             .count(|k| matches(k) && k.winner == TeamSideEnum::Us);
-        (won > 0).then(|| (rallies as f64 / won as f64, won, rallies))
+        (won > 0).then_some((rallies as f64 / won as f64, won, rallies))
     }
 
     /// The rallies we won: in break, the break points over our serves; in
@@ -1108,7 +1128,7 @@ impl Stats {
     /// The attacks of the distribution: those with a set, the attacks with
     /// no set (023 G) aren't set by anyone. Their kills and errors count in
     /// the attacks and the counter-attacks all the same.
-    fn set_attacks<'a>(
+    pub(crate) fn set_attacks<'a>(
         &'a self,
         filter: &'a StatsFilter,
     ) -> impl Iterator<Item = (&'a AttackKey, u32)> {

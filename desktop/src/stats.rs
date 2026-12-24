@@ -45,6 +45,7 @@ use {
         AnalysisPeriod, ClipPick, DetailFilter, DetailStats, ErrorCount, FundamentalDetail,
         LiveStats, MatchClips, MatchSide, MobileError, PhaseStats, Scout4All, ScoutedOpponent,
         ScoutingPlayer, SituationChoices, StatsScope, TargetStats, TeamAnalysis,
+        UnpredictabilityStats,
     },
     std::sync::Arc,
 };
@@ -1724,7 +1725,7 @@ impl StatsScreen {
                         .into()
                 }
                 None => {
-                    responsive(move |size| summary(live, s, c, size.height >= SUMMARY_TALL)).into()
+                    responsive(move |size| summary(live, s, c, summary_fits(live, size))).into()
                 }
             },
             (Page::Trend, Some(live), _) => match &self.analysis {
@@ -2986,6 +2987,24 @@ impl StatsScreen {
 /// they scroll as they are.
 const SUMMARY_TALL: f32 = 540.0;
 
+/// The same with the unpredictability under the errors.
+const SUMMARY_TALL_UNPREDICTABLE: f32 = 745.0;
+
+/// How wide the summary must be for its texts to stay on their lines: in
+/// less they wrap, taller than any room told above.
+const SUMMARY_WIDE: f32 = 800.0;
+
+/// Whether the columns have room to fill the height with nothing cut.
+fn summary_fits(live: &LiveStats, size: iced::Size) -> bool {
+    let unpredictable = live.first_attack_unpredictability.is_some()
+        || live.counter_attack_unpredictability.is_some();
+    let tall = match unpredictable {
+        true => SUMMARY_TALL_UNPREDICTABLE,
+        false => SUMMARY_TALL,
+    };
+    size.height >= tall && size.width >= SUMMARY_WIDE
+}
+
 /// Room between the parts of a panel: as it fills, the parts spread.
 fn gap<'a>(tall: bool) -> Element<'a, Message> {
     match tall {
@@ -3010,6 +3029,68 @@ fn height(tall: bool) -> Length {
         true => Length::Fill,
         false => Length::Shrink,
     }
+}
+
+/// How often the attackers found one blocker at most, after our reception
+/// and after our dig; nothing with no such attacks.
+fn unpredictability<'a>(
+    live: &'a LiveStats,
+    s: &'static Strings,
+    c: Colors,
+) -> Option<Element<'a, Message>> {
+    let line = |label: &'static str, u: &'a UnpredictabilityStats| {
+        let index = u.index.map_or("–".to_string(), |i| format!("{i:.0}"));
+        let told = ui::fill(
+            s.unpredictable_told,
+            &[u.told.to_string(), u.attacks.to_string()],
+        );
+        let counts = || {
+            ui::fill(
+                s.unpredictable_blocks,
+                &[u.open, u.hole, u.closed].map(|n| n.to_string()),
+            )
+        };
+        let needed = || ui::fill(s.unpredictable_needed, &[u.needed.to_string()]);
+        column![
+            row![
+                ui::body(label).width(Length::Fill),
+                big(
+                    index,
+                    match u.index {
+                        Some(_) => c.text,
+                        None => c.muted,
+                    }
+                ),
+            ]
+            .align_y(Alignment::Center),
+            small(told, c),
+        ]
+        .push((u.told > 0).then(|| small(counts(), c)))
+        .push(u.index.is_none().then(|| small(needed(), c)))
+        .spacing(2)
+        .into()
+    };
+    let lines: Vec<Element<'a, Message>> = [
+        (s.unpredictable_first, &live.first_attack_unpredictability),
+        (
+            s.unpredictable_counter,
+            &live.counter_attack_unpredictability,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(label, u)| u.as_ref().map(|u| line(label, u)))
+    .collect();
+    (!lines.is_empty()).then(|| {
+        ui::panel(
+            Some(s.unpredictability),
+            column![
+                Column::with_children(lines).spacing(8),
+                small(s.unpredictable_hint, c),
+            ]
+            .spacing(8),
+            c,
+        )
+    })
 }
 
 fn summary<'a>(
@@ -3412,7 +3493,10 @@ fn summary<'a>(
         )
         .width(Length::FillPortion(1))
         .height(height(tall)),
-        container(fourth)
+        // beside the distribution, where the errors leave room
+        column![container(fourth).height(height(tall))]
+            .push(unpredictability(live, s, c))
+            .spacing(14)
             .width(Length::FillPortion(1))
             .height(height(tall)),
     ]

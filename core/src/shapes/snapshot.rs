@@ -801,6 +801,7 @@ impl Snapshot {
                 situation,
             });
         }
+        let is_setter = |player: &Option<Uuid>| role(player) == Some(RoleEnum::Setter);
         // the attacks, for the distribution and the counter-attacks: they
         // need the zone of the attack. Every attack of ours is built by us:
         // with the ball on their side before it, their attack and our dig or
@@ -823,6 +824,8 @@ impl Snapshot {
                 situation,
                 role: role(&Some(player)),
                 set_type,
+                blockers: event.flags.blockers(),
+                setter_busy: is_setter(&event.player) || is_setter(&prev.player),
             });
         }
         self.record_first_rally(event, rotation);

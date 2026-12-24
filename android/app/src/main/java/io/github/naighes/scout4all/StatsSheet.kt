@@ -96,6 +96,7 @@ import io.github.naighes.scout4all.core.StatsScope
 import io.github.naighes.scout4all.core.SituationChoices
 import androidx.compose.ui.platform.LocalContext
 import io.github.naighes.scout4all.core.TrendLine
+import io.github.naighes.scout4all.core.UnpredictabilityStats
 import io.github.naighes.scout4all.core.ZoneStats
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -703,6 +704,43 @@ internal fun Distribution(stats: LiveStats) {
         stats.firstAttack?.let { AttackLine(stringResource(R.string.first_attack), it) }
         stats.counterAttack?.let { AttackLine(stringResource(R.string.counter_attack), it) }
     }
+    Unpredictability(
+        listOfNotNull(
+            stats.firstAttackUnpredictability?.takeIf { kind != AttackKind.Counter }
+                ?.let { R.string.unpredictable_first to it },
+            stats.counterAttackUnpredictability?.takeIf { kind != AttackKind.First }
+                ?.let { R.string.unpredictable_counter to it },
+        ),
+    )
+}
+
+/** How often the attackers found one blocker at most, after our reception
+ * and after our dig, never together; nothing with no such attacks. */
+@Composable
+private fun Unpredictability(lines: List<Pair<Int, UnpredictabilityStats>>) {
+    if (lines.isEmpty()) return
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(stringResource(R.string.unpredictability), style = MaterialTheme.typography.titleMedium)
+    lines.forEach { (label, u) ->
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    u.index?.let { it.roundToInt().toString() } ?: "–",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (u.index == null) muted else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            listOfNotNull(
+                stringResource(R.string.unpredictable_told, u.told.toInt(), u.attacks.toInt()),
+                stringResource(R.string.unpredictable_blocks, u.open.toInt(), u.hole.toInt(), u.closed.toInt())
+                    .takeIf { u.told > 0u },
+                stringResource(R.string.unpredictable_needed, u.needed.toInt()).takeIf { u.index == null },
+            ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
+        }
+    }
+    Text(stringResource(R.string.unpredictable_hint), style = MaterialTheme.typography.bodySmall, color = muted)
 }
 
 @Composable

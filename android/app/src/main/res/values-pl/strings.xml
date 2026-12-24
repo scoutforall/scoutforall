@@ -192,6 +192,13 @@
     <string name="attacks_by_block">Ataki według bloku</string>
     <string name="blocks_by_blockers">Bloki według liczby blokujących</string>
     <string name="blockers_told">podano w %1$d z %2$d</string>
+    <string name="unpredictability">Nieprzewidywalność</string>
+    <string name="unpredictable_first">Po przyjęciu # lub +</string>
+    <string name="unpredictable_counter">Po obronie # lub freeballu</string>
+    <string name="unpredictable_blocks">Blok 0–1: %1$d · z dziurą: %2$d · 2–3: %3$d</string>
+    <string name="unpredictable_told">Blok podano w %1$d z %2$d ataków</string>
+    <string name="unpredictable_needed">Potrzeba co najmniej %1$d</string>
+    <string name="unpredictable_hint">Od 0 do 100: im wyżej, tym częściej najwyżej jeden blokujący.</string>
     <string name="on_conflicts">W strefach konfliktu: %1$d (%2$d%%)</string>
     <string name="zone_density">gęstość</string>
     <string name="attacks_detail">%1$d at · sku %2$s</string>
