@@ -4,6 +4,7 @@
 
 use {
     crate::{
+        head::pinned,
         notice::{self, Level},
         share,
         strings::Strings,
@@ -214,7 +215,7 @@ impl ArchiveExport {
                         c,
                     ),
                 };
-                column![container(scrollable(told)).max_height(480), answers]
+                column![pinned(scrollable(told), answers, 18.0)]
             }
             ArchiveExport::Making { .. } => {
                 column![text(s.export_in_progress).size(SIZE_BODY)].align_x(Alignment::Center)

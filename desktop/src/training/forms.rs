@@ -760,9 +760,10 @@ impl SessionEditor {
                 })
             })
             .collect();
-        ui::panel(
+        ui::tall_panel(
             Some(s.series_entries),
             Column::with_children(rows).spacing(6),
+            None,
             c,
         )
     }

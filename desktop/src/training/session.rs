@@ -1054,10 +1054,14 @@ impl SessionPage {
         let active = self.panel == Panel::Attendance;
         let sheet = &self.attendance;
         let body: Element<'a, Message> = match sheet.recorded {
-            false => text(s.attendance_not_recorded)
-                .size(SIZE_SMALL)
-                .color(c.muted)
-                .into(),
+            false => container(
+                text(s.attendance_not_recorded)
+                    .size(SIZE_SMALL)
+                    .color(c.muted),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
             true => {
                 let rows: Vec<Element<'a, Message>> = sheet
                     .rows

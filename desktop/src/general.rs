@@ -342,9 +342,8 @@ impl General {
                 })
             }
             COUNTRY => {
-                let (written, all) = (self.form.text(COUNTRY), self.form.browsing(COUNTRY));
-                self.form
-                    .suggest(COUNTRY, countries::offered(&self.core, &written, all));
+                countries::offer(&self.core, &mut self.form, COUNTRY);
+                let written = self.form.text(COUNTRY);
                 // saved once it's a country written whole (or chosen among
                 // the ones offered: their names); while written, not yet,
                 // not even as a code ("Ge" on the way to "Germania")
@@ -608,7 +607,7 @@ fn about<'a>(
             ),
         )
     });
-    ui::panel(
+    ui::tall_panel(
         Some(s.about),
         Column::new()
             .push(line(
@@ -623,6 +622,7 @@ fn about<'a>(
             .extend(report.map(Element::from))
             .spacing(14)
             .width(Length::Fill),
+        None,
         c,
     )
 }

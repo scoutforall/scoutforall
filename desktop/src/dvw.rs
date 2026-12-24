@@ -89,8 +89,7 @@ impl TeamResult {
 // the fields of the new team
 const CLASSIFICATION: usize = 0;
 const GENDER: usize = 1;
-const SEARCH: usize = 2;
-const COUNTRY: usize = 3;
+const COUNTRY: usize = 2;
 
 // the country of a new team B, after the teams it may be
 const OPPONENT_COUNTRY: usize = 1;
@@ -114,8 +113,8 @@ pub struct DvwScreen {
     substitutions: u8,
     classifications: Vec<ClassificationChoice>,
     genders: Vec<GenderChoice>,
-    /// the countries the search finds; the one of the settings to start
-    countries: Vec<(CountryCode, String)>,
+    /// the country of a new team: the one of the settings to start
+    country: Option<CountryCode>,
     /// what happened to the team of the side, once done
     result: Option<TeamResult>,
 }
@@ -132,8 +131,7 @@ impl DvwScreen {
         let year = chrono::Datelike::year(&core.clock().today());
         let country = core
             .new_team_form(u16::try_from(year).unwrap_or(2026))
-            .country
-            .map(|c| (c, core.country_name(c)));
+            .country;
         let mut screen = DvwScreen {
             classifications: core.classifications(),
             genders: core.genders(),
@@ -147,7 +145,7 @@ impl DvwScreen {
             form: Form::new("", vec![]),
             side: DvwSide::Home,
             substitutions: 0,
-            countries: country.into_iter().collect(),
+            country,
             result: None,
         };
         screen.to(s, Step::Sides);
@@ -243,14 +241,7 @@ impl DvwScreen {
                                 .position(|g| Some(g.value) == self.preview.gender)
                                 .map_or(0, |i| i + 1),
                         ),
-                        Field::text(
-                            s.country,
-                            self.countries
-                                .first()
-                                .map(|(_, n)| n.clone())
-                                .unwrap_or_default(),
-                        ),
-                        Field::choice("", vec![], 0),
+                        countries::field(&self.core, s.country, self.country),
                     ],
                     Some(ui::fill(s.dvw_new_team_of, &[team, season])),
                 )
@@ -268,12 +259,7 @@ impl DvwScreen {
                                 ui::fill(s.dvw_opponent_new, std::slice::from_ref(&b)),
                             ],
                         ),
-                        Field::dropdown(
-                            s.opponent_country,
-                            self.country_of_a(choice)
-                                .map(|c| self.core.country_name(c))
-                                .unwrap_or_default(),
-                        ),
+                        countries::field(&self.core, s.opponent_country, self.country_of_a(choice)),
                     ],
                     None,
                 )
@@ -288,19 +274,7 @@ impl DvwScreen {
         ));
         self.form = form;
         self.step = step;
-        self.offer_countries(s);
         self.show_country_of_b();
-    }
-
-    /// The countries found by the search, the one chosen first.
-    fn offer_countries(&mut self, s: &Strings) {
-        if let (Step::NewTeam(_), Some(field)) = (&self.step, self.form.fields.get_mut(COUNTRY)) {
-            let options = match self.countries.is_empty() {
-                true => vec![s.no_country_found.to_string()],
-                false => self.countries.iter().map(|(_, n)| n.clone()).collect(),
-            };
-            field.value = form::Value::Choice { options, index: 0 };
-        }
     }
 
     /// The country of team A as chosen: of a new team B, likely.
@@ -319,23 +293,13 @@ impl DvwScreen {
         }
     }
 
-    fn changed(&mut self, s: &Strings, field: usize) {
-        if let (Step::Opponent(..), OPPONENT_COUNTRY) = (&self.step, field) {
-            let (written, all) = (self.form.text(field), self.form.browsing(field));
-            self.form
-                .suggest(field, countries::offered(&self.core, &written, all));
+    fn changed(&mut self, field: usize) {
+        if let (Step::Opponent(..), OPPONENT_COUNTRY) | (Step::NewTeam(_), COUNTRY) =
+            (&self.step, field)
+        {
+            countries::offer(&self.core, &mut self.form, field);
         }
         self.show_country_of_b();
-        if let (Step::NewTeam(_), SEARCH) = (&self.step, field) {
-            self.countries = self
-                .core
-                .countries(self.form.text(SEARCH))
-                .into_iter()
-                .take(12)
-                .map(|c| (c.value, c.name))
-                .collect();
-            self.offer_countries(s);
-        }
     }
 
     fn choice(&self, team_id: Option<String>) -> DvwChoice {
@@ -357,10 +321,7 @@ impl DvwScreen {
                 .flatten()
                 .and_then(|i| self.genders.get(i))
                 .map(|g| g.value),
-            country: new
-                .then(|| self.countries.get(f.index(COUNTRY)))
-                .flatten()
-                .map(|(c, _)| *c),
+            country: new.then_some(self.country).flatten(),
         }
     }
 
@@ -426,7 +387,13 @@ impl DvwScreen {
             },
             Step::NewTeam(similar) => {
                 self.step = Step::NewTeam(similar);
-                self.plan(s, None);
+                match countries::chosen(&self.core, &self.form.text(COUNTRY)) {
+                    Ok(country) => {
+                        self.country = country;
+                        self.plan(s, None);
+                    }
+                    Err(()) => self.form.reject(COUNTRY, s.no_country_found),
+                }
             }
             Step::Opponent(similar, choice) => {
                 let Some(option) = picked(&similar, self.form.index(0)) else {
@@ -539,7 +506,7 @@ impl DvwScreen {
             Err(MobileError::InvalidTeam { field, reason }) => {
                 self.form.focused = match field {
                     TeamField::Gender => GENDER,
-                    TeamField::Country => SEARCH,
+                    TeamField::Country => COUNTRY,
                     _ => CLASSIFICATION,
                 };
                 self.form.fail(reason);
@@ -595,7 +562,7 @@ impl DvwScreen {
         match outcome {
             form::Outcome::Stay => Outcome::Stay,
             form::Outcome::Changed(field) => {
-                self.changed(s, field);
+                self.changed(field);
                 Outcome::Stay
             }
             form::Outcome::Save => {
@@ -682,7 +649,7 @@ impl DvwScreen {
                     .flatten()
                     .map(|why| notice::banner(Level::Warning, why, c));
                 side_by_side(
-                    ui::panel(
+                    ui::tall_panel(
                         Some(s.import_dvw),
                         column![
                             ui::body(ui::fill(
@@ -700,15 +667,15 @@ impl DvwScreen {
                             )
                             .spacing(6),
                             Column::with_children(warnings).spacing(8),
-                            ui::answers(
-                                Some((theme::icons::CLOSE, s.dvw_dont_import, Message::Skip)),
-                                theme::icons::IMPORT,
-                                s.save,
-                                Some(Message::Save),
-                                c
-                            ),
                         ]
                         .spacing(16),
+                        Some(ui::answers(
+                            Some((theme::icons::CLOSE, s.dvw_dont_import, Message::Skip)),
+                            theme::icons::IMPORT,
+                            s.save,
+                            Some(Message::Save),
+                            c,
+                        )),
                         c,
                     ),
                     summary,
@@ -734,13 +701,16 @@ impl DvwScreen {
                         }
                     });
                 side_by_side(
-                    ui::panel(
+                    ui::tall_panel(
                         self.result.as_ref().map(|r| r.title(s)),
-                        column![
-                            Column::with_children(told),
-                            ui::answers(None, theme::icons::CHECK, s.ok, Some(Message::Close), c),
-                        ]
-                        .spacing(16),
+                        Column::with_children(told),
+                        Some(ui::answers(
+                            None,
+                            theme::icons::CHECK,
+                            s.ok,
+                            Some(Message::Close),
+                            c,
+                        )),
                         c,
                     ),
                     summary,
@@ -764,7 +734,7 @@ impl DvwScreen {
             .map(|set| format!("{}–{}", set.home, set.visiting))
             .collect::<Vec<_>>()
             .join("  ");
-        ui::panel(
+        ui::tall_panel(
             Some(&self.name),
             column![
                 text(format!("{} – {}", p.home, p.visiting))
@@ -778,6 +748,7 @@ impl DvwScreen {
                     .color(c.muted),
             ]
             .spacing(6),
+            None,
             c,
         )
     }
@@ -879,6 +850,7 @@ fn side_by_side<'a>(
         container(aside).width(Length::FillPortion(2)),
     ]
     .spacing(14)
+    .height(Length::Fill)
     .into()
 }
 
@@ -914,7 +886,7 @@ mod tests {
         for m in [
             form::Message::Choose(CLASSIFICATION, 1),
             form::Message::Choose(GENDER, 1),
-            form::Message::Input(SEARCH, "Ital".into()),
+            form::Message::Input(COUNTRY, "Italia".into()),
         ] {
             dvw.update(s, Message::Form(m));
         }
@@ -1048,6 +1020,39 @@ mod tests {
         assert_eq!(core.matches(cortona.clone()).unwrap().len(), 1);
         // now with the players of the visiting team
         assert_eq!(from(&core).form.index(0), 1);
+    }
+
+    /// The country of a new team, as everywhere: a drop-down with the flags;
+    /// what is no country is told under it, nothing goes on.
+    #[test]
+    fn the_country_of_a_new_team_is_chosen_among_the_flags() {
+        let s = strings(LanguageEnum::It);
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(&dir);
+        let mut dvw = screen(&core);
+        dvw.key(s, key!(enter));
+        dvw.key(s, key!(enter));
+        new_team(&mut dvw);
+        dvw.update(s, Message::Form(form::Message::Open(COUNTRY)));
+        let offered = dvw.form.suggested(COUNTRY);
+        assert!(offered.len() > 100);
+        assert!(offered.iter().any(|o| o.label == "🇮🇹  Italia"));
+        let write = |dvw: &mut DvwScreen, country: &str| {
+            let input = form::Message::Input(COUNTRY, country.into());
+            dvw.update(s, Message::Form(input));
+            dvw.key(s, key!(enter));
+        };
+        write(&mut dvw, "Atlantis");
+        assert!(matches!(dvw.step, Step::NewTeam(_)));
+        assert_eq!(dvw.form.told().as_deref(), Some(s.no_country_found));
+        write(&mut dvw, "SI");
+        let Step::Opponent(_, choice) = &dvw.step else {
+            unreachable!("team B to choose: {:?}", dvw.form.told())
+        };
+        assert_eq!(choice.country, CountryCode::known("SI"));
+        // back on it: still the one chosen
+        dvw.key(s, BACK_KEY);
+        assert_eq!(dvw.form.text(COUNTRY), "Slovenia");
     }
 
     #[test]

@@ -153,7 +153,9 @@ impl HistoryTab {
             })
             .collect();
         let programs: Element<'a, Message> = match programs.is_empty() {
-            true => text(s.no_cycles).size(SIZE_SMALL).color(c.muted).into(),
+            true => container(text(s.no_cycles).size(SIZE_SMALL).color(c.muted))
+                .height(Length::Fill)
+                .into(),
             false => scrollable(Column::with_children(programs).spacing(12))
                 .height(Length::Fill)
                 .into(),

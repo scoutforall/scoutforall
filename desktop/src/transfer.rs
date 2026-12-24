@@ -5,6 +5,7 @@
 
 use {
     crate::{
+        head::pinned,
         share,
         strings::Strings,
         theme::{self, Colors, SIZE_BODY, SIZE_SMALL},
@@ -531,13 +532,17 @@ impl Importing {
                         .color(c.muted),
                 ]
                 .spacing(4),
-                teams,
-                ui::answers(
-                    Some((theme::icons::CLOSE, s.cancel, Message::Cancel)),
-                    theme::icons::IMPORT,
-                    s.import_archive,
-                    Some(Message::Import),
-                    c
+                // many teams scroll, the answers stay in sight
+                pinned(
+                    iced::widget::scrollable(teams).spacing(10),
+                    ui::answers(
+                        Some((theme::icons::CLOSE, s.cancel, Message::Cancel)),
+                        theme::icons::IMPORT,
+                        s.import_archive,
+                        Some(Message::Import),
+                        c
+                    ),
+                    18.0
                 ),
             ]
             .spacing(18),

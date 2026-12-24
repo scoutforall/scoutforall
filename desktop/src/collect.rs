@@ -7,6 +7,7 @@ use {
     crate::{
         archive_list::size,
         general,
+        head::pinned,
         live::space,
         notice::{self, Level},
         strings::Strings,
@@ -155,18 +156,15 @@ pub(crate) fn banners<'a, M: 'a>(lines: Vec<(Level, String)>, c: Colors) -> Elem
     let lines = lines
         .into_iter()
         .map(|(level, line)| notice::banner(level, &line, c));
-    container(
-        scrollable(
-            Column::with_children(lines)
-                .spacing(10)
-                .padding(iced::Padding {
-                    right: 14.0,
-                    ..iced::Padding::ZERO
-                }),
-        )
-        .id(general::reading_id()),
+    scrollable(
+        Column::with_children(lines)
+            .spacing(10)
+            .padding(iced::Padding {
+                right: 14.0,
+                ..iced::Padding::ZERO
+            }),
     )
-    .max_height(360)
+    .id(general::reading_id())
     .into()
 }
 
@@ -341,7 +339,11 @@ impl Collect {
                     ),
                     false => ui::pill(s.close, false, Some(close), c),
                 };
-                column![banners(asked_said(summary, *free, s), c), answers]
+                column![pinned(
+                    banners(asked_said(summary, *free, s), c),
+                    answers,
+                    18.0
+                )]
             }
             Collect::Running(job) if job.asking => stop_asked(s, c, stop, keep),
             Collect::Running(job) => {
@@ -356,10 +358,11 @@ impl Collect {
                 ]
                 .align_x(Alignment::Center)
             }
-            Collect::Over { files, done } => column![
+            Collect::Over { files, done } => column![pinned(
                 banners(over_said(files, done, s), c),
                 ui::pill(s.close, false, Some(close), c),
-            ],
+                18.0,
+            )],
         };
         dialog(s.collect_videos, content, c)
     }

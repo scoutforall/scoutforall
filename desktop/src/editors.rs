@@ -203,11 +203,6 @@ const PLAYER_PHONE: usize = 12;
 
 const HANDS: [DominantHand; 2] = [DominantHand::Right, DominantHand::Left];
 
-fn nationality_field(core: &Scout4All, s: &Strings, code: Option<CountryCode>) -> Field {
-    let name = code.map(|c| core.country_name(c)).unwrap_or_default();
-    Field::search(s.nationality, name)
-}
-
 /// The prefix of a phone: the one of the number, else the one proposed
 /// for a player without one.
 fn prefix_of(core: &Scout4All, team_id: &str, form: &PlayerForm) -> String {
@@ -558,10 +553,6 @@ fn team_fields(
 ) -> (Vec<Field>, Vec<ClassificationChoice>, Vec<GenderChoice>) {
     let classifications = core.classifications();
     let genders = core.genders();
-    let country = start
-        .country
-        .map(|c| core.country_name(c))
-        .unwrap_or_default();
     let fields = vec![
         Field::text(s.name, start.name.clone()),
         Field::text(s.year, start.year.clone()),
@@ -578,7 +569,7 @@ fn team_fields(
             with_empty(genders.iter().map(|g| g.name.clone())),
             option_of(genders.iter().map(|g| g.value), start.gender),
         ),
-        Field::dropdown(s.country, country),
+        countries::field(core, s.country, start.country),
     ];
     (fields, classifications, genders)
 }
@@ -620,6 +611,11 @@ fn team_form_of(
     })
 }
 
+/// What's beside a form without a box of its own: scrolled in a low window.
+fn aside<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+    scrollable(content).width(Length::Fill).spacing(10).into()
+}
+
 impl Editor {
     pub fn team(core: &Scout4All, s: &Strings, id: Option<String>, start: TeamForm) -> Editor {
         let (fields, classifications, genders) = team_fields(core, s, &start);
@@ -653,10 +649,6 @@ impl Editor {
         let start = core.competition_form(id)?;
         let formats = core.competition_formats();
         let genders = core.genders();
-        let country = start
-            .country
-            .map(|c| core.country_name(c))
-            .unwrap_or_default();
         let fields = vec![
             Field::text(s.name, start.name.clone()),
             Field::text(s.season, start.season.clone()).hint(s.season_placeholder),
@@ -673,7 +665,7 @@ impl Editor {
                 with_empty(genders.iter().map(|g| g.name.clone())),
                 option_of(genders.iter().map(|g| g.value), start.gender),
             ),
-            Field::dropdown(s.country, country),
+            countries::field(core, s.country, start.country),
             Field::check(s.friendly_default, start.friendly, false),
         ];
         Ok(Editor {
@@ -731,7 +723,7 @@ impl Editor {
                 s.date_placeholder,
             ),
             Field::text(s.birth_place, start.birth_place.clone()),
-            nationality_field(core, s, start.nationality),
+            countries::field(core, s.nationality, start.nationality),
             Field::text(s.height, start.height_cm.clone()).placeholder(s.height_placeholder),
             hand_field(s, start.dominant_hand),
             Field::text(s.federation_id, start.federation_id.clone()),
@@ -919,7 +911,7 @@ impl Editor {
             ),
             (
                 PLAYER_NATIONALITY,
-                nationality_field(core, s, start.nationality).value,
+                countries::field(core, s.nationality, start.nationality).value,
             ),
             (
                 PLAYER_HEIGHT,
@@ -1033,10 +1025,7 @@ impl Editor {
             ),
             Field::search(s.opponent, data.opponent.clone()),
             Field::check(s.create_opponent, data.create_opponent, false),
-            Field::dropdown(
-                s.opponent_country,
-                country.map(|c| core.country_name(c)).unwrap_or_default(),
-            ),
+            countries::field(core, s.opponent_country, country),
             Field::masked(
                 s.date,
                 &date_text(data.date, DATE_FORMAT),
@@ -1702,12 +1691,7 @@ impl Editor {
                     .suggest(PLAYER_PREFIX, countries::prefixes(core, &written, all));
             }
             (Kind::Player(_), PLAYER_NATIONALITY) => {
-                let (written, all) = (
-                    self.form.text(PLAYER_NATIONALITY),
-                    self.form.browsing(PLAYER_NATIONALITY),
-                );
-                self.form
-                    .suggest(PLAYER_NATIONALITY, countries::offered(core, &written, all));
+                countries::offer(core, &mut self.form, PLAYER_NATIONALITY);
                 self.propose_prefix(core);
             }
             // a player taken to the new season, or left
@@ -1719,20 +1703,10 @@ impl Editor {
                 self.set_season_players(players);
             }
             (Kind::Team(_) | Kind::Season(_), TEAM_COUNTRY) => {
-                let (written, all) = (
-                    self.form.text(TEAM_COUNTRY),
-                    self.form.browsing(TEAM_COUNTRY),
-                );
-                self.form
-                    .suggest(TEAM_COUNTRY, countries::offered(core, &written, all));
+                countries::offer(core, &mut self.form, TEAM_COUNTRY);
             }
             (Kind::Competition(_), COMPETITION_COUNTRY) => {
-                let (written, all) = (
-                    self.form.text(COMPETITION_COUNTRY),
-                    self.form.browsing(COMPETITION_COUNTRY),
-                );
-                self.form
-                    .suggest(COMPETITION_COUNTRY, countries::offered(core, &written, all));
+                countries::offer(core, &mut self.form, COMPETITION_COUNTRY);
             }
             // another team A: its players, the teams it can meet
             (Kind::Match(m), MATCH_TEAM) => {
@@ -1745,9 +1719,8 @@ impl Editor {
                     m.logos = opponent_logos(core, &m.opponents);
                     // a new team B likely of its country
                     m.data.opponent_country = country_of(core, team);
-                    let name = m.data.opponent_country.map(|c| core.country_name(c));
                     if let Some(field) = self.form.fields.get_mut(MATCH_OPPONENT_COUNTRY) {
-                        field.value = Field::dropdown("", name.unwrap_or_default()).value;
+                        field.value = countries::field(core, "", m.data.opponent_country).value;
                     }
                 }
                 self.linked();
@@ -1787,15 +1760,9 @@ impl Editor {
             }
             (Kind::Match(_), MATCH_CREATE_OPPONENT) => self.linked(),
             (Kind::Match(m), MATCH_OPPONENT_COUNTRY) => {
-                let (written, all) = (
-                    self.form.text(MATCH_OPPONENT_COUNTRY),
-                    self.form.browsing(MATCH_OPPONENT_COUNTRY),
-                );
+                let written = self.form.text(MATCH_OPPONENT_COUNTRY);
                 m.data.opponent_country = countries::chosen(core, &written).ok().flatten();
-                self.form.suggest(
-                    MATCH_OPPONENT_COUNTRY,
-                    countries::offered(core, &written, all),
-                );
+                countries::offer(core, &mut self.form, MATCH_OPPONENT_COUNTRY);
             }
             (Kind::Match(m), MATCH_COMPETITION) => {
                 let names = m.competitions.iter().map(|c| c.name.clone()).collect();
@@ -2690,11 +2657,11 @@ impl Editor {
                 }
                 (None, None, Kind::Team(t)) => {
                     self.form
-                        .view(s, c, on, Some(Self::logo_panel(t, s, c, on)))
+                        .view(s, c, on, Some(aside(Self::logo_panel(t, s, c, on))))
                 }
                 (None, None, Kind::Player(p)) => {
                     self.form
-                        .view(s, c, on, Some(Self::photo_panel(p, s, c, on)))
+                        .view(s, c, on, Some(aside(Self::photo_panel(p, s, c, on))))
                 }
                 (None, None, _) => self.form.view(s, c, on, None),
             },
