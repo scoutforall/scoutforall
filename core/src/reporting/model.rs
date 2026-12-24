@@ -1198,7 +1198,7 @@ fn origin_table(
         .map(|i| counts.iter().map(|(_, c)| c[i]).sum())
         .collect();
     let match_total = totals.first().copied().unwrap_or(0);
-    let share = |n: u32| fmt_num((n > 0).then(|| n as f64 / match_total as f64 * 100.0));
+    let share = |n: u32| fmt_num((n > 0).then_some(n as f64 / match_total as f64 * 100.0));
     let row = |label: &str, counts: &[u32]| {
         let in_match = counts.first().copied().unwrap_or(0);
         once(label.to_string())

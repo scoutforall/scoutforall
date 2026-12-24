@@ -47,7 +47,10 @@ use scout4all_core::{
     logging::logger::{init_logger, log_error, log_info},
     match_form::{CompetitionInput, MatchForm, MatchFormError, RosterNumber},
     names,
-    overview::{Errors, Fundamental, Overview, distribution_in, stats_of},
+    overview::{
+        Errors, Fundamental, MIN_BLOCKS_FOR_UNPREDICTABILITY, Overview, distribution_in, stats_of,
+        unpredictability,
+    },
     player_form::{
         self, Contacts, EmailContact, PhoneContact, PlayerForm, PlayerFormError, name_the_removed,
     },
@@ -1945,6 +1948,22 @@ pub struct AttackStats {
     pub grade: Option<f64>,
 }
 
+/// How often our choices left the attacker with one blocker at most (see
+/// `Unpredictability` in the core).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct UnpredictabilityStats {
+    /// 0 to 100, none with fewer than `needed` blocks told
+    pub index: Option<f64>,
+    pub needed: u32,
+    /// the attacks with the block told, of all the ones that count
+    pub told: u32,
+    pub attacks: u32,
+    /// against no block or one blocker, a hole block, two or three blockers
+    pub open: u32,
+    pub hole: u32,
+    pub closed: u32,
+}
+
 /// The errors made in a fundamental, of a kind.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ErrorCount {
@@ -2058,6 +2077,10 @@ pub struct LiveStats {
     pub distribution: Vec<ZoneStats>,
     pub first_attack_distribution: Vec<ZoneStats>,
     pub counter_attack_distribution: Vec<ZoneStats>,
+    /// the unpredictability on our reception `#` or `+`, and on our dig `#`
+    /// or their freeball: none with no such attacks
+    pub first_attack_unpredictability: Option<UnpredictabilityStats>,
+    pub counter_attack_unpredictability: Option<UnpredictabilityStats>,
     /// whether the figures have a grade: the team has a level and a
     /// gender
     pub graded: bool,
@@ -3011,6 +3034,17 @@ fn summary(stats: &Stats, filter: &StatsFilter, team: &TeamEntry, labels: &Label
             })
             .collect()
     };
+    let unpredictable = |counter_attack| {
+        unpredictability(stats, counter_attack, filter).map(|u| UnpredictabilityStats {
+            index: u.index(),
+            needed: MIN_BLOCKS_FOR_UNPREDICTABILITY,
+            told: u.told(),
+            attacks: u.attacks,
+            open: u.open,
+            hole: u.hole,
+            closed: u.closed,
+        })
+    };
     LiveStats {
         scope: StatsScope::Match,
         sets: vec![],
@@ -3053,6 +3087,8 @@ fn summary(stats: &Stats, filter: &StatsFilter, team: &TeamEntry, labels: &Label
         distribution: zones(None),
         first_attack_distribution: zones(Some(false)),
         counter_attack_distribution: zones(Some(true)),
+        first_attack_unpredictability: unpredictable(false),
+        counter_attack_unpredictability: unpredictable(true),
         graded: team.classification.is_some() && team.gender.is_some(),
         trend: vec![],
         points: vec![],

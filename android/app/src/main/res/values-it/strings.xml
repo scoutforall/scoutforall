@@ -190,6 +190,13 @@
     <string name="attacks_by_block">Attacchi per muro</string>
     <string name="blocks_by_blockers">Muri per muratori</string>
     <string name="blockers_told">indicato in %1$d su %2$d</string>
+    <string name="unpredictability">Imprevedibilità</string>
+    <string name="unpredictable_first">Dopo ricezione # o +</string>
+    <string name="unpredictable_counter">Dopo difesa # o freeball</string>
+    <string name="unpredictable_blocks">Muro 0–1: %1$d · buco: %2$d · 2–3: %3$d</string>
+    <string name="unpredictable_told">Muro indicato in %1$d attacchi su %2$d</string>
+    <string name="unpredictable_needed">Ne servono almeno %1$d</string>
+    <string name="unpredictable_hint">Su 100: più è alta, più spesso al massimo un uomo a muro.</string>
     <string name="on_conflicts">Sulle zone di conflitto: %1$d (%2$d%%)</string>
     <string name="zone_density">densità</string>
     <string name="attacks_detail">%1$d att · eff %2$s</string>

@@ -189,6 +189,13 @@
     <string name="attacks_by_block">ブロック別アタック</string>
     <string name="blocks_by_blockers">枚数別ブロック</string>
     <string name="blockers_told">指定 %1$d/%2$d</string>
+    <string name="unpredictability">意外性</string>
+    <string name="unpredictable_first">レセプション # / + から</string>
+    <string name="unpredictable_counter">ディグ # / フリーボールから</string>
+    <string name="unpredictable_blocks">0–1枚: %1$d · 穴あき: %2$d · 2–3枚: %3$d</string>
+    <string name="unpredictable_told">ブロック指定 %1$d/%2$d本</string>
+    <string name="unpredictable_needed">%1$d本以上必要</string>
+    <string name="unpredictable_hint">100点満点。高いほど、ブロック1枚以下が多い。</string>
     <string name="on_conflicts">境界ゾーン: %1$d本 (%2$d%%)</string>
     <string name="zone_density">密度</string>
     <string name="attacks_detail">%1$d 本 · 効果率 %2$s</string>

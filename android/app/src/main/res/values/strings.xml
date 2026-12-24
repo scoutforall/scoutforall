@@ -191,6 +191,13 @@
     <string name="attacks_by_block">Attacks by block</string>
     <string name="blocks_by_blockers">Blocks by blockers</string>
     <string name="blockers_told">told for %1$d of %2$d</string>
+    <string name="unpredictability">Unpredictability</string>
+    <string name="unpredictable_first">After reception # or +</string>
+    <string name="unpredictable_counter">After dig # or freeball</string>
+    <string name="unpredictable_blocks">Block 0–1: %1$d · hole: %2$d · 2–3: %3$d</string>
+    <string name="unpredictable_told">Block told for %1$d attacks of %2$d</string>
+    <string name="unpredictable_needed">Needs at least %1$d</string>
+    <string name="unpredictable_hint">Out of 100: higher, more often one blocker at most.</string>
     <string name="on_conflicts">On the conflict zones: %1$d (%2$d%%)</string>
     <string name="zone_density">density</string>
     <string name="attacks_detail">%1$d att · eff %2$s</string>

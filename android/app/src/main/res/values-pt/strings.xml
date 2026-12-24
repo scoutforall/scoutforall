@@ -190,6 +190,13 @@
     <string name="attacks_by_block">Ataques por bloqueio</string>
     <string name="blocks_by_blockers">Bloqueios por bloqueadores</string>
     <string name="blockers_told">indicado em %1$d de %2$d</string>
+    <string name="unpredictability">Imprevisibilidade</string>
+    <string name="unpredictable_first">Após recepção # ou +</string>
+    <string name="unpredictable_counter">Após defesa # ou freeball</string>
+    <string name="unpredictable_blocks">Bloq. 0–1: %1$d · buraco: %2$d · 2–3: %3$d</string>
+    <string name="unpredictable_told">Bloqueio indicado em %1$d de %2$d ataques</string>
+    <string name="unpredictable_needed">São necessários pelo menos %1$d</string>
+    <string name="unpredictable_hint">De 0 a 100: mais alta, mais vezes no máximo um bloqueador.</string>
     <string name="on_conflicts">Nas zonas de conflito: %1$d (%2$d%%)</string>
     <string name="zone_density">densidade</string>
     <string name="attacks_detail">%1$d at · efi %2$s</string>
