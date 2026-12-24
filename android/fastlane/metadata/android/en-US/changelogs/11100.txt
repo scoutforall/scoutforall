@@ -1,0 +1,3 @@
+- DataVolley import: similar teams now show gender and level, and a team of the other gender is never proposed.
+- New opponent: when you create it as a team, you can choose its country.
+- Match statistics: when sending is on, they also include the country of the opponent, if it is one of your teams.

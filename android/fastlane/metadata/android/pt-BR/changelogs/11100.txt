@@ -1,0 +1,3 @@
+- Importação do DataVolley: as equipes parecidas mostram gênero e nível, e nunca é proposta uma equipe do outro gênero.
+- Novo adversário: ao criá-lo como equipe, você pode escolher o país.
+- Estatísticas das partidas: se o envio estiver ativo, incluem também o país do adversário, se for uma das suas equipes.

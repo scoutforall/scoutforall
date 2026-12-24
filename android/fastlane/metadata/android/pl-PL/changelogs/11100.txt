@@ -1,0 +1,3 @@
+- Import z DataVolley: podobne drużyny pokazują płeć i poziom, a drużyna innej płci nigdy nie jest proponowana.
+- Nowy przeciwnik: tworząc go jako drużynę, możesz wybrać jego kraj.
+- Statystyki meczów: gdy wysyłanie jest włączone, obejmują też kraj przeciwnika, jeśli to jedna z twoich drużyn.

@@ -1,0 +1,3 @@
+- Importazione da DataVolley: le squadre simili mostrano genere e livello, e non viene mai proposta una squadra dell'altro genere.
+- Nuovo avversario: quando lo crei come squadra, puoi sceglierne il paese.
+- Statistiche delle partite: se l'invio è attivo, comprendono anche il paese dell'avversario, se è una delle tue squadre.
