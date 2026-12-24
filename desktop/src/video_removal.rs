@@ -7,6 +7,7 @@
 use {
     crate::{
         archive_list::size,
+        head::pinned,
         strings::Strings,
         theme::{self, Colors, SIZE_BODY, SIZE_SMALL},
         ui,
@@ -383,10 +384,8 @@ pub fn warning<'a, M: Clone + 'a>(
         .spacing(2)
         .into()
     });
-    let files = container(scrollable(
-        Column::with_children(lines).spacing(10).width(Length::Fill),
-    ))
-    .max_height(260);
+    let files =
+        scrollable(Column::with_children(lines).spacing(10).width(Length::Fill)).spacing(10);
     let trash = removal
         .files
         .iter()
@@ -405,6 +404,19 @@ pub fn warning<'a, M: Clone + 'a>(
         .spacing(8)
         .align_y(Alignment::Center)
     });
+    let foot = Column::new()
+        .push(trash)
+        .push(for_good)
+        .push(understood)
+        .push(ui::answers_with(
+            Some((theme::icons::CLOSE, s.cancel, on_no)),
+            vec![],
+            theme::icons::DELETE,
+            s.video_delete_yes,
+            removal.can_delete().then_some(on_yes),
+            danger,
+        ))
+        .spacing(14);
     let question = ui::panel(
         None,
         column![
@@ -418,19 +430,8 @@ pub fn warning<'a, M: Clone + 'a>(
             .spacing(10)
             .align_y(Alignment::Center),
             ui::body(s.video_deletion_text).font(theme::fonts().bold),
-            files,
+            pinned(files, foot, 14.0),
         ]
-        .push(trash)
-        .push(for_good)
-        .push(understood)
-        .push(ui::answers_with(
-            Some((theme::icons::CLOSE, s.cancel, on_no)),
-            vec![],
-            theme::icons::DELETE,
-            s.video_delete_yes,
-            removal.can_delete().then_some(on_yes),
-            danger,
-        ))
         .spacing(14),
         c,
     );

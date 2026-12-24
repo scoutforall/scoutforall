@@ -8,6 +8,7 @@ use {
     crate::{
         archive_list::size,
         collect::{banners, dialog, stop_asked, users_said},
+        head::pinned,
         live::space,
         notice::Level,
         strings::Strings,
@@ -373,7 +374,7 @@ impl CopyOut {
                     ),
                     false => ui::pill(s.close, false, Some(Answer::Close), c),
                 };
-                column![banners(self.said(s), c), answers]
+                column![pinned(banners(self.said(s), c), answers, 18.0)]
             }
             CopyOut::Running(job) if job.asking => stop_asked(s, c, Answer::Stop, Answer::Keep),
             CopyOut::Running(job) => {
@@ -388,10 +389,11 @@ impl CopyOut {
                 ]
                 .align_x(Alignment::Center)
             }
-            CopyOut::Over { .. } => column![
+            CopyOut::Over { .. } => column![pinned(
                 banners(self.said(s), c),
                 ui::pill(s.close, false, Some(Answer::Close), c),
-            ],
+                18.0,
+            )],
         };
         dialog(s.copy_videos_out, content, c)
     }

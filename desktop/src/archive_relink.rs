@@ -6,6 +6,7 @@
 use {
     crate::{
         collect::{banners, dialog, users_said},
+        head::pinned,
         notice::Level,
         strings::Strings,
         theme::{self, Colors},
@@ -223,7 +224,7 @@ impl ArchiveRelink {
         };
         dialog(
             s.relink_archive,
-            column![banners(self.said(s), c), answers],
+            column![pinned(banners(self.said(s), c), answers, 18.0)],
             c,
         )
     }

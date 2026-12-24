@@ -1246,42 +1246,32 @@ impl Form {
             Some(on(Message::Save)),
             c,
         );
-        let form = ui::panel(
+        // as tall as the page: the fields scroll, the buttons stay in sight
+        let form = ui::tall(
             Some(&self.title),
-            column![
-                Column::with_children(fields).spacing(14),
-                match self.plain {
-                    true => Element::from(iced::widget::space::vertical().height(0)),
-                    false => buttons,
-                },
-            ]
-            .spacing(16),
+            iced::widget::scrollable(Column::with_children(fields).spacing(14)).id(SCROLL),
+            (!self.plain).then_some(buttons),
             c,
         );
         let body: Element<'a, M> = match aside {
             Some(aside) => row![
                 container(form).width(Length::FillPortion(3)),
-                // as tall as it is: in the scrollable, not cut to the form
-                container(aside).width(Length::FillPortion(2))
+                container(aside)
+                    .width(Length::FillPortion(2))
+                    .height(Length::Fill)
             ]
             .spacing(14)
+            .height(Length::Fill)
             .into(),
             None => row![
                 iced::widget::space::horizontal().width(Length::FillPortion(1)),
                 container(form).width(Length::FillPortion(3)),
                 iced::widget::space::horizontal().width(Length::FillPortion(1)),
             ]
+            .height(Length::Fill)
             .into(),
         };
-        self.over(
-            iced::widget::scrollable(body)
-                .id(SCROLL)
-                .height(Length::Fill)
-                .into(),
-            s,
-            c,
-            on,
-        )
+        self.over(body, s, c, on)
     }
 
     /// A month of days to choose from: the arrows on its name, the weeks

@@ -70,6 +70,34 @@ pub fn panel<'a, M: 'a>(
         .into()
 }
 
+/// A panel as tall as the room it's given, whatever it holds: the content
+/// scrolls when it's longer, `foot` (its answers) stays at the bottom.
+pub fn tall_panel<'a, M: 'a>(
+    title: Option<&str>,
+    content: impl Into<Element<'a, M>>,
+    foot: Option<Element<'a, M>>,
+    c: Colors,
+) -> Element<'a, M> {
+    tall(title, iced::widget::scrollable(content), foot, c)
+}
+
+/// As `tall_panel`, the scrollable made by the caller (its id).
+pub fn tall<'a, M: 'a>(
+    title: Option<&str>,
+    content: iced::widget::Scrollable<'a, M>,
+    foot: Option<Element<'a, M>>,
+    c: Colors,
+) -> Element<'a, M> {
+    panel(
+        title,
+        // the bar beside the content, not over it
+        column![content.width(Length::Fill).height(Length::Fill).spacing(10)]
+            .push(foot)
+            .spacing(16),
+        c,
+    )
+}
+
 /// A panel that waits for a choice: lit in amber, its title too; the
 /// others stay quiet.
 pub fn lit_panel<'a, M: 'a>(

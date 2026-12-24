@@ -2,7 +2,8 @@
 //! offered below, each with its flag, as on Android (`Countries.kt`).
 
 use {
-    crate::form::Suggestion, scout4all_core::shapes::country::CountryCode,
+    crate::form::{Field, Form, Suggestion},
+    scout4all_core::shapes::country::CountryCode,
     scout4all_mobile::Scout4All,
 };
 
@@ -18,9 +19,24 @@ pub fn flag(code: CountryCode) -> String {
         .collect()
 }
 
+/// The field of a country, the same wherever one is asked for: a drop-down
+/// with the flags (`offer` fills it as it changes).
+pub fn field(core: &Scout4All, label: &str, code: Option<CountryCode>) -> Field {
+    Field::dropdown(
+        label,
+        code.map(|c| core.country_name(c)).unwrap_or_default(),
+    )
+}
+
+/// The countries offered by the `field` of a form, for what it has.
+pub fn offer(core: &Scout4All, form: &mut Form, field: usize) {
+    let countries = offered(core, &form.text(field), form.browsing(field));
+    form.suggest(field, countries);
+}
+
 /// What a drop-down of the countries offers: all of them, opened by its
 /// arrow (`browsing`), else the ones `written` may be.
-pub fn offered(core: &Scout4All, written: &str, browsing: bool) -> Vec<Suggestion> {
+fn offered(core: &Scout4All, written: &str, browsing: bool) -> Vec<Suggestion> {
     match browsing {
         true => core
             .countries(String::new())
@@ -36,7 +52,7 @@ pub fn offered(core: &Scout4All, written: &str, browsing: bool) -> Vec<Suggestio
 }
 
 /// The countries `written` may be, flag first.
-pub fn suggestions(core: &Scout4All, written: &str) -> Vec<Suggestion> {
+fn suggestions(core: &Scout4All, written: &str) -> Vec<Suggestion> {
     let start = written.trim().to_lowercase();
     match start.is_empty() {
         true => vec![],

@@ -1,6 +1,10 @@
 //! The head of a panel: its title and, at the right, its actions. In a
 //! panel too narrow for both, the actions go under the title: they never
 //! cover it.
+//!
+//! And the content of a dialog over its foot (`pinned`): as tall as it is
+//! while the page has room, then scrolled, the foot always in sight. A
+//! column would give the content all the room first, cutting the foot.
 
 use iced::{
     Element, Event, Length, Point, Rectangle, Size, Vector,
@@ -17,9 +21,30 @@ const GAP: f32 = 10.0;
 /// Between the title and the actions under it.
 const UNDER: f32 = 8.0;
 
+/// How the two parts are laid out.
+enum Arrangement {
+    Head,
+    /// the content over the foot, this far from it
+    Pinned(f32),
+}
+
+/// `content` (a scrollable) over `foot`, `gap` apart.
+pub fn pinned<'a, M: 'a, R: Renderer + 'a>(
+    content: impl Into<Element<'a, M, iced::Theme, R>>,
+    foot: impl Into<Element<'a, M, iced::Theme, R>>,
+    gap: f32,
+) -> Element<'a, M, iced::Theme, R> {
+    Head {
+        parts: [content.into(), foot.into()],
+        arrangement: Arrangement::Pinned(gap),
+    }
+    .into()
+}
+
 pub struct Head<'a, M, R = iced::Renderer> {
     /// the title, then the actions
     parts: [Element<'a, M, iced::Theme, R>; 2],
+    arrangement: Arrangement,
 }
 
 impl<'a, M, R> Head<'a, M, R> {
@@ -29,6 +54,7 @@ impl<'a, M, R> Head<'a, M, R> {
     ) -> Head<'a, M, R> {
         Head {
             parts: [title.into(), actions.into()],
+            arrangement: Arrangement::Head,
         }
     }
 }
@@ -76,6 +102,26 @@ impl<M, R: Renderer> Widget<M, iced::Theme, R> for Head<'_, M, R> {
     fn layout(&mut self, tree: &mut Tree, renderer: &R, limits: &layout::Limits) -> layout::Node {
         let width = limits.max().width;
         let loose = limits.loose();
+        if let (Arrangement::Pinned(gap), [content, foot], [content_tree, foot_tree]) = (
+            &self.arrangement,
+            &mut self.parts,
+            tree.children.as_mut_slice(),
+        ) {
+            // the foot first: the content has the room it leaves
+            let foot = foot.as_widget_mut().layout(foot_tree, renderer, &loose);
+            let under = foot.size().height + gap;
+            let content = content.as_widget_mut().layout(
+                content_tree,
+                renderer,
+                &loose.shrink(Size::new(0.0, under)),
+            );
+            let top = content.size().height + gap;
+            let height = top + foot.size().height;
+            return layout::Node::with_children(
+                Size::new(width, height),
+                vec![content, foot.move_to(Point::new(0.0, top))],
+            );
+        }
         let nodes: Vec<layout::Node> = self
             .parts
             .iter_mut()
@@ -239,5 +285,24 @@ mod tests {
         assert!(!title.intersects(&actions), "{title:?} {actions:?}");
         assert_eq!((actions.x, actions.y), (47.0, LINE + UNDER));
         assert_eq!(height, LINE + UNDER + 34.0);
+    }
+
+    /// A dialog's content as tall as it is, then as the room its foot leaves.
+    #[test]
+    fn the_content_never_pushes_its_foot_out() {
+        let laid_out = |tall: f32| {
+            let content = iced::widget::column![block(90.0, tall)];
+            let mut dialog = pinned(content, block(90.0, 34.0), 18.0);
+            let mut tree = Tree::new(&dialog);
+            let node = dialog.as_widget_mut().layout(
+                &mut tree,
+                &(),
+                &layout::Limits::new(Size::ZERO, Size::new(300.0, 600.0)),
+            );
+            let bounds = |i: usize| node.children()[i].bounds();
+            (bounds(0).height, bounds(1).y, node.size().height)
+        };
+        assert_eq!(laid_out(100.0), (100.0, 118.0, 152.0));
+        assert_eq!(laid_out(2000.0), (548.0, 566.0, 600.0));
     }
 }
