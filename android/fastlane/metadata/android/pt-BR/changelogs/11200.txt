@@ -1,0 +1,1 @@
+- Imprevisibilidade: ao lado da distribuição dos ataques, uma nota de 0 a 100 mostra com que frequência seus atacantes enfrentaram no máximo um bloqueador.

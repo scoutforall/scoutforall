@@ -1,0 +1,1 @@
+- Unpredictability: beside the attack distribution, a score out of 100 shows how often your attackers faced one blocker at most.

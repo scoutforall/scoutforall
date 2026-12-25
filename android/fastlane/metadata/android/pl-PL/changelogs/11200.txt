@@ -1,0 +1,1 @@
+- Nieprzewidywalność: obok rozkładu ataków wynik od 0 do 100 pokazuje, jak często twoi atakujący mieli przeciw sobie najwyżej jednego blokującego.
