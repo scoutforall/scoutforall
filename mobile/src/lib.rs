@@ -10838,6 +10838,55 @@ pub(crate) mod tests {
         assert!(lineup.complete);
     }
 
+    /// A player disqualified with nobody on the bench: the set is lost, as
+    /// read again and in another archive, and the player isn't among the
+    /// ones of the next set.
+    #[test]
+    fn a_set_lost_by_an_incomplete_team_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "en");
+        let (team, m) = match_with_a_set(&app);
+        let scouting = started_set(&app, &team, &m);
+        let out = scouting.sanction_teams()[0]
+            .players
+            .iter()
+            .find(|p| p.number == 3)
+            .unwrap()
+            .id
+            .clone();
+        let takes = scouting.send_off(false, out.clone()).unwrap();
+        assert_eq!(takes.kind, SendOffKind::Incomplete);
+        let given = scouting.give_sanction(
+            false,
+            CardEnum::Disqualification,
+            SanctionedTo::Player { id: out.clone() },
+            None,
+        );
+        assert_eq!(given.unwrap(), Progress::SetOver);
+        let sets = |app: &Scout4All| {
+            let m = app.read_match(&team, &m).unwrap();
+            let status = m.get_status().unwrap();
+            (status.us_wins, status.them_wins)
+        };
+        assert_eq!(sets(&app), (0, 1));
+        let start = app.set_start(team.clone(), m.clone()).unwrap();
+        assert_eq!(start.lineup().positions[2], None);
+        assert!(start.position_choices(3).iter().all(|p| p.id != out));
+        // still in the team
+        let players = app.team(team.clone()).unwrap().players;
+        assert!(players.iter().any(|p| p.id == out));
+        assert!(!app.match_pdf(team.clone(), m.clone()).unwrap().is_empty());
+        let zip = app.export_match(team.clone(), m.clone()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let other = Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "en".into());
+        let other = other.unwrap();
+        other
+            .import_team(app.export_team(team.clone()).unwrap().bytes, None)
+            .unwrap();
+        other.import_match(zip.bytes, team.clone()).unwrap();
+        assert_eq!(sets(&other), (0, 1));
+    }
+
     /// The matches in the calendar: to play without sets, in progress with
     /// the sets so far, over with the result.
     #[test]

@@ -1058,6 +1058,8 @@ impl Lineup {
                 let s = subs[0];
                 if s.replacement == replaced_id
                     && !self.is_sent_off(&s.replaced)
+                    // designated libero after going out
+                    && !self.is_acting_libero(&s.replaced)
                     && let Some(player) = team.players.iter().find(|p| p.id == s.replaced)
                 {
                     return vec![(1, player)];

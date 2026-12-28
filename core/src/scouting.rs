@@ -17,7 +17,7 @@ use crate::{
         court_zone::{
             CourtCell, CourtSide, CourtTarget, CourtZoneEnum, ServeStartEnum, TargetKind,
         },
-        enums::{CardEnum, EvalEnum, EventTypeEnum, PhaseEnum},
+        enums::{CardEnum, EvalEnum, EventTypeEnum, PhaseEnum, TeamSideEnum},
         flags::{BlockersEnum, EventFlags, ReceptionSchemeEnum},
         lineup::SentOff,
         r#match::MatchEntry,
@@ -807,7 +807,7 @@ impl ScoutingSession {
             .get_available_options()
             .iter()
             .copied()
-            // the sanctions aren't offered while scouting yet (TODO 027)
+            // the sanctions have their own panel (see `give_sanction`)
             .filter(|event| event.sanction().is_none())
             .filter(|event| self.theirs.is_none() || self.admits(side, *event, None))
             .collect()
@@ -1075,7 +1075,7 @@ impl ScoutingSession {
             kind,
             choices: shown(choices),
             set_ends: (kind == SendOffKind::Incomplete)
-                .then(|| snapshot.score_if_incomplete(crate::shapes::enums::TeamSideEnum::Us)),
+                .then(|| snapshot.score_if_incomplete(TeamSideEnum::Us)),
         }
     }
 
@@ -2005,7 +2005,6 @@ fn last_inverted_p1(current_match: &MatchEntry, set: &SetEntry) -> bool {
     earlier_inverted_p1(&current_match.sets, set)
 }
 
-/// The same from the sets `sets`, those before `set` counting.
 /// The match as the next set starts it: who can't come back (see
 /// `SentOff::for_the_match`) as not active in the team.
 pub fn without_barred(mut current_match: MatchEntry) -> MatchEntry {

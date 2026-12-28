@@ -210,6 +210,14 @@ impl AttackZones {
     }
 }
 
+/// The points a set is won at, two ahead.
+fn target_score(set_number: u8) -> u8 {
+    match set_number {
+        5 => TIE_BREAK_SET_TARGET_SCORE,
+        _ => DEFAULT_SET_TARGET_SCORE,
+    }
+}
+
 // snapshot should be SetSnapshot, and it should guarantees set invariants
 impl Snapshot {
     /// The snapshot before the first event, with the lineup rules saved with
@@ -596,11 +604,7 @@ impl Snapshot {
     }
 
     pub fn get_set_winner(&self, set_number: u8) -> Option<TeamSideEnum> {
-        let target_score = if set_number == 5 {
-            TIE_BREAK_SET_TARGET_SCORE
-        } else {
-            DEFAULT_SET_TARGET_SCORE
-        };
+        let target_score = target_score(set_number);
         let us = self.score_us;
         let them = self.score_them;
         if us >= target_score && us >= them + 2 {
@@ -643,11 +647,7 @@ impl Snapshot {
     /// incomplete now: the other team gets the points it needs to win the
     /// set, the incomplete one keeps its own.
     pub fn score_if_incomplete(&self, incomplete: TeamSideEnum) -> (u8, u8) {
-        let target = if self.set_number == 5 {
-            TIE_BREAK_SET_TARGET_SCORE
-        } else {
-            DEFAULT_SET_TARGET_SCORE
-        };
+        let target = target_score(self.set_number);
         let kept = match incomplete {
             TeamSideEnum::Us => self.score_us,
             TeamSideEnum::Them => self.score_them,
