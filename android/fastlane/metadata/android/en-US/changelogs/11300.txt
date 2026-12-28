@@ -1,0 +1,3 @@
+- Sanctions: while scouting you can give yellow and red cards, expulsions and disqualifications, to a player or to the staff. The app asks who comes in, and closes the set if the team is incomplete.
+- Match report: it lists the cards and counts the penalty points.
+- DataVolley import: red cards are now read.

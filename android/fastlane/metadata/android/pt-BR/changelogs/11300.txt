@@ -1,0 +1,3 @@
+- Sanções: durante o scouting você pode aplicar cartões amarelos e vermelhos, expulsões e desqualificações, a um jogador ou à comissão técnica. O app pergunta quem entra e encerra o set se a equipe estiver incompleta.
+- Relatório da partida: lista os cartões e conta os pontos de penalidade.
+- Importação do DataVolley: os cartões vermelhos agora são lidos.

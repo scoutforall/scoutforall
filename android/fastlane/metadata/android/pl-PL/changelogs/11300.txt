@@ -1,0 +1,3 @@
+- Kary: podczas scoutingu możesz przyznać żółte i czerwone kartki, wykluczenia i dyskwalifikacje, zawodnikowi lub sztabowi. Aplikacja pyta, kto wchodzi, i kończy set, jeśli drużyna jest niekompletna.
+- Raport meczu: zawiera listę kartek i liczy punkty z kar.
+- Import z DataVolley: czerwone kartki są teraz odczytywane.

@@ -1,0 +1,3 @@
+- Sanzioni: durante lo scouting puoi assegnare cartellini gialli e rossi, espulsioni e squalifiche, a un giocatore o allo staff. L'app chiede chi entra, e chiude il set se la squadra è incompleta.
+- Report della partita: elenca i cartellini e conta i punti di penalità.
+- Importazione da DataVolley: ora vengono letti i cartellini rossi.
