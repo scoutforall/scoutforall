@@ -843,4 +843,29 @@
     <string name="attack_start_zone_from">%1$sから</string>
     <!-- the button of the sets not in the row, read by TalkBack -->
     <string name="other_sets">他のトス</string>
+    <string name="sanction">罰則</string>
+    <string name="yellow_card">イエローカード</string>
+    <string name="red_card">レッドカード</string>
+    <string name="yellow_card_says">警告：得点なし</string>
+    <string name="red_card_says">反則：%1$sに得点とサーブ権</string>
+    <string name="sanction_who">対象（任意）</string>
+    <string name="sanction_not_told">指定なし</string>
+    <string name="staff">スタッフ</string>
+    <string name="sanction_on_court">コート内</string>
+    <string name="sanction_bench">ベンチ</string>
+    <string name="sanction_give">与える</string>
+    <string name="expulsion">退場</string>
+    <string name="disqualification">失格</string>
+    <string name="expulsion_says">両カードを片手で：そのセット退場、得点なし</string>
+    <string name="disqualification_says">両カードを両手で：試合から失格、得点なし</string>
+    <string name="sanction_who_told">対象</string>
+    <string name="sanction_next">次へ</string>
+    <string name="sanction_substitution">交代選手（正規の交代）</string>
+    <string name="sanction_exceptional">交代選手（例外的な交代）</string>
+    <string name="sanction_exceptional_says">正規の交代はできません。この交代は回数に含まれず、退く選手はこの試合に戻れません。</string>
+    <string name="sanction_new_libero">新しいリベロ</string>
+    <string name="sanction_no_libero">リベロなし</string>
+    <string name="sanction_second_libero">%1$sがリベロになります</string>
+    <string name="sanction_incomplete">不完全なチーム：セットは%1$s %2$d-%3$d</string>
+    <string name="sanction_close_set">与えてセットを終了</string>
 </resources>

@@ -855,6 +855,87 @@ mod tests {
     /// the evaluation of the answer is the one the serve admits, F5 swaps
     /// the side, undo removes the last touch of whichever side, and the
     /// set scouted again from the database is where it was left.
+    /// Scouting both sides each team gets its own card, the other one is
+    /// told it: a red one after a point of the same team is another point.
+    #[tokio::test]
+    async fn a_red_card_on_both_sides_is_a_point_of_its_own() {
+        use crate::scouting::Sanctioned;
+        use crate::shapes::enums::CardEnum::{Expulsion, Red, Yellow};
+        let p = Sqlite::new();
+        let (_, team_b, m, start_a, start_b) = on_both_sides(&p).await;
+        let side = |s: &SetEntry| crate::set_start::SideInput {
+            positions: s.initial_positions,
+            setter: s.setter,
+            libero: s.libero,
+            fallback_libero: None,
+        };
+        let input = crate::set_start::SetStartInput {
+            set_number: 1,
+            serving_team: TeamSideEnum::Us,
+            positions: start_a.initial_positions,
+            setter: start_a.setter,
+            libero: start_a.libero,
+            fallback_libero: None,
+            opponent: Some(side(&start_b)),
+        };
+        let writer: std::sync::Arc<dyn SetWriter + Send + Sync> =
+            std::sync::Arc::new(crate::providers::sqlite::sets::SqliteSetWriter::new(
+                p.db.clone(),
+                crate::localization::Language::default(),
+            ));
+        let mut session = crate::set_start::start(
+            m.clone(),
+            input,
+            std::sync::Arc::clone(&writer),
+            Some(team_b.clone()),
+            crate::tests::clock::utc_now(),
+        )
+        .await
+        .unwrap();
+        let player = session.sanction_players(Side::B)[0].id;
+        session
+            .give_sanction(Side::B, Yellow, Sanctioned::Player(player), None)
+            .await
+            .unwrap();
+        // a point of A without a cause, then the red card of B
+        session.choose_event_of(Side::A, PW).await.unwrap();
+        session
+            .give_sanction(Side::B, Red, Sanctioned::Staff, None)
+            .await
+            .unwrap();
+        let ours = session.snapshot_of(Side::A).unwrap();
+        let theirs = session.snapshot_of(Side::B).unwrap();
+        assert_eq!((ours.score_us, ours.score_them), (2, 0));
+        assert_eq!((theirs.score_us, theirs.score_them), (0, 2));
+        // B incomplete: the set is A's on both sides
+        let libero = theirs.current_lineup.get_current_libero();
+        let mut leaving = session
+            .sanction_players(Side::B)
+            .iter()
+            .find(|p| p.on_court && p.id != libero)
+            .unwrap()
+            .id;
+        loop {
+            let takes = session.send_off(Side::B, leaving);
+            let next = takes.choices.first().map(|p| p.id);
+            let given = session
+                .give_sanction(Side::B, Expulsion, Sanctioned::Player(leaving), next)
+                .await;
+            match next {
+                Some(next) => leaving = next,
+                None => {
+                    assert_eq!(given, Ok(crate::scouting::Progress::SetOver));
+                    break;
+                }
+            }
+            assert!(given.is_ok());
+        }
+        let ours = session.snapshot_of(Side::A).unwrap();
+        let theirs = session.snapshot_of(Side::B).unwrap();
+        assert_eq!((ours.score_us, ours.score_them), (25, 0));
+        assert_eq!((theirs.score_us, theirs.score_them), (0, 25));
+    }
+
     #[tokio::test]
     async fn a_session_on_both_sides_follows_the_ball() {
         let p = Sqlite::new();

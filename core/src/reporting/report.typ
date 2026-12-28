@@ -326,6 +326,10 @@
   simple-table(r.points_won), simple-table(r.points_lost),
 )
 #point-sequence(r.point_sequence)
+#if r.sanctions != none {
+  v(8pt)
+  simple-table(r.sanctions, columns: (auto, auto, 1fr, auto, 1fr, 1fr))
+}
 
 ]
 

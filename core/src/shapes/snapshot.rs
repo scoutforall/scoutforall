@@ -9,7 +9,7 @@ use crate::{
     shapes::{
         court_zone::TargetKind,
         enums::{
-            EvalEnum, EventTypeEnum, FriendlyName, LineupRulesEnum, PhaseEnum, RoleEnum,
+            CardEnum, EvalEnum, EventTypeEnum, FriendlyName, LineupRulesEnum, PhaseEnum, RoleEnum,
             TeamSideEnum,
         },
         flags::BlockersEnum,
@@ -154,6 +154,9 @@ pub struct Snapshot {
     pub partials: Vec<(u8, u8)>, // (us, them)
     /// the team winning each rally, in order
     pub points: Vec<TeamSideEnum>,
+    /// the last of `points`, given to a team because the other was declared
+    /// incomplete: no rally played them
+    pub awarded: u8,
     set_number: u8,
     // the events that can come next
     available_options: Vec<EventTypeEnum>,
@@ -207,6 +210,14 @@ impl AttackZones {
     }
 }
 
+/// The points a set is won at, two ahead.
+fn target_score(set_number: u8) -> u8 {
+    match set_number {
+        5 => TIE_BREAK_SET_TARGET_SCORE,
+        _ => DEFAULT_SET_TARGET_SCORE,
+    }
+}
+
 // snapshot should be SetSnapshot, and it should guarantees set invariants
 impl Snapshot {
     /// The snapshot before the first event, with the lineup rules saved with
@@ -242,6 +253,7 @@ impl Snapshot {
             last_event: None,
             partials: vec![],
             points: vec![],
+            awarded: 0,
             set_number: set_entry.set_number,
             available_options: vec![],
             pending_freeball: false,
@@ -301,6 +313,8 @@ impl Snapshot {
             lineup.find_position(player_id).is_some(),
             lineup.is_in_the_game(player_id),
         ) {
+            // a sanction also to whoever is on the bench
+            (e, _, _) if e.sanction().is_some() => None,
             (R, _, false) | (LF, _, false) => Some(Refusal::NotOnCourt(player)),
             (LF, _, true) if is_libero => Some(Refusal::Libero(player)),
             (R | LF, _, true) => None,
@@ -322,6 +336,7 @@ impl Snapshot {
     fn can_come_in(&self, player_id: &Uuid) -> bool {
         let lineup = &self.current_lineup;
         !lineup.is_in_the_game(player_id)
+            && !lineup.is_sent_off(player_id)
             && lineup.get_current_libero() != *player_id
             && lineup.get_fallback_libero() != Some(*player_id)
     }
@@ -412,6 +427,8 @@ impl Snapshot {
 
     fn technique_issue(event: &EventEntry) -> Option<Refusal> {
         match event.technique {
+            // the staff or a player, not both
+            Some(TechniqueEnum::Staff) if event.player.is_some() => Some(Refusal::UnexpectedPlayer),
             Some(technique) if !technique.fits(event.event_type) => {
                 Some(Refusal::TechniqueNotAllowed(technique))
             }
@@ -434,6 +451,11 @@ impl Snapshot {
     }
 
     fn replacement_issue(&self, event: &EventEntry) -> Option<Refusal> {
+        if let Some((CardEnum::Expulsion | CardEnum::Disqualification, TeamSideEnum::Us)) =
+            event.event_type.sanction()
+        {
+            return self.send_off_issue(event);
+        }
         match (event.event_type, event.target_player) {
             (EventTypeEnum::R, None) => Some(Refusal::MissingReplacement),
             (EventTypeEnum::R, Some(replacement)) if !self.can_come_in(&replacement) => {
@@ -441,6 +463,41 @@ impl Snapshot {
             }
             (EventTypeEnum::R, Some(_)) | (_, None) => None,
             (_, Some(_)) => Some(Refusal::UnexpectedReplacement),
+        }
+    }
+
+    /// Who replaces the player sent off: needed for a player in the game,
+    /// optional for the libero with no second one, none otherwise.
+    fn send_off_issue(&self, event: &EventEntry) -> Option<Refusal> {
+        let lineup = &self.current_lineup;
+        // nobody comes in: only for a player leaving a place in the game
+        if event.technique == Some(TechniqueEnum::Incomplete) {
+            let leaves = event
+                .player
+                .is_some_and(|p| lineup.is_in_the_game(&p) && !lineup.is_acting_libero(&p));
+            return match (leaves, event.target_player) {
+                (false, _) => Some(Refusal::MissingPlayer),
+                (true, Some(_)) => Some(Refusal::UnexpectedReplacement),
+                (true, None) => None,
+            };
+        }
+        let (needed, allowed) = match event.player {
+            Some(player) if lineup.is_acting_libero(&player) => {
+                (false, lineup.get_fallback_libero().is_none())
+            }
+            Some(player) => {
+                let playing = lineup.is_in_the_game(&player);
+                (playing, playing)
+            }
+            None => (false, false),
+        };
+        match (event.target_player, needed, allowed) {
+            (None, true, _) => Some(Refusal::MissingReplacement),
+            (Some(_), _, false) => Some(Refusal::UnexpectedReplacement),
+            (Some(replacement), _, true) if !self.can_come_in(&replacement) => {
+                Some(Refusal::CantComeIn(replacement))
+            }
+            _ => None,
         }
     }
 
@@ -547,11 +604,7 @@ impl Snapshot {
     }
 
     pub fn get_set_winner(&self, set_number: u8) -> Option<TeamSideEnum> {
-        let target_score = if set_number == 5 {
-            TIE_BREAK_SET_TARGET_SCORE
-        } else {
-            DEFAULT_SET_TARGET_SCORE
-        };
+        let target_score = target_score(set_number);
         let us = self.score_us;
         let them = self.score_them;
         if us >= target_score && us >= them + 2 {
@@ -584,23 +637,60 @@ impl Snapshot {
             .collect()
     }
 
+    /// The points of the rallies played, without the ones awarded.
+    pub fn played_points(&self) -> &[TeamSideEnum] {
+        let played = self.points.len().saturating_sub(usize::from(self.awarded));
+        self.points.get(..played).unwrap_or_default()
+    }
+
+    /// The final score, winner first, if `incomplete` were declared
+    /// incomplete now: the other team gets the points it needs to win the
+    /// set, the incomplete one keeps its own.
+    pub fn score_if_incomplete(&self, incomplete: TeamSideEnum) -> (u8, u8) {
+        let target = target_score(self.set_number);
+        let kept = match incomplete {
+            TeamSideEnum::Us => self.score_us,
+            TeamSideEnum::Them => self.score_them,
+        };
+        (target.max(kept.saturating_add(2)), kept)
+    }
+
     fn set_score(&mut self, event: &EventEntry) {
         if let Some(side) = event.event_type.rally_winner(event.eval) {
-            let (score, opponent_score) = match side {
-                TeamSideEnum::Us => (&mut self.score_us, self.score_them),
-                TeamSideEnum::Them => (&mut self.score_them, self.score_us),
+            self.add_point(side);
+        }
+        let incomplete = event
+            .event_type
+            .sanction()
+            .filter(|_| event.technique == Some(TechniqueEnum::Incomplete));
+        if let Some((_, team)) = incomplete {
+            let (winning, _) = self.score_if_incomplete(team);
+            let (winner, has) = match team {
+                TeamSideEnum::Us => (TeamSideEnum::Them, self.score_them),
+                TeamSideEnum::Them => (TeamSideEnum::Us, self.score_us),
             };
-            *score += 1;
-            self.points.push(side);
-            // keep track of the partials
-            let partials = if self.set_number == 5 {
-                TIE_BREAK_SET_PARTIALS
-            } else {
-                DEFAULT_SET_PARTIALS
-            };
-            if partials.contains(&*score) && *score > opponent_score {
-                self.partials.push((self.score_us, self.score_them));
+            for _ in has..winning {
+                self.add_point(winner);
+                self.awarded = self.awarded.saturating_add(1);
             }
+        }
+    }
+
+    fn add_point(&mut self, side: TeamSideEnum) {
+        let (score, opponent_score) = match side {
+            TeamSideEnum::Us => (&mut self.score_us, self.score_them),
+            TeamSideEnum::Them => (&mut self.score_them, self.score_us),
+        };
+        *score += 1;
+        self.points.push(side);
+        // keep track of the partials
+        let partials = if self.set_number == 5 {
+            TIE_BREAK_SET_PARTIALS
+        } else {
+            DEFAULT_SET_PARTIALS
+        };
+        if partials.contains(&*score) && *score > opponent_score {
+            self.partials.push((self.score_us, self.score_them));
         }
     }
 
@@ -735,7 +825,7 @@ impl Snapshot {
         // be scored, and the substitutions and libero and setter changes
         // aren't part of the rally; the player only of the events asking
         // one (our freeball named it once)
-        let skip = event.event_type.changes_lineup()
+        let skip = event.event_type.outside_the_rally()
             || (event.event_type.requires_evaluation() && event.eval.is_none());
         let situation = match skip {
             true => self.rally,
@@ -931,9 +1021,8 @@ impl Snapshot {
             event.event_type,
             event.eval,
         ) {
-            (PhaseEnum::Break, _, _, _, _) | (_, _, _, R | CL | LR | LF | CS, _) => {
-                (self.possession, false)
-            }
+            (PhaseEnum::Break, _, _, _, _) => (self.possession, false),
+            (_, _, _, e, _) if e.outside_the_rally() => (self.possession, false),
             (_, 0, _, P | OS, _) => (1, true),
             (_, 0, _, _, _) => (0, false),
             (_, n, false, D, Some(Perfect | Positive | Exclamative | Negative | Over))
@@ -1030,10 +1119,27 @@ impl Snapshot {
             PhaseEnum::SideOut => vec![OS, OE, F, P, PW, PL, R, CL, LR, CS, LF],
             PhaseEnum::Break => vec![OE, F, S, PW, PL, R, CL, LR, CS, LF],
         };
+        // the sanctions, at the dead ball
+        options.extend([YC, RC, EX, DQ, OYC, ORC, OEX, ODQ]);
+        self.playable_libero_options(&mut options);
+        options
+    }
+
+    /// The options less the changes of a libero the team doesn't have.
+    fn playable_libero_options(&self, options: &mut Vec<EventTypeEnum>) {
+        use EventTypeEnum::{CL, LF, LR};
         if self.current_lineup.get_fallback_libero().is_none() {
             options.retain(|o| *o != CL);
         }
-        options
+        if self.current_lineup.has_no_libero() {
+            options.retain(|o| !matches!(o, CL | LR | LF));
+        }
+    }
+
+    fn drop_libero_options(&mut self) {
+        let mut options = std::mem::take(&mut self.available_options);
+        self.playable_libero_options(&mut options);
+        self.available_options = options;
     }
 
     fn get_next_options(&self, event: &EventEntry) -> Vec<EventTypeEnum> {
@@ -1080,13 +1186,13 @@ impl Snapshot {
         //
         // a match, not a map: it runs for every event replayed.
         match (event.event_type, event.eval) {
-            (R | CL | LR | LF | CS, _) => self.available_options.clone(),
+            (e, _) if e.outside_the_rally() => self.available_options.clone(),
             // their point
-            (OS | F | PL, None) | (A | B | D | P | S, Some(Error)) | (A | B, Some(Over)) => {
+            (OS | F | PL | RC, None) | (A | B | D | P | S, Some(Error)) | (A | B, Some(Over)) => {
                 serve_them()
             }
             // ours
-            (OE | PW, None) | (A | B | S, Some(Perfect)) => serve_us(),
+            (OE | PW | ORC, None) | (A | B | S, Some(Perfect)) => serve_us(),
             // the ball stays with the blockers, or comes back to the
             // attackers: the dig or the cover after it optional
             (B, Some(Positive | Negative)) | (A, Some(Exclamative)) => {
@@ -1118,9 +1224,20 @@ impl Snapshot {
                     .add_substitution(&replaced, &replacement)?;
             }
         }
+        if let (
+            Some((card @ (CardEnum::Expulsion | CardEnum::Disqualification), TeamSideEnum::Us)),
+            Some(player),
+        ) = (event.event_type.sanction(), event.player)
+        {
+            self.current_lineup
+                .send_off(&player, card, event.target_player)?;
+        }
         self.set_score(event);
         self.record_stats(event)?;
         self.available_options = self.get_next_options(event);
+        // a card keeps the options there were: less the libero's ones, if
+        // it took one away
+        self.drop_libero_options();
         if event.event_type == EventTypeEnum::CL
             && self.current_lineup.get_fallback_libero().is_some()
         {
@@ -1142,14 +1259,7 @@ impl Snapshot {
             }
         }
         self.current_lineup.update(event)?;
-        if !matches!(
-            event.event_type,
-            EventTypeEnum::R
-                | EventTypeEnum::CL
-                | EventTypeEnum::LR
-                | EventTypeEnum::LF
-                | EventTypeEnum::CS
-        ) {
+        if !event.event_type.outside_the_rally() {
             self.last_event = Some(event.clone());
         }
         Ok(())

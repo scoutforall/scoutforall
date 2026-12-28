@@ -855,4 +855,29 @@
     <string name="attack_start_zone_from">da %1$s</string>
     <!-- the button of the sets not in the row, read by TalkBack -->
     <string name="other_sets">Altre alzate</string>
+    <string name="sanction">Sanzione</string>
+    <string name="yellow_card">Cartellino giallo</string>
+    <string name="red_card">Cartellino rosso</string>
+    <string name="yellow_card_says">Avvertimento: nessun punto</string>
+    <string name="red_card_says">Penalizzazione: punto e servizio a %1$s</string>
+    <string name="sanction_who">Chi (facoltativo)</string>
+    <string name="sanction_not_told">Non indicato</string>
+    <string name="staff">Staff</string>
+    <string name="sanction_on_court">In campo</string>
+    <string name="sanction_bench">In panchina</string>
+    <string name="sanction_give">Assegna</string>
+    <string name="expulsion">Espulsione</string>
+    <string name="disqualification">Squalifica</string>
+    <string name="expulsion_says">Giallo e rosso in una mano: fuori per il set, nessun punto</string>
+    <string name="disqualification_says">Giallo e rosso in due mani: fuori per la partita, nessun punto</string>
+    <string name="sanction_who_told">Chi</string>
+    <string name="sanction_next">Avanti</string>
+    <string name="sanction_substitution">Chi entra (cambio regolare)</string>
+    <string name="sanction_exceptional">Chi entra (sostituzione eccezionale)</string>
+    <string name="sanction_exceptional_says">Nessun cambio regolare è possibile. Questo non conta, e chi esce non rientra più nella partita.</string>
+    <string name="sanction_new_libero">Nuovo libero</string>
+    <string name="sanction_no_libero">Senza libero</string>
+    <string name="sanction_second_libero">%1$s gioca da libero</string>
+    <string name="sanction_incomplete">Squadra incompleta: il set va a %1$s %2$d-%3$d</string>
+    <string name="sanction_close_set">Assegna e chiudi il set</string>
 </resources>

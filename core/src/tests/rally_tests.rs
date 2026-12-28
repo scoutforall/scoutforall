@@ -1063,7 +1063,7 @@ mod tests {
             let touches: Vec<(Side, EventEntry)> = play_set(seed)
                 .1
                 .into_iter()
-                .filter(|(_, e)| !e.event_type.changes_lineup())
+                .filter(|(_, e)| !e.event_type.outside_the_rally())
                 .collect();
             // a rally starts with the serve, or with what comes with no
             // serve after the point is told
@@ -1141,5 +1141,50 @@ mod tests {
         assert_eq!(interleave(Side::A, &serve, &error), None);
         assert_eq!(interleave(Side::A, &serve, &[]), None);
         assert_eq!(interleave(Side::A, &[], &[]), None);
+    }
+
+    /// A fault of B, then, with no serve, its red card: two points of A, not
+    /// the two halves of one.
+    #[test]
+    fn a_red_card_after_a_fault_is_another_point() {
+        let touches = [touch(Side::B, F, None, 0), touch(Side::B, RC, None, 1)];
+        let streams = project(&touches);
+        assert_eq!(
+            stream(&streams, Side::A),
+            vec![(OE, None, 0), (ORC, None, 1)]
+        );
+        assert_eq!(stream(&streams, Side::B), vec![(F, None, 0), (RC, None, 1)]);
+        let (a, b) = (Team::new(), Team::new());
+        let scores = replayed(&a, &b, &touches)
+            .map(|(a, b)| ((a.score_us, a.score_them), (b.score_us, b.score_them)));
+        assert_eq!(scores, Ok(((2, 0), (0, 2))));
+    }
+
+    /// A yellow card (or an expulsion, a disqualification) is told to the
+    /// other team and leaves the score and the serve as they were; the
+    /// point after it isn't absorbed.
+    #[test]
+    fn a_card_without_a_point_changes_nothing_of_the_rally() {
+        for (card, told) in [(YC, OYC), (EX, OEX), (DQ, ODQ), (OYC, YC)] {
+            let (a, b) = (Team::new(), Team::new());
+            let touches = [
+                by(Side::A, S, a.setter(), Error, 0),
+                touch(Side::A, card, None, 1),
+                by(Side::B, S, b.outside_hitter(), Error, 2),
+            ];
+            let streams = project(&touches);
+            assert_eq!(
+                stream(&streams, Side::B),
+                vec![(OE, None, 0), (told, None, 1), (S, Some(Error), 2)]
+            );
+            let scores = replayed(&a, &b, &touches).map(|(a, b)| {
+                (
+                    (a.score_us, a.score_them),
+                    (b.score_us, b.score_them),
+                    a.get_serving_team(),
+                )
+            });
+            assert_eq!(scores, Ok(((1, 1), (1, 1), Some(TeamSideEnum::Us))));
+        }
     }
 }

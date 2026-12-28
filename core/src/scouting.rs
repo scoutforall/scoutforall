@@ -17,9 +17,11 @@ use crate::{
         court_zone::{
             CourtCell, CourtSide, CourtTarget, CourtZoneEnum, ServeStartEnum, TargetKind,
         },
-        enums::{EvalEnum, EventTypeEnum, PhaseEnum},
+        enums::{CardEnum, EvalEnum, EventTypeEnum, PhaseEnum, TeamSideEnum},
         flags::{BlockersEnum, EventFlags, ReceptionSchemeEnum},
+        lineup::SentOff,
         r#match::MatchEntry,
+        player::PlayerEntry,
         set::SetEntry,
         set_uses::{SetTypeCounts, SetTypeUses},
         snapshot::{AttackZones, EventEntry, Snapshot},
@@ -38,6 +40,53 @@ pub enum ScoutingStep {
     Player,
     Eval,
     Replacement,
+}
+
+/// Who a sanction is given to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sanctioned {
+    /// not told: the team
+    Team,
+    Player(Uuid),
+    Staff,
+}
+
+/// What sending a player off takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendOffKind {
+    /// on the bench: nothing else
+    Nothing,
+    /// a regular substitution
+    Substitution,
+    /// no regular one is possible: the exceptional substitution
+    Exceptional,
+    /// the libero: the second one takes over
+    SecondLibero,
+    /// the only libero: another can be designated
+    NewLibero,
+    /// nobody can come in: the team is incomplete
+    Incomplete,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SendOff {
+    pub kind: SendOffKind,
+    /// who can come in, by number
+    pub choices: Vec<SanctionPlayer>,
+    /// for an incomplete team: the final score of the set, winner first
+    pub set_ends: Option<(u8, u8)>,
+}
+
+/// A player a sanction can be given to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SanctionPlayer {
+    /// the card that sent them off, this set or earlier for the match
+    pub sent_off: Option<CardEnum>,
+    pub id: Uuid,
+    pub name: String,
+    pub number: u8,
+    /// on court, or out of it for the libero; otherwise on the bench
+    pub on_court: bool,
 }
 
 /// A player to choose: on court for the event, or a replacement.
@@ -133,6 +182,8 @@ struct Theirs {
     /// the touches of both sides, in order
     touches: Vec<(Side, EventEntry)>,
     snapshot: Snapshot,
+    /// the players out for the match since an earlier set
+    barred: Vec<SentOff>,
     /// the statistics of B in the sets before this one
     earlier_stats: Stats,
     /// where B's attackers started from last in the sets before this one
@@ -156,6 +207,8 @@ pub struct ScoutingSession {
     /// the side the scout is choosing for: the one the ball is on, unless
     /// the scout swapped it (`swap_side`)
     side: Side,
+    /// the players out for the match since an earlier set
+    barred: Vec<SentOff>,
     /// the statistics of the sets before this one
     earlier_stats: Stats,
     /// where the attackers started from last in the sets before this one
@@ -215,7 +268,7 @@ impl ScoutingSession {
         set_writer: Arc<dyn SetWriter + Send + Sync>,
         now: UtcNow,
     ) -> Self {
-        let (earlier_stats, earlier_zones) = of_earlier_sets(
+        let (earlier_stats, earlier_zones, barred) = of_earlier_sets(
             current_match
                 .sets
                 .iter()
@@ -238,6 +291,7 @@ impl ScoutingSession {
             side: Side::A,
             earlier_stats,
             earlier_zones,
+            barred,
             set_type_uses,
             step: ScoutingStep::Event,
             event: None,
@@ -280,6 +334,7 @@ impl ScoutingSession {
             snapshot: snapshot_b,
             earlier_stats: Stats::new(),
             earlier_zones: AttackZones::default(),
+            barred: vec![],
             earlier: vec![],
             inverted_p1,
         });
@@ -297,10 +352,12 @@ impl ScoutingSession {
             .filter(|s| s.set_number < self.set.set_number)
             .cloned()
             .collect();
-        let (earlier_stats, earlier_zones) = of_earlier_sets(before.iter(), max_substitutions);
+        let (earlier_stats, earlier_zones, barred) =
+            of_earlier_sets(before.iter(), max_substitutions);
         let theirs = self.theirs.map(|theirs| Theirs {
             earlier_stats,
             earlier_zones,
+            barred,
             set_type_uses: SetTypeUses::of_sets(before.iter(), theirs.team.gender),
             inverted_p1: match theirs.touches.iter().any(|(side, _)| *side == Side::B) {
                 true => theirs.inverted_p1,
@@ -750,6 +807,8 @@ impl ScoutingSession {
             .get_available_options()
             .iter()
             .copied()
+            // the sanctions have their own panel (see `give_sanction`)
+            .filter(|event| event.sanction().is_none())
             .filter(|event| self.theirs.is_none() || self.admits(side, *event, None))
             .collect()
     }
@@ -886,6 +945,214 @@ impl ScoutingSession {
         }
     }
 
+    /// The sanction of `side` as it is saved: scouting both sides each
+    /// team's own, scouting one the opponent's told as theirs.
+    fn sanction_event(&self, side: Side, card: CardEnum) -> (Side, EventTypeEnum) {
+        use EventTypeEnum::{DQ, EX, ODQ, OEX, ORC, OYC, RC, YC};
+        let (ours, theirs) = match card {
+            CardEnum::Yellow => (YC, OYC),
+            CardEnum::Red => (RC, ORC),
+            CardEnum::Expulsion => (EX, OEX),
+            CardEnum::Disqualification => (DQ, ODQ),
+        };
+        match (&self.theirs, side) {
+            (Some(_), side) => (side, ours),
+            (None, Side::A) => (Side::A, ours),
+            (None, Side::B) => (Side::A, theirs),
+        }
+    }
+
+    /// Whether `side` can get the card now: at a dead ball, with no choice
+    /// of an event halfway.
+    pub fn can_sanction(&self, side: Side, card: CardEnum) -> bool {
+        let open = matches!(
+            (self.step, self.event, self.player),
+            (ScoutingStep::Event, None, None)
+        ) || self.serve_pending();
+        let (side, event) = self.sanction_event(side, card);
+        open && self.snapshot_of(side).is_some_and(|snapshot| {
+            snapshot.get_available_options().contains(&event) && self.admits(side, event, None)
+        })
+    }
+
+    /// The players of `side` of the match a sanction can be given to, on
+    /// court first, by number: none for the opponent of one side scouted.
+    pub fn sanction_players(&self, side: Side) -> Vec<SanctionPlayer> {
+        let (Some(team), Some(snapshot)) = (self.team_of(side), self.snapshot_of(side)) else {
+            return vec![];
+        };
+        let mut players: Vec<SanctionPlayer> = team
+            .players
+            .iter()
+            .filter(|player| !player.deleted)
+            .map(|player| SanctionPlayer {
+                id: player.id,
+                name: player.name.clone(),
+                number: player.number,
+                on_court: snapshot.current_lineup.is_in_the_game(&player.id)
+                    || snapshot.current_lineup.is_acting_libero(&player.id),
+                sent_off: snapshot
+                    .current_lineup
+                    .get_sent_off()
+                    .iter()
+                    .chain(self.barred_of(side))
+                    .find(|s| s.player == player.id)
+                    .map(|s| s.card),
+            })
+            .collect();
+        players.sort_by_key(|p| (!p.on_court, p.number));
+        players
+    }
+
+    /// The players of `side` out for the match since an earlier set.
+    fn barred_of(&self, side: Side) -> &[SentOff] {
+        match (side, &self.theirs) {
+            (Side::A, _) => &self.barred,
+            (Side::B, Some(theirs)) => &theirs.barred,
+            (Side::B, None) => &[],
+        }
+    }
+
+    /// What expelling or disqualifying the player of `side` takes: who
+    /// replaces them, and how.
+    pub fn send_off(&self, side: Side, player: Uuid) -> SendOff {
+        let nothing = SendOff {
+            kind: SendOffKind::Nothing,
+            choices: vec![],
+            set_ends: None,
+        };
+        let (Some(team), Some(snapshot)) = (self.team_of(side), self.snapshot_of(side)) else {
+            return nothing;
+        };
+        let lineup = &snapshot.current_lineup;
+        let barred = self.barred_of(side);
+        let mut candidates: Vec<&PlayerEntry> = lineup
+            .send_off_candidates(team)
+            .into_iter()
+            .filter(|p| p.id != player && !barred.iter().any(|s| s.player == p.id))
+            .collect();
+        candidates.sort_by_key(|p| p.number);
+        let shown = |players: Vec<&PlayerEntry>| {
+            players
+                .into_iter()
+                .map(|p| SanctionPlayer {
+                    id: p.id,
+                    name: p.name.clone(),
+                    number: p.number,
+                    on_court: false,
+                    sent_off: None,
+                })
+                .collect()
+        };
+        if lineup.is_acting_libero(&player) {
+            return match lineup.get_fallback_libero() {
+                Some(second) => SendOff {
+                    kind: SendOffKind::SecondLibero,
+                    choices: shown(team.players.iter().filter(|p| p.id == second).collect()),
+                    set_ends: None,
+                },
+                None => SendOff {
+                    kind: SendOffKind::NewLibero,
+                    choices: shown(candidates),
+                    set_ends: None,
+                },
+            };
+        }
+        if !lineup.is_in_the_game(&player) {
+            return nothing;
+        }
+        let legal: Vec<&PlayerEntry> = candidates
+            .iter()
+            .copied()
+            .filter(|p| lineup.is_legal_substitution(&player, &p.id))
+            .collect();
+        let (kind, choices) = match (legal.is_empty(), candidates.is_empty()) {
+            (false, _) => (SendOffKind::Substitution, legal),
+            (true, false) => (SendOffKind::Exceptional, candidates),
+            (true, true) => (SendOffKind::Incomplete, vec![]),
+        };
+        SendOff {
+            kind,
+            choices: shown(choices),
+            set_ends: (kind == SendOffKind::Incomplete)
+                .then(|| snapshot.score_if_incomplete(TeamSideEnum::Us)),
+        }
+    }
+
+    /// Gives `side` the card: saved as an event, a red one giving the point,
+    /// an expulsion or a disqualification with who comes in (see
+    /// `send_off`).
+    pub async fn give_sanction(
+        &mut self,
+        side: Side,
+        card: CardEnum,
+        to: Sanctioned,
+        replacement: Option<Uuid>,
+    ) -> Result<Progress, ScoutingError> {
+        let (saved_side, event_type) = self.sanction_event(side, card);
+        let sent_off = matches!(card, CardEnum::Expulsion | CardEnum::Disqualification);
+        // who is sent off is told, where the team has players
+        if sent_off && to == Sanctioned::Team && !self.sanction_players(side).is_empty() {
+            return Err(ScoutingError::NoPlayerSelected);
+        }
+        let takes = match to {
+            Sanctioned::Player(id) if sent_off => Some(self.send_off(side, id)),
+            Sanctioned::Player(_) | Sanctioned::Team | Sanctioned::Staff => None,
+        };
+        let offered = |id: Uuid| {
+            takes
+                .as_ref()
+                .is_some_and(|t| t.choices.iter().any(|p| p.id == id))
+        };
+        let fits = match (takes.as_ref().map(|t| t.kind), replacement) {
+            (Some(SendOffKind::Substitution | SendOffKind::Exceptional), Some(id)) => offered(id),
+            (Some(SendOffKind::NewLibero), Some(id)) => offered(id),
+            (
+                Some(SendOffKind::Nothing | SendOffKind::NewLibero | SendOffKind::SecondLibero)
+                | None,
+                None,
+            ) => true,
+            (Some(SendOffKind::Incomplete), None) => true,
+            _ => false,
+        };
+        if !fits {
+            return Err(ScoutingError::InvalidPlayerSelection);
+        }
+        let known = match to {
+            Sanctioned::Player(id) => self.sanction_players(side).iter().any(|p| p.id == id),
+            Sanctioned::Team | Sanctioned::Staff => true,
+        };
+        if !self.can_sanction(side, card) || !known {
+            return Err(ScoutingError::EventNotAvailable(event_type));
+        }
+        let technique = match (to, takes.map(|t| t.kind)) {
+            (Sanctioned::Staff, _) => Some(TechniqueEnum::Staff),
+            (_, Some(SendOffKind::Incomplete)) => Some(TechniqueEnum::Incomplete),
+            _ => None,
+        };
+        let before = self.side;
+        self.side = saved_side;
+        let saved = self
+            .save(EventEntry {
+                timestamp: (self.now)(),
+                event_type,
+                eval: None,
+                player: match to {
+                    Sanctioned::Player(id) => Some(id),
+                    Sanctioned::Team | Sanctioned::Staff => None,
+                },
+                target_player: replacement,
+                technique,
+                flags: Default::default(),
+                attack: Default::default(),
+            })
+            .await;
+        if saved.is_err() {
+            self.side = before;
+        }
+        saved
+    }
+
     /// The players to choose for the event: the ones on court who can play
     /// it, or the ones who can be replaced (the one out for the libero
     /// too).
@@ -982,6 +1249,7 @@ impl ScoutingSession {
                 .current_lineup
                 .get_available_replacements(self.team(), replaced)
                 .into_iter()
+                .filter(|(_, p)| !self.barred_of(self.side).iter().any(|s| s.player == p.id))
                 .map(|(index, player)| PlayerChoice {
                     index,
                     id: player.id,
@@ -1059,7 +1327,7 @@ impl ScoutingSession {
             .iter()
             .filter_map(|t| match t {
                 TechniqueEnum::Set(set) => Some(*set),
-                TechniqueEnum::Serve(_) => None,
+                TechniqueEnum::Serve(_) | TechniqueEnum::Staff | TechniqueEnum::Incomplete => None,
             })
             .collect();
         if sets.is_empty() {
@@ -1530,6 +1798,8 @@ impl ScoutingSession {
             // our freeball, also one naming its player (scouted before it
             // became a team event), is chosen again with the others
             (_, FB, _) => self.start_next(),
+            // a card is given again from its panel, nothing is half chosen
+            (_, card, _) if card.sanction().is_some() => self.start_next(),
             (_, _, Some(player)) => {
                 self.event = Some(removed.event_type);
                 self.player = Some(player);
@@ -1726,7 +1996,7 @@ impl ScoutingSession {
 /// fault, a point without a cause.
 fn is_neutral(event: EventTypeEnum) -> bool {
     use EventTypeEnum::*;
-    matches!(event, R | CL | LR | LF | CS | F | PW | PL)
+    matches!(event, R | CL | LR | LF | CS | F | PW | PL) || event.sanction().is_some()
 }
 
 /// The inverted P1 of the last event of the match, in this set or in the
@@ -1735,23 +2005,43 @@ fn last_inverted_p1(current_match: &MatchEntry, set: &SetEntry) -> bool {
     earlier_inverted_p1(&current_match.sets, set)
 }
 
-/// The same from the sets `sets`, those before `set` counting.
+/// The match as the next set starts it: who can't come back (see
+/// `SentOff::for_the_match`) as not active in the team.
+pub fn without_barred(mut current_match: MatchEntry) -> MatchEntry {
+    let (_, _, barred) =
+        of_earlier_sets(current_match.sets.iter(), current_match.max_substitutions);
+    current_match
+        .team
+        .players
+        .iter_mut()
+        .filter(|player| barred.iter().any(|s| s.player == player.id))
+        .for_each(|player| player.deleted = true);
+    current_match
+}
+
 /// The statistics of the sets, and where their attackers started from
 /// last, the later sets over the earlier ones.
 fn of_earlier_sets<'a>(
     sets: impl Iterator<Item = &'a SetEntry>,
     max_substitutions: u8,
-) -> (Stats, AttackZones) {
+) -> (Stats, AttackZones, Vec<SentOff>) {
     let mut sets: Vec<&SetEntry> = sets.collect();
     sets.sort_by_key(|s| s.set_number);
     sets.into_iter()
         .filter_map(|s| s.compute_snapshot(max_substitutions).ok())
         .fold(
-            (Stats::new(), AttackZones::default()),
-            |(mut stats, mut zones), s| {
+            (Stats::new(), AttackZones::default(), vec![]),
+            |(mut stats, mut zones, mut barred), s| {
+                barred.extend(
+                    s.current_lineup
+                        .get_sent_off()
+                        .iter()
+                        .filter(|s| s.for_the_match)
+                        .cloned(),
+                );
                 stats.merge(&s.stats);
                 zones.merge(&s.attack_zones);
-                (stats, zones)
+                (stats, zones, barred)
             },
         )
 }

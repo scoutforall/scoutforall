@@ -82,7 +82,7 @@ impl Draft {
             .get_available_options()
             .iter()
             .copied()
-            .filter(|t| !t.changes_lineup())
+            .filter(|t| t.correctable())
             .filter(|t| t.asks_player() == event.event_type.asks_player())
             .filter(|t| match event.player {
                 Some(p) => self.before.can_play(*t, &p),
@@ -264,9 +264,9 @@ impl EventEdit {
         max_substitutions: u8,
     ) -> Result<Self, EventEditError> {
         let event = set.events.get(index).ok_or(EventEditError::Unreadable)?;
-        match event.event_type.changes_lineup() {
-            true => Err(EventEditError::NotEditable),
-            false => set
+        match event.event_type.correctable() {
+            false => Err(EventEditError::NotEditable),
+            true => set
                 .snapshot_before(index, max_substitutions)
                 .map(|before| EventEdit {
                     set: set.clone(),

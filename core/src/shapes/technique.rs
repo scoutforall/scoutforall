@@ -3,7 +3,7 @@ use crate::{
     localization::Labels,
     shapes::{
         attack::AttackZoneEnum,
-        enums::{EvalEnum, EventTypeEnum, RoleEnum, WithDesc},
+        enums::{CardEnum, EvalEnum, EventTypeEnum, RoleEnum, WithDesc},
         snapshot::EventEntry,
     },
 };
@@ -64,7 +64,18 @@ pub enum ServeTypeEnum {
 pub enum TechniqueEnum {
     Set(SetTypeEnum),
     Serve(ServeTypeEnum),
+    /// A sanction given to the staff (coach, assistant, manager), not to a
+    /// player.
+    Staff,
+    /// An expulsion or a disqualification leaving nobody to come in: the
+    /// team is incomplete and the set goes to the other one (rule 6.4.3).
+    Incomplete,
 }
+
+/// The code of `TechniqueEnum::Staff`, as saved.
+const STAFF: &str = "STAFF";
+/// The code of `TechniqueEnum::Incomplete`, as saved.
+const INCOMPLETE: &str = "INCOMPLETE";
 
 impl SetTypeEnum {
     /// In the order of the codes; the ones added last, last: the bit of a
@@ -364,6 +375,10 @@ impl TechniqueEnum {
         match event_type {
             EventTypeEnum::A => SetTypeEnum::from_str(code).map(TechniqueEnum::Set),
             EventTypeEnum::S => ServeTypeEnum::from_str(code).map(TechniqueEnum::Serve),
+            e if e.sanction().is_some() && code == STAFF => Ok(TechniqueEnum::Staff),
+            e if code == INCOMPLETE && TechniqueEnum::Incomplete.fits(e) => {
+                Ok(TechniqueEnum::Incomplete)
+            }
             _ => Err(AppError::IO(IOError::Msg(format!(
                 "unexpected technique {} for event {}",
                 code, event_type
@@ -377,7 +392,12 @@ impl TechniqueEnum {
         matches!(
             (self, event_type),
             (TechniqueEnum::Set(_), EventTypeEnum::A) | (TechniqueEnum::Serve(_), EventTypeEnum::S)
-        )
+        ) || (*self == TechniqueEnum::Staff && event_type.sanction().is_some())
+            || (*self == TechniqueEnum::Incomplete
+                && matches!(
+                    event_type.sanction(),
+                    Some((CardEnum::Expulsion | CardEnum::Disqualification, _))
+                ))
     }
 
     /// e.g. "A (high)" or "F (float)"
@@ -385,6 +405,8 @@ impl TechniqueEnum {
         match self {
             TechniqueEnum::Set(set) => set.with_desc(labels).1,
             TechniqueEnum::Serve(serve) => serve.with_desc(labels).1,
+            TechniqueEnum::Staff => labels.staff.to_string(),
+            TechniqueEnum::Incomplete => labels.incomplete_team.to_string(),
         }
     }
 }
@@ -394,6 +416,8 @@ impl fmt::Display for TechniqueEnum {
         match self {
             TechniqueEnum::Set(set) => write!(f, "{}", set),
             TechniqueEnum::Serve(serve) => write!(f, "{}", serve),
+            TechniqueEnum::Staff => write!(f, "{}", STAFF),
+            TechniqueEnum::Incomplete => write!(f, "{}", INCOMPLETE),
         }
     }
 }

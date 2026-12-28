@@ -40,6 +40,8 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0011_video_file_identity.sql"),
     // v12: TODO/023, the start zone, the call and the hit of an attack
     include_str!("migrations/0012_attack_details.sql"),
+    // v13: the sanctions (rule 21)
+    include_str!("migrations/0013_sanctions.sql"),
 ];
 
 /// The version of the schema this app writes.

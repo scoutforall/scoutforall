@@ -15,7 +15,7 @@ use crate::{
     },
     rally::{Incoherence, answer_evals, answers, ball_after, replay},
     shapes::{
-        enums::{EvalEnum, EventTypeEnum},
+        enums::{EvalEnum, EventTypeEnum, TeamSideEnum},
         set::SetEntry,
         snapshot::EventEntry,
     },
@@ -37,7 +37,10 @@ fn told(entry: &EventEntry) -> bool {
     matches!(
         entry.event_type,
         EventTypeEnum::OS | EventTypeEnum::OE | EventTypeEnum::OF
-    )
+    ) || entry
+        .event_type
+        .sanction()
+        .is_some_and(|(_, team)| team == TeamSideEnum::Them)
 }
 
 /// An event of a side with where it comes from in the file.
@@ -289,7 +292,7 @@ fn points(events: Vec<Lined>) -> Vec<Lined> {
                         (EventTypeEnum::S, false) => true,
                         _ => rally.open,
                     };
-                    rally.ball = match entry.event_type.changes_lineup() {
+                    rally.ball = match entry.event_type.outside_the_rally() {
                         true => rally.ball,
                         false => ball_after(side, &entry),
                     };

@@ -77,7 +77,10 @@ use scout4all_core::{
         team_writer::TeamWriter,
         training_totals::TrainingTotals,
     },
-    scouting::{ChoiceOrder, PlayerChoice, Progress, ScoutingError, ScoutingSession, ScoutingStep},
+    scouting::{
+        self, ChoiceOrder, PlayerChoice, Progress, Sanctioned, ScoutingError, ScoutingSession,
+        ScoutingStep, SendOffKind,
+    },
     season::{self, SeasonError, SeasonMember},
     server_addons::{
         self, NoopServerAddonsProvider, Scout4AllServerAddonsProvider, ServerAddonsProvider,
@@ -95,8 +98,8 @@ use scout4all_core::{
             TargetKind,
         },
         enums::{
-            EvalEnum, EventTypeEnum, FriendlyName, GenderEnum, LanguageEnum, PhaseEnum, RoleEnum,
-            TeamClassificationEnum, TeamSideEnum, ZoneEnum,
+            CardEnum, EvalEnum, EventTypeEnum, FriendlyName, GenderEnum, LanguageEnum, PhaseEnum,
+            RoleEnum, TeamClassificationEnum, TeamSideEnum, ZoneEnum,
         },
         flags::{BlockersEnum, ReceptionSchemeEnum},
         r#match::{MatchEntry, MatchSummary, PlayedMatch},
@@ -232,6 +235,14 @@ pub enum EventTypeEnum {
     CS,
     PW,
     PL,
+    YC,
+    RC,
+    EX,
+    DQ,
+    OYC,
+    ORC,
+    OEX,
+    ODQ,
 }
 
 #[uniffi::remote(Enum)]
@@ -297,6 +308,76 @@ pub enum CourtZoneEnum {
 pub enum TechniqueEnum {
     Set(SetTypeEnum),
     Serve(ServeTypeEnum),
+    Staff,
+    Incomplete,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CardEnum {
+    Yellow,
+    Red,
+    Expulsion,
+    Disqualification,
+}
+
+/// Who a sanction is given to.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SanctionedTo {
+    /// not told: the team
+    Team,
+    Player {
+        id: String,
+    },
+    Staff,
+}
+
+/// A player a sanction can be given to.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SanctionPlayerRow {
+    pub id: String,
+    pub name: String,
+    pub number: u8,
+    pub on_court: bool,
+    /// the card that sent them off: they can't play
+    pub sent_off: Option<CardEnum>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SendOffKind {
+    Nothing,
+    Substitution,
+    Exceptional,
+    SecondLibero,
+    NewLibero,
+    Incomplete,
+}
+
+/// What expelling or disqualifying a player takes: who replaces them.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SendOffRow {
+    pub kind: SendOffKind,
+    /// who can come in; for the second libero, them
+    pub players: Vec<SanctionPlayerRow>,
+    /// for an incomplete team: how the set ends
+    pub set_ends: Option<SetEndsRow>,
+}
+
+/// The final score of a set an incomplete team loses.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct SetEndsRow {
+    pub winner: u8,
+    pub loser: u8,
+}
+
+/// A team in the sanction panel: the cards it can get now (none but at a
+/// dead ball) and its players, on court first.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SanctionTeam {
+    pub side_b: bool,
+    pub name: String,
+    pub cards: Vec<CardEnum>,
+    /// none for the opponent of one side scouted
+    pub players: Vec<SanctionPlayerRow>,
 }
 
 #[uniffi::remote(Enum)]
@@ -2563,6 +2644,78 @@ impl Scouting {
         self.scouted(self.runtime.block_on(session.choose_event_of(side, event)))
     }
 
+    /// Both teams, with the cards each can get now: A first.
+    pub fn sanction_teams(&self) -> Vec<SanctionTeam> {
+        let session = self.session();
+        let current_match = session.current_match();
+        [
+            (ScoutSide::A, current_match.team.name.clone()),
+            (ScoutSide::B, current_match.opponent.clone()),
+        ]
+        .into_iter()
+        .map(|(side, name)| SanctionTeam {
+            side_b: side == ScoutSide::B,
+            name,
+            cards: [
+                CardEnum::Yellow,
+                CardEnum::Red,
+                CardEnum::Expulsion,
+                CardEnum::Disqualification,
+            ]
+            .into_iter()
+            .filter(|card| session.can_sanction(side, *card))
+            .collect(),
+            players: session
+                .sanction_players(side)
+                .into_iter()
+                .map(sanction_player_row)
+                .collect(),
+        })
+        .collect()
+    }
+
+    /// What sending the player off takes.
+    pub fn send_off(&self, side_b: bool, player: String) -> Result<SendOffRow, MobileError> {
+        let side = match side_b {
+            true => ScoutSide::B,
+            false => ScoutSide::A,
+        };
+        let takes = self.session().send_off(side, parse_id(&player)?);
+        Ok(SendOffRow {
+            kind: takes.kind,
+            players: takes.choices.into_iter().map(sanction_player_row).collect(),
+            set_ends: takes
+                .set_ends
+                .map(|(winner, loser)| SetEndsRow { winner, loser }),
+        })
+    }
+
+    /// Gives a team a card: saved as an event, a red one giving the point,
+    /// an expulsion or a disqualification with who comes in.
+    pub fn give_sanction(
+        &self,
+        side_b: bool,
+        card: CardEnum,
+        to: SanctionedTo,
+        replacement: Option<String>,
+    ) -> Result<Progress, MobileError> {
+        let side = match side_b {
+            true => ScoutSide::B,
+            false => ScoutSide::A,
+        };
+        let to = match to {
+            SanctionedTo::Team => Sanctioned::Team,
+            SanctionedTo::Player { id } => Sanctioned::Player(parse_id(&id)?),
+            SanctionedTo::Staff => Sanctioned::Staff,
+        };
+        let replacement = replacement.as_deref().map(parse_id).transpose()?;
+        let mut session = self.session();
+        self.scouted(
+            self.runtime
+                .block_on(session.give_sanction(side, card, to, replacement)),
+        )
+    }
+
     /// Swaps the side the choices are for (F5): true when it is B's now.
     pub fn swap_side(&self) -> Result<bool, MobileError> {
         let mut session = self.session();
@@ -3464,10 +3617,21 @@ fn technique_choice(t: TechniqueEnum, chosen: bool, labels: &Labels) -> Techniqu
         short_name: match t {
             TechniqueEnum::Set(set) => set.friendly_name(labels),
             TechniqueEnum::Serve(serve) => Some(serve.friendly_name(labels)),
+            TechniqueEnum::Staff | TechniqueEnum::Incomplete => None,
         }
         .map(str::to_string),
         name: t.description(labels),
         chosen,
+    }
+}
+
+fn sanction_player_row(p: scouting::SanctionPlayer) -> SanctionPlayerRow {
+    SanctionPlayerRow {
+        id: p.id.to_string(),
+        name: p.name,
+        number: p.number,
+        on_court: p.on_court,
+        sent_off: p.sent_off,
     }
 }
 
@@ -3481,7 +3645,11 @@ fn scouted_event(team: &TeamEntry, e: &EventEntry, labels: &Labels) -> ScoutedEv
             .map(|p| scouting_player(p, labels)),
         eval: e.eval.map(|v| v.friendly_name(e.event_type, labels)),
         symbol: e.eval.map(|v| v.to_string()),
-        technique: e.technique.map(|t| t.to_string()),
+        technique: e.technique.map(|t| match t {
+            TechniqueEnum::Staff => labels.staff.to_string(),
+            TechniqueEnum::Incomplete => labels.incomplete_team.to_string(),
+            t => t.to_string(),
+        }),
         target: e.flags.target().map(|t| t.described()),
         blockers: e.flags.blockers().map(|b| b.name(labels).to_string()),
         serve_start: e.flags.serve_start().map(|z| z.to_string()),
@@ -5187,7 +5355,7 @@ impl Scout4All {
         team_id: String,
         match_id: String,
     ) -> Result<Arc<SetStart>, MobileError> {
-        let m = self.read_match(&team_id, &match_id)?;
+        let m = scouting::without_barred(self.read_match(&team_id, &match_id)?);
         match next_set(&m.get_status()?, &m.team) {
             NextSet::Start(form) => Ok(Arc::new(SetStart {
                 team: m.team,
@@ -5216,7 +5384,11 @@ impl Scout4All {
         match both {
             false => Ok(None),
             true => {
-                let m = self.read_match_of(&team_id, &match_id, MatchSide::B)?;
+                let m = scouting::without_barred(self.read_match_of(
+                    &team_id,
+                    &match_id,
+                    MatchSide::B,
+                )?);
                 match next_set(&m.get_status()?, &m.team) {
                     NextSet::Start(form) => Ok(Some(Arc::new(SetStart {
                         team: m.team,
@@ -7206,7 +7378,7 @@ fn set_event_rows(
             event: scouted_event(&m.team, e, labels),
             score_us,
             score_them,
-            editable: !e.event_type.changes_lineup(),
+            editable: e.event_type.correctable(),
         })
         .collect())
 }
@@ -7245,7 +7417,7 @@ fn touch_rows(
                 },
                 score_us: a.score_us,
                 score_them: a.score_them,
-                editable: !e.event_type.changes_lineup(),
+                editable: e.event_type.correctable(),
             })
         })
         .collect()
@@ -10664,6 +10836,55 @@ pub(crate) mod tests {
             vec![Some(1), Some(7)]
         );
         assert!(lineup.complete);
+    }
+
+    /// A player disqualified with nobody on the bench: the set is lost, as
+    /// read again and in another archive, and the player isn't among the
+    /// ones of the next set.
+    #[test]
+    fn a_set_lost_by_an_incomplete_team_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "en");
+        let (team, m) = match_with_a_set(&app);
+        let scouting = started_set(&app, &team, &m);
+        let out = scouting.sanction_teams()[0]
+            .players
+            .iter()
+            .find(|p| p.number == 3)
+            .unwrap()
+            .id
+            .clone();
+        let takes = scouting.send_off(false, out.clone()).unwrap();
+        assert_eq!(takes.kind, SendOffKind::Incomplete);
+        let given = scouting.give_sanction(
+            false,
+            CardEnum::Disqualification,
+            SanctionedTo::Player { id: out.clone() },
+            None,
+        );
+        assert_eq!(given.unwrap(), Progress::SetOver);
+        let sets = |app: &Scout4All| {
+            let m = app.read_match(&team, &m).unwrap();
+            let status = m.get_status().unwrap();
+            (status.us_wins, status.them_wins)
+        };
+        assert_eq!(sets(&app), (0, 1));
+        let start = app.set_start(team.clone(), m.clone()).unwrap();
+        assert_eq!(start.lineup().positions[2], None);
+        assert!(start.position_choices(3).iter().all(|p| p.id != out));
+        // still in the team
+        let players = app.team(team.clone()).unwrap().players;
+        assert!(players.iter().any(|p| p.id == out));
+        assert!(!app.match_pdf(team.clone(), m.clone()).unwrap().is_empty());
+        let zip = app.export_match(team.clone(), m.clone()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let other = Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "en".into());
+        let other = other.unwrap();
+        other
+            .import_team(app.export_team(team.clone()).unwrap().bytes, None)
+            .unwrap();
+        other.import_match(zip.bytes, team.clone()).unwrap();
+        assert_eq!(sets(&other), (0, 1));
     }
 
     /// The matches in the calendar: to play without sets, in progress with

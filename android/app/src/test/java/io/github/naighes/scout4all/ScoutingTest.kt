@@ -14,7 +14,10 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import io.github.naighes.scout4all.core.EvalEnum
+import io.github.naighes.scout4all.core.RoleEnum
+import io.github.naighes.scout4all.core.PlayerForm
 import io.github.naighes.scout4all.core.EventTypeEnum
 import io.github.naighes.scout4all.core.Scouting
 import io.github.naighes.scout4all.core.ScoutingState
@@ -63,6 +66,61 @@ class ScoutingTest {
         show()
         // not even for TalkBack
         assertEquals(1, rule.onAllNodes(hasText("#") and hasClickAction()).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aRedCardGivesTheOpponentThePoint() {
+        show()
+        rule.onNode(hasContentDescription(string(R.string.lineup)) and hasClickAction()).performClick()
+        touch(string(R.string.sanction))
+        rule.waitForText(string(R.string.sanction_who))
+        rule.onNode(hasText(string(R.string.red_card), ignoreCase = true) and hasClickAction()).performClick()
+        rule.onNode(hasText(string(R.string.staff)) and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText(string(R.string.sanction_give)) and hasClickAction()).performClick()
+        rule.waitFor { score(saved()) == 0 to 1 }
+    }
+
+    @Test
+    fun anExpelledPlayerIsReplaced() {
+        // a team with somebody on the bench
+        val team = saveNationalTeam()
+        core { it.savePlayer(team, null, PlayerForm("Stella Nervini", RoleEnum.OUTSIDE_HITTER, "16")) }
+        val match = startFirstSet(team)
+        rule.setContent { Scout4AllTheme { ScoutingScreen(team, match, onBack = {}) } }
+        rule.waitForText("Cortona", substring = true)
+        val saved = { core { it.scouting(team, match) }.state() }
+        val scouting = core { it.scouting(team, match) }
+        val expelled = scouting.sanctionTeams()[0].players.first { it.onCourt && it.number.toInt() != 6 }
+        val comesIn = scouting.sendOff(false, expelled.id).players.first()
+        rule.onNode(hasContentDescription(string(R.string.lineup)) and hasClickAction()).performClick()
+        touch(string(R.string.sanction))
+        rule.waitForText(string(R.string.sanction_who))
+        rule.onNode(hasText(string(R.string.expulsion)) and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText("${expelled.number} ${expelled.name}") and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText(string(R.string.sanction_next)) and hasClickAction()).performClick()
+        rule.waitForText(string(R.string.sanction_substitution))
+        rule.onNode(hasText("${comesIn.number} ${comesIn.name}") and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText(string(R.string.sanction_give)) and hasClickAction()).performClick()
+        rule.waitFor { saved().events.size == 1 }
+        assertEquals(0 to 0, score(saved()))
+    }
+
+    @Test
+    fun aTeamWithNobodyToComeInLosesTheSet() {
+        // nobody on the bench
+        show()
+        val scouting = core { it.scouting(team, match) }
+        val expelled = scouting.sanctionTeams()[0].players.first { it.onCourt && it.number.toInt() != 6 }
+        rule.onNode(hasContentDescription(string(R.string.lineup)) and hasClickAction()).performClick()
+        touch(string(R.string.sanction))
+        rule.waitForText(string(R.string.sanction_who))
+        rule.onNode(hasText(string(R.string.expulsion)) and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText("${expelled.number} ${expelled.name}") and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText(string(R.string.sanction_next)) and hasClickAction()).performClick()
+        rule.waitForText("25-0", substring = true)
+        rule.onNode(hasText(string(R.string.sanction_close_set)) and hasClickAction()).performClick()
+        rule.waitForText(string(R.string.set_lost, 1))
+        rule.waitForText(string(R.string.score_to, 0, 25), substring = true)
     }
 
     @Test

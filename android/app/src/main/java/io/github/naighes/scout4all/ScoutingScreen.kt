@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -143,6 +144,11 @@ import io.github.naighes.scout4all.core.BlockersChoice
 import io.github.naighes.scout4all.core.BlockersEnum
 import io.github.naighes.scout4all.core.CourtCellChoice
 import io.github.naighes.scout4all.core.TechniqueEnum
+import io.github.naighes.scout4all.core.CardEnum
+import io.github.naighes.scout4all.core.SanctionTeam
+import io.github.naighes.scout4all.core.SanctionedTo
+import io.github.naighes.scout4all.core.SendOffKind
+import io.github.naighes.scout4all.core.SendOffRow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -183,6 +189,9 @@ data class ScoutingView(
     /** for our serve, the zones of our end line it starts from, 5 7 6 9 1
      * from the left: the one remembered for the server chosen */
     val starts: List<ServeStartChoice> = emptyList(),
+    /** both teams with the cards they can get now: none with the ball in
+     * play */
+    val sanctions: List<SanctionTeam> = emptyList(),
 )
 
 sealed interface ScoutingUi {
@@ -307,6 +316,15 @@ class ScoutingViewModel(
         it.nextReception()
         Progress.CHOOSING
     }
+
+    /** A card to a team, saved as an event: a red one gives the point. */
+    fun sanction(team: SanctionTeam, card: CardEnum, to: SanctionedTo, replacement: String?) = choose("sanction $card") {
+        it.giveSanction(team.sideB, card, to, replacement)
+    }
+
+    /** What sending the player off takes: nothing before the set is read. */
+    fun sendOff(team: SanctionTeam, player: String): SendOffRow =
+        scouting?.sendOff(team.sideB, player) ?: SendOffRow(SendOffKind.NOTHING, emptyList(), null)
 
     fun undo() = choose("undo") {
         it.undo()
@@ -438,6 +456,7 @@ class ScoutingViewModel(
         val others = s.otherEvents()
         return ScoutingView(
             state = state,
+            sanctions = s.sanctionTeams(),
             // the point without a cause has its own row (`NoCausePoints`)
             otherEvents = others.filter { it.value !in noCause },
             // the point of a side is the point without a cause the other
@@ -772,6 +791,7 @@ private fun ScoutingContent(view: ScoutingView, model: ScoutingViewModel, system
                         model,
                         Modifier,
                         teams = teamsOfBoth(view.state),
+                        sanctions = view.sanctions,
                     )
                 }
             }
@@ -1306,25 +1326,46 @@ private fun LineupChanges(
     modifier: Modifier,
     /** both sides: the names of A and B; none for one side */
     teams: Pair<String, String>? = null,
+    /** the last of the choices, when a team can get a card */
+    sanctions: List<SanctionTeam> = emptyList(),
 ) {
     var open by remember { mutableStateOf(false) }
-    val expanded = open && events.isNotEmpty()
+    var sanctioning by remember { mutableStateOf(false) }
+    val sanctionable = sanctions.any { it.cards.isNotEmpty() }
+    val available = events.isNotEmpty() || sanctionable
+    val expanded = open && available
+    if (sanctioning && sanctionable) {
+        SanctionSheet(
+            sanctions,
+            takes = model::sendOff,
+            onGive = { team, card, to, replacement ->
+                sanctioning = false
+                model.sanction(team, card, to, replacement)
+            },
+            onDismiss = { sanctioning = false },
+        )
+    }
     BackHandler(enabled = expanded) { open = false }
     Surface(
-        modifier = modifier.alpha(if (events.isEmpty()) 0.38f else 1f),
-        shape = RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50),
+        modifier = modifier.alpha(if (available) 1f else 0.38f),
+        // a half moon on one row, still round on two
+        shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
     ) {
-        Row(Modifier.height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-            // on a narrow screen the changes scroll, the close button stays
+        Row(Modifier.heightIn(min = 56.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+            // on a narrow screen the changes go on two rows: none out of sight
             AnimatedVisibility(
                 expanded,
                 modifier = Modifier.weight(1f, fill = false),
                 enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
                 exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),
             ) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp)) {
+                FlowRow(
+                    Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     events.forEach { event ->
                         val looks = lineupChanges[event.value]
                         val team = teams?.let { (a, b) -> if (event.sideB) b else a }
@@ -1336,7 +1377,7 @@ private fun LineupChanges(
                                     model.event(event)
                                 }
                                 .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(event.name, team).joinToString(" · ") }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             looks?.let { (icon, _) -> Icon(painterResource(icon), contentDescription = null, Modifier.size(24.dp)) }
@@ -1359,10 +1400,16 @@ private fun LineupChanges(
                             }
                         }
                     }
+                    if (sanctionable) {
+                        SanctionChoice {
+                            open = false
+                            sanctioning = true
+                        }
+                    }
                 }
             }
             Box(
-                Modifier.fillMaxHeight().tutorial("lineup").clickable(enabled = events.isNotEmpty(), role = Role.Button) { open = !open }
+                Modifier.fillMaxHeight().tutorial("lineup").clickable(enabled = available, role = Role.Button) { open = !open }
                     .padding(start = 14.dp, end = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
