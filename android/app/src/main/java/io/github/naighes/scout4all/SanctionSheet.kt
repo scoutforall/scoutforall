@@ -1,6 +1,7 @@
 package io.github.naighes.scout4all
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -43,7 +45,7 @@ import io.github.naighes.scout4all.core.SanctionedTo
 /** The choice of the lineup row that opens the sanctions. */
 @Composable
 fun SanctionChoice(onClick: () -> Unit) = Column(
-    Modifier.clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp),
+    Modifier.clickable(role = Role.Button, onClick = onClick).padding(horizontal = 4.dp, vertical = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
 ) {
     Icon(painterResource(R.drawable.ic_card), contentDescription = null, Modifier.size(24.dp))
@@ -68,8 +70,10 @@ fun SanctionSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
     ) {
+        // the players scroll, the button stays in sight
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(stringResource(R.string.sanction), style = MaterialTheme.typography.titleLarge)
@@ -97,7 +101,9 @@ fun SanctionSheet(
                             if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
                             RoundedCornerShape(12.dp),
                         )
-                        .clickable(role = Role.RadioButton) { card = value }
+                        // the chosen one is bordered: the two backgrounds look alike
+                        .border(2.dp, if (chosen) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
+                        .selectable(selected = chosen, role = Role.RadioButton) { card = value }
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -135,10 +141,11 @@ fun SanctionSheet(
                     }
                 }
             }
+        }
             Button(
                 onClick = { card?.let { onGive(team, it, to) } },
                 enabled = card != null && card in team.cards,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             ) { Text(stringResource(R.string.sanction_give)) }
         }
     }

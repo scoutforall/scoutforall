@@ -74,7 +74,7 @@ class ScoutingTest {
         rule.waitForText(string(R.string.sanction_who))
         rule.onNode(hasText(string(R.string.red_card), ignoreCase = true) and hasClickAction()).performClick()
         rule.onNode(hasText(string(R.string.staff)) and hasClickAction()).performScrollTo().performClick()
-        rule.onNode(hasText(string(R.string.sanction_give)) and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText(string(R.string.sanction_give)) and hasClickAction()).performClick()
         rule.waitFor { score(saved()) == 0 to 1 }
     }
 

@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -1340,19 +1341,24 @@ private fun LineupChanges(
     BackHandler(enabled = expanded) { open = false }
     Surface(
         modifier = modifier.alpha(if (available) 1f else 0.38f),
-        shape = RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50),
+        // a half moon on one row, still round on two
+        shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
     ) {
-        Row(Modifier.height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-            // on a narrow screen the changes scroll, the close button stays
+        Row(Modifier.heightIn(min = 56.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+            // on a narrow screen the changes go on two rows: none out of sight
             AnimatedVisibility(
                 expanded,
                 modifier = Modifier.weight(1f, fill = false),
                 enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
                 exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),
             ) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp)) {
+                FlowRow(
+                    Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     events.forEach { event ->
                         val looks = lineupChanges[event.value]
                         val team = teams?.let { (a, b) -> if (event.sideB) b else a }
@@ -1364,7 +1370,7 @@ private fun LineupChanges(
                                     model.event(event)
                                 }
                                 .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(event.name, team).joinToString(" · ") }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             looks?.let { (icon, _) -> Icon(painterResource(icon), contentDescription = null, Modifier.size(24.dp)) }

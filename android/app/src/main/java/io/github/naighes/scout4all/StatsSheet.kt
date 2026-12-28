@@ -138,6 +138,9 @@ fun StatsHandle(onOpen: () -> Unit, modifier: Modifier = Modifier) = Column(
         stringResource(R.string.stats_swipe),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // never letter by letter when the lineup choices are open
+        maxLines = 1,
+        softWrap = false,
     )
 }
 
