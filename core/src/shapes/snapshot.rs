@@ -414,6 +414,8 @@ impl Snapshot {
 
     fn technique_issue(event: &EventEntry) -> Option<Refusal> {
         match event.technique {
+            // the staff or a player, not both
+            Some(TechniqueEnum::Staff) if event.player.is_some() => Some(Refusal::UnexpectedPlayer),
             Some(technique) if !technique.fits(event.event_type) => {
                 Some(Refusal::TechniqueNotAllowed(technique))
             }

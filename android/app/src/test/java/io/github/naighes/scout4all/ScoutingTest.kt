@@ -14,6 +14,7 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import io.github.naighes.scout4all.core.EvalEnum
 import io.github.naighes.scout4all.core.EventTypeEnum
 import io.github.naighes.scout4all.core.Scouting
@@ -63,6 +64,18 @@ class ScoutingTest {
         show()
         // not even for TalkBack
         assertEquals(1, rule.onAllNodes(hasText("#") and hasClickAction()).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aRedCardGivesTheOpponentThePoint() {
+        show()
+        rule.onNode(hasContentDescription(string(R.string.lineup)) and hasClickAction()).performClick()
+        touch(string(R.string.sanction))
+        rule.waitForText(string(R.string.sanction_who))
+        rule.onNode(hasText(string(R.string.red_card), ignoreCase = true) and hasClickAction()).performClick()
+        rule.onNode(hasText(string(R.string.staff)) and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText(string(R.string.sanction_give)) and hasClickAction()).performScrollTo().performClick()
+        rule.waitFor { score(saved()) == 0 to 1 }
     }
 
     @Test

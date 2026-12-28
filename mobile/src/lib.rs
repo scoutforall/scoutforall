@@ -77,7 +77,10 @@ use scout4all_core::{
         team_writer::TeamWriter,
         training_totals::TrainingTotals,
     },
-    scouting::{ChoiceOrder, PlayerChoice, Progress, ScoutingError, ScoutingSession, ScoutingStep},
+    scouting::{
+        ChoiceOrder, PlayerChoice, Progress, Sanctioned, ScoutingError, ScoutingSession,
+        ScoutingStep,
+    },
     season::{self, SeasonError, SeasonMember},
     server_addons::{
         self, NoopServerAddonsProvider, Scout4AllServerAddonsProvider, ServerAddonsProvider,
@@ -95,8 +98,8 @@ use scout4all_core::{
             TargetKind,
         },
         enums::{
-            EvalEnum, EventTypeEnum, FriendlyName, GenderEnum, LanguageEnum, PhaseEnum, RoleEnum,
-            TeamClassificationEnum, TeamSideEnum, ZoneEnum,
+            CardEnum, EvalEnum, EventTypeEnum, FriendlyName, GenderEnum, LanguageEnum, PhaseEnum,
+            RoleEnum, TeamClassificationEnum, TeamSideEnum, ZoneEnum,
         },
         flags::{BlockersEnum, ReceptionSchemeEnum},
         r#match::{MatchEntry, MatchSummary, PlayedMatch},
@@ -305,6 +308,46 @@ pub enum CourtZoneEnum {
 pub enum TechniqueEnum {
     Set(SetTypeEnum),
     Serve(ServeTypeEnum),
+    Staff,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CardEnum {
+    Yellow,
+    Red,
+    Expulsion,
+    Disqualification,
+}
+
+/// Who a sanction is given to.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SanctionedTo {
+    /// not told: the team
+    Team,
+    Player {
+        id: String,
+    },
+    Staff,
+}
+
+/// A player a sanction can be given to.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SanctionPlayerRow {
+    pub id: String,
+    pub name: String,
+    pub number: u8,
+    pub on_court: bool,
+}
+
+/// A team in the sanction panel: the cards it can get now (none but at a
+/// dead ball) and its players, on court first.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SanctionTeam {
+    pub side_b: bool,
+    pub name: String,
+    pub cards: Vec<CardEnum>,
+    /// none for the opponent of one side scouted
+    pub players: Vec<SanctionPlayerRow>,
 }
 
 #[uniffi::remote(Enum)]
@@ -2571,6 +2614,56 @@ impl Scouting {
         self.scouted(self.runtime.block_on(session.choose_event_of(side, event)))
     }
 
+    /// Both teams, with the cards each can get now: A first.
+    pub fn sanction_teams(&self) -> Vec<SanctionTeam> {
+        let session = self.session();
+        let current_match = session.current_match();
+        [
+            (ScoutSide::A, current_match.team.name.clone()),
+            (ScoutSide::B, current_match.opponent.clone()),
+        ]
+        .into_iter()
+        .map(|(side, name)| SanctionTeam {
+            side_b: side == ScoutSide::B,
+            name,
+            cards: [CardEnum::Yellow, CardEnum::Red]
+                .into_iter()
+                .filter(|card| session.can_sanction(side, *card))
+                .collect(),
+            players: session
+                .sanction_players(side)
+                .into_iter()
+                .map(|p| SanctionPlayerRow {
+                    id: p.id.to_string(),
+                    name: p.name,
+                    number: p.number,
+                    on_court: p.on_court,
+                })
+                .collect(),
+        })
+        .collect()
+    }
+
+    /// Gives a team a card: saved as an event, a red one giving the point.
+    pub fn give_sanction(
+        &self,
+        side_b: bool,
+        card: CardEnum,
+        to: SanctionedTo,
+    ) -> Result<Progress, MobileError> {
+        let side = match side_b {
+            true => ScoutSide::B,
+            false => ScoutSide::A,
+        };
+        let to = match to {
+            SanctionedTo::Team => Sanctioned::Team,
+            SanctionedTo::Player { id } => Sanctioned::Player(parse_id(&id)?),
+            SanctionedTo::Staff => Sanctioned::Staff,
+        };
+        let mut session = self.session();
+        self.scouted(self.runtime.block_on(session.give_sanction(side, card, to)))
+    }
+
     /// Swaps the side the choices are for (F5): true when it is B's now.
     pub fn swap_side(&self) -> Result<bool, MobileError> {
         let mut session = self.session();
@@ -3472,6 +3565,7 @@ fn technique_choice(t: TechniqueEnum, chosen: bool, labels: &Labels) -> Techniqu
         short_name: match t {
             TechniqueEnum::Set(set) => set.friendly_name(labels),
             TechniqueEnum::Serve(serve) => Some(serve.friendly_name(labels)),
+            TechniqueEnum::Staff => None,
         }
         .map(str::to_string),
         name: t.description(labels),
@@ -3489,7 +3583,10 @@ fn scouted_event(team: &TeamEntry, e: &EventEntry, labels: &Labels) -> ScoutedEv
             .map(|p| scouting_player(p, labels)),
         eval: e.eval.map(|v| v.friendly_name(e.event_type, labels)),
         symbol: e.eval.map(|v| v.to_string()),
-        technique: e.technique.map(|t| t.to_string()),
+        technique: e.technique.map(|t| match t {
+            TechniqueEnum::Staff => labels.staff.to_string(),
+            t => t.to_string(),
+        }),
         target: e.flags.target().map(|t| t.described()),
         blockers: e.flags.blockers().map(|b| b.name(labels).to_string()),
         serve_start: e.flags.serve_start().map(|z| z.to_string()),

@@ -861,6 +861,64 @@ mod tests {
         assert_eq!((snapshot.score_us, snapshot.score_them), (1, 2));
     }
 
+    /// A card to either team at a dead ball: the red one gives the point,
+    /// the staff is told, undo takes it back.
+    #[tokio::test]
+    async fn a_sanction_is_given_at_a_dead_ball() {
+        use crate::domain::Side;
+        use crate::scouting::Sanctioned;
+        use crate::shapes::enums::CardEnum::{Expulsion, Red, Yellow};
+        let mut s = scouting().await;
+        let score = |s: &Scouting| {
+            (
+                s.session.snapshot().score_us,
+                s.session.snapshot().score_them,
+            )
+        };
+        // on court first, then the bench
+        let players = s.session.sanction_players(Side::A);
+        assert_eq!(players.len(), ROLES.len());
+        assert!(players[..7].iter().all(|p| p.on_court) && !players[7].on_court);
+        // nobody to choose for the opponent, its players not scouted
+        assert!(s.session.sanction_players(Side::B).is_empty());
+        // TODO 027: not before the change it forces
+        assert!(!s.session.can_sanction(Side::A, Expulsion));
+        let bench = players[7].id;
+        s.session
+            .give_sanction(Side::A, Yellow, Sanctioned::Player(bench))
+            .await
+            .unwrap();
+        assert_eq!(score(&s), (0, 0));
+        s.session
+            .give_sanction(Side::A, Red, Sanctioned::Staff)
+            .await
+            .unwrap();
+        assert_eq!(score(&s), (0, 1));
+        s.session
+            .give_sanction(Side::B, Red, Sanctioned::Team)
+            .await
+            .unwrap();
+        assert_eq!(score(&s), (1, 1));
+        let saved = saved_events(&s).await;
+        assert_eq!(event_types(&saved), vec![YC, RC, ORC]);
+        assert_eq!(saved[0].player, Some(bench));
+        assert_eq!(saved[1].technique, Some(TechniqueEnum::Staff));
+        assert_eq!(saved[2].technique, None);
+        s.session.undo().await.unwrap();
+        assert_eq!(score(&s), (0, 1));
+        // not with the ball in play
+        let mut s = scouting().await;
+        s.session.choose_event(S).await.unwrap();
+        s.session.choose_eval(EvalEnum::Positive).await.unwrap();
+        assert!(!s.session.can_sanction(Side::A, Red));
+        assert!(
+            s.session
+                .give_sanction(Side::A, Red, Sanctioned::Team)
+                .await
+                .is_err()
+        );
+    }
+
     /// With the player first, the fault comes before its player: the team
     /// can make it too.
     #[tokio::test]
@@ -1637,7 +1695,7 @@ mod tests {
                 .into_iter()
                 .filter_map(|t| match t {
                     TechniqueEnum::Set(set) => Some(set),
-                    TechniqueEnum::Serve(_) => None,
+                    TechniqueEnum::Serve(_) | TechniqueEnum::Staff => None,
                 })
                 .collect()
         };

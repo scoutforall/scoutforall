@@ -64,7 +64,13 @@ pub enum ServeTypeEnum {
 pub enum TechniqueEnum {
     Set(SetTypeEnum),
     Serve(ServeTypeEnum),
+    /// A sanction given to the staff (coach, assistant, manager), not to a
+    /// player.
+    Staff,
 }
+
+/// The code of `TechniqueEnum::Staff`, as saved.
+const STAFF: &str = "STAFF";
 
 impl SetTypeEnum {
     /// In the order of the codes; the ones added last, last: the bit of a
@@ -364,6 +370,7 @@ impl TechniqueEnum {
         match event_type {
             EventTypeEnum::A => SetTypeEnum::from_str(code).map(TechniqueEnum::Set),
             EventTypeEnum::S => ServeTypeEnum::from_str(code).map(TechniqueEnum::Serve),
+            e if e.sanction().is_some() && code == STAFF => Ok(TechniqueEnum::Staff),
             _ => Err(AppError::IO(IOError::Msg(format!(
                 "unexpected technique {} for event {}",
                 code, event_type
@@ -377,7 +384,7 @@ impl TechniqueEnum {
         matches!(
             (self, event_type),
             (TechniqueEnum::Set(_), EventTypeEnum::A) | (TechniqueEnum::Serve(_), EventTypeEnum::S)
-        )
+        ) || (*self == TechniqueEnum::Staff && event_type.sanction().is_some())
     }
 
     /// e.g. "A (high)" or "F (float)"
@@ -385,6 +392,7 @@ impl TechniqueEnum {
         match self {
             TechniqueEnum::Set(set) => set.with_desc(labels).1,
             TechniqueEnum::Serve(serve) => serve.with_desc(labels).1,
+            TechniqueEnum::Staff => labels.staff.to_string(),
         }
     }
 }
@@ -394,6 +402,7 @@ impl fmt::Display for TechniqueEnum {
         match self {
             TechniqueEnum::Set(set) => write!(f, "{}", set),
             TechniqueEnum::Serve(serve) => write!(f, "{}", serve),
+            TechniqueEnum::Staff => write!(f, "{}", STAFF),
         }
     }
 }

@@ -856,4 +856,15 @@
     <string name="attack_start_zone_from">from %1$s</string>
     <!-- the button of the sets not in the row, read by TalkBack -->
     <string name="other_sets">Other sets</string>
+    <string name="sanction">Sanction</string>
+    <string name="yellow_card">Yellow card</string>
+    <string name="red_card">Red card</string>
+    <string name="yellow_card_says">Warning: no point</string>
+    <string name="red_card_says">Penalty: point and serve to %1$s</string>
+    <string name="sanction_who">Who (optional)</string>
+    <string name="sanction_not_told">Not told</string>
+    <string name="staff">Staff</string>
+    <string name="sanction_on_court">On court</string>
+    <string name="sanction_bench">Bench</string>
+    <string name="sanction_give">Give the card</string>
 </resources>

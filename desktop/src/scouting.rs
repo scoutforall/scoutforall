@@ -746,6 +746,7 @@ impl ScoutingScreen {
         match technique {
             TechniqueEnum::Set(set) => self.keys.set_type_keybindings.key_for(set),
             TechniqueEnum::Serve(serve) => self.keys.serve_type_keybindings.key_for(serve),
+            TechniqueEnum::Staff => None,
         }
     }
 }

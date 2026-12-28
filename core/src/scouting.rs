@@ -17,7 +17,7 @@ use crate::{
         court_zone::{
             CourtCell, CourtSide, CourtTarget, CourtZoneEnum, ServeStartEnum, TargetKind,
         },
-        enums::{EvalEnum, EventTypeEnum, PhaseEnum},
+        enums::{CardEnum, EvalEnum, EventTypeEnum, PhaseEnum},
         flags::{BlockersEnum, EventFlags, ReceptionSchemeEnum},
         r#match::MatchEntry,
         set::SetEntry,
@@ -38,6 +38,25 @@ pub enum ScoutingStep {
     Player,
     Eval,
     Replacement,
+}
+
+/// Who a sanction is given to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sanctioned {
+    /// not told: the team
+    Team,
+    Player(Uuid),
+    Staff,
+}
+
+/// A player a sanction can be given to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SanctionPlayer {
+    pub id: Uuid,
+    pub name: String,
+    pub number: u8,
+    /// on court, or out of it for the libero; otherwise on the bench
+    pub on_court: bool,
 }
 
 /// A player to choose: on court for the event, or a replacement.
@@ -888,6 +907,99 @@ impl ScoutingSession {
         }
     }
 
+    /// The sanction of `side` as it is saved: scouting both sides each
+    /// team's own, scouting one the opponent's told as theirs.
+    fn sanction_event(&self, side: Side, card: CardEnum) -> (Side, EventTypeEnum) {
+        use EventTypeEnum::{ORC, OYC, RC, YC};
+        let own = match card {
+            CardEnum::Yellow => Some((YC, OYC)),
+            CardEnum::Red => Some((RC, ORC)),
+            // TODO 027: with the change they force
+            CardEnum::Expulsion | CardEnum::Disqualification => None,
+        };
+        let (ours, theirs) = own.unwrap_or((EventTypeEnum::EX, EventTypeEnum::OEX));
+        match (&self.theirs, side) {
+            (Some(_), side) => (side, ours),
+            (None, Side::A) => (Side::A, ours),
+            (None, Side::B) => (Side::A, theirs),
+        }
+    }
+
+    /// Whether `side` can get the card now: a yellow or a red one, at a
+    /// dead ball, with no choice of an event halfway.
+    pub fn can_sanction(&self, side: Side, card: CardEnum) -> bool {
+        let open = matches!(
+            (self.step, self.event, self.player),
+            (ScoutingStep::Event, None, None)
+        ) || self.serve_pending();
+        let given = matches!(card, CardEnum::Yellow | CardEnum::Red);
+        let (side, event) = self.sanction_event(side, card);
+        open && given
+            && self.snapshot_of(side).is_some_and(|snapshot| {
+                snapshot.get_available_options().contains(&event) && self.admits(side, event, None)
+            })
+    }
+
+    /// The players of `side` of the match a sanction can be given to, on
+    /// court first, by number: none for the opponent of one side scouted.
+    pub fn sanction_players(&self, side: Side) -> Vec<SanctionPlayer> {
+        let (Some(team), Some(snapshot)) = (self.team_of(side), self.snapshot_of(side)) else {
+            return vec![];
+        };
+        let mut players: Vec<SanctionPlayer> = team
+            .players
+            .iter()
+            .filter(|player| !player.deleted)
+            .map(|player| SanctionPlayer {
+                id: player.id,
+                name: player.name.clone(),
+                number: player.number,
+                on_court: snapshot.current_lineup.is_in_the_game(&player.id)
+                    || snapshot.current_lineup.get_current_libero() == player.id,
+            })
+            .collect();
+        players.sort_by_key(|p| (!p.on_court, p.number));
+        players
+    }
+
+    /// Gives `side` the card: saved as an event, a red one giving the point.
+    pub async fn give_sanction(
+        &mut self,
+        side: Side,
+        card: CardEnum,
+        to: Sanctioned,
+    ) -> Result<Progress, ScoutingError> {
+        let (saved_side, event_type) = self.sanction_event(side, card);
+        let known = match to {
+            Sanctioned::Player(id) => self.sanction_players(side).iter().any(|p| p.id == id),
+            Sanctioned::Team | Sanctioned::Staff => true,
+        };
+        if !self.can_sanction(side, card) || !known {
+            return Err(ScoutingError::EventNotAvailable(event_type));
+        }
+        let before = self.side;
+        self.side = saved_side;
+        let saved = self
+            .save(EventEntry {
+                timestamp: (self.now)(),
+                event_type,
+                eval: None,
+                player: match to {
+                    Sanctioned::Player(id) => Some(id),
+                    Sanctioned::Team | Sanctioned::Staff => None,
+                },
+                target_player: None,
+                technique: (to == Sanctioned::Staff).then_some(TechniqueEnum::Staff),
+                flags: Default::default(),
+                attack: Default::default(),
+            })
+            .await;
+        if saved.is_err() {
+            self.side = before;
+        }
+        saved
+    }
+
     /// The players to choose for the event: the ones on court who can play
     /// it, or the ones who can be replaced (the one out for the libero
     /// too).
@@ -1061,7 +1173,7 @@ impl ScoutingSession {
             .iter()
             .filter_map(|t| match t {
                 TechniqueEnum::Set(set) => Some(*set),
-                TechniqueEnum::Serve(_) => None,
+                TechniqueEnum::Serve(_) | TechniqueEnum::Staff => None,
             })
             .collect();
         if sets.is_empty() {

@@ -876,4 +876,15 @@
     <string name="attack_start_zone_from">z %1$s</string>
     <!-- the button of the sets not in the row, read by TalkBack -->
     <string name="other_sets">Inne wystawy</string>
+    <string name="sanction">Kara</string>
+    <string name="yellow_card">Żółta kartka</string>
+    <string name="red_card">Czerwona kartka</string>
+    <string name="yellow_card_says">Ostrzeżenie: bez punktu</string>
+    <string name="red_card_says">Kara: punkt i zagrywka dla %1$s</string>
+    <string name="sanction_who">Kto (opcjonalnie)</string>
+    <string name="sanction_not_told">Nie podano</string>
+    <string name="staff">Sztab</string>
+    <string name="sanction_on_court">Na boisku</string>
+    <string name="sanction_bench">Na ławce</string>
+    <string name="sanction_give">Przyznaj</string>
 </resources>

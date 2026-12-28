@@ -143,6 +143,9 @@ import io.github.naighes.scout4all.core.BlockersChoice
 import io.github.naighes.scout4all.core.BlockersEnum
 import io.github.naighes.scout4all.core.CourtCellChoice
 import io.github.naighes.scout4all.core.TechniqueEnum
+import io.github.naighes.scout4all.core.CardEnum
+import io.github.naighes.scout4all.core.SanctionTeam
+import io.github.naighes.scout4all.core.SanctionedTo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -183,6 +186,9 @@ data class ScoutingView(
     /** for our serve, the zones of our end line it starts from, 5 7 6 9 1
      * from the left: the one remembered for the server chosen */
     val starts: List<ServeStartChoice> = emptyList(),
+    /** both teams with the cards they can get now: none with the ball in
+     * play */
+    val sanctions: List<SanctionTeam> = emptyList(),
 )
 
 sealed interface ScoutingUi {
@@ -306,6 +312,11 @@ class ScoutingViewModel(
     fun nextReception() = choose("reception") {
         it.nextReception()
         Progress.CHOOSING
+    }
+
+    /** A card to a team, saved as an event: a red one gives the point. */
+    fun sanction(team: SanctionTeam, card: CardEnum, to: SanctionedTo) = choose("sanction $card") {
+        it.giveSanction(team.sideB, card, to)
     }
 
     fun undo() = choose("undo") {
@@ -438,6 +449,7 @@ class ScoutingViewModel(
         val others = s.otherEvents()
         return ScoutingView(
             state = state,
+            sanctions = s.sanctionTeams(),
             // the point without a cause has its own row (`NoCausePoints`)
             otherEvents = others.filter { it.value !in noCause },
             // the point of a side is the point without a cause the other
@@ -772,6 +784,7 @@ private fun ScoutingContent(view: ScoutingView, model: ScoutingViewModel, system
                         model,
                         Modifier,
                         teams = teamsOfBoth(view.state),
+                        sanctions = view.sanctions,
                     )
                 }
             }
@@ -1306,12 +1319,27 @@ private fun LineupChanges(
     modifier: Modifier,
     /** both sides: the names of A and B; none for one side */
     teams: Pair<String, String>? = null,
+    /** the last of the choices, when a team can get a card */
+    sanctions: List<SanctionTeam> = emptyList(),
 ) {
     var open by remember { mutableStateOf(false) }
-    val expanded = open && events.isNotEmpty()
+    var sanctioning by remember { mutableStateOf(false) }
+    val sanctionable = sanctions.any { it.cards.isNotEmpty() }
+    val available = events.isNotEmpty() || sanctionable
+    val expanded = open && available
+    if (sanctioning && sanctionable) {
+        SanctionSheet(
+            sanctions,
+            onGive = { team, card, to ->
+                sanctioning = false
+                model.sanction(team, card, to)
+            },
+            onDismiss = { sanctioning = false },
+        )
+    }
     BackHandler(enabled = expanded) { open = false }
     Surface(
-        modifier = modifier.alpha(if (events.isEmpty()) 0.38f else 1f),
+        modifier = modifier.alpha(if (available) 1f else 0.38f),
         shape = RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50),
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -1359,10 +1387,16 @@ private fun LineupChanges(
                             }
                         }
                     }
+                    if (sanctionable) {
+                        SanctionChoice {
+                            open = false
+                            sanctioning = true
+                        }
+                    }
                 }
             }
             Box(
-                Modifier.fillMaxHeight().tutorial("lineup").clickable(enabled = events.isNotEmpty(), role = Role.Button) { open = !open }
+                Modifier.fillMaxHeight().tutorial("lineup").clickable(enabled = available, role = Role.Button) { open = !open }
                     .padding(start = 14.dp, end = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {

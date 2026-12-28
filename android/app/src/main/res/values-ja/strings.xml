@@ -843,4 +843,15 @@
     <string name="attack_start_zone_from">%1$sから</string>
     <!-- the button of the sets not in the row, read by TalkBack -->
     <string name="other_sets">他のトス</string>
+    <string name="sanction">罰則</string>
+    <string name="yellow_card">イエローカード</string>
+    <string name="red_card">レッドカード</string>
+    <string name="yellow_card_says">警告：得点なし</string>
+    <string name="red_card_says">反則：%1$sに得点とサーブ権</string>
+    <string name="sanction_who">対象（任意）</string>
+    <string name="sanction_not_told">指定なし</string>
+    <string name="staff">スタッフ</string>
+    <string name="sanction_on_court">コート内</string>
+    <string name="sanction_bench">ベンチ</string>
+    <string name="sanction_give">与える</string>
 </resources>

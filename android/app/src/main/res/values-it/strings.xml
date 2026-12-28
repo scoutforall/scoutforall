@@ -855,4 +855,15 @@
     <string name="attack_start_zone_from">da %1$s</string>
     <!-- the button of the sets not in the row, read by TalkBack -->
     <string name="other_sets">Altre alzate</string>
+    <string name="sanction">Sanzione</string>
+    <string name="yellow_card">Cartellino giallo</string>
+    <string name="red_card">Cartellino rosso</string>
+    <string name="yellow_card_says">Avvertimento: nessun punto</string>
+    <string name="red_card_says">Penalizzazione: punto e servizio a %1$s</string>
+    <string name="sanction_who">Chi (facoltativo)</string>
+    <string name="sanction_not_told">Non indicato</string>
+    <string name="staff">Staff</string>
+    <string name="sanction_on_court">In campo</string>
+    <string name="sanction_bench">In panchina</string>
+    <string name="sanction_give">Assegna</string>
 </resources>
