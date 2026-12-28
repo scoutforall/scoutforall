@@ -52,9 +52,7 @@ impl TouchEdit {
     ) -> Result<Self, EventEditError> {
         let (side, event) = match touches.get(index) {
             None => Err(EventEditError::Unreadable),
-            Some((_, event)) if event.event_type.changes_lineup() => {
-                Err(EventEditError::NotEditable)
-            }
+            Some((_, event)) if !event.event_type.correctable() => Err(EventEditError::NotEditable),
             Some(touch) => Ok(touch),
         }?;
         let (before_a, before_b) = sides_at(a, b, touches, index, max_substitutions)?;

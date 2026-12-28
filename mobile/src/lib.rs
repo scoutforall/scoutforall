@@ -232,6 +232,14 @@ pub enum EventTypeEnum {
     CS,
     PW,
     PL,
+    YC,
+    RC,
+    EX,
+    DQ,
+    OYC,
+    ORC,
+    OEX,
+    ODQ,
 }
 
 #[uniffi::remote(Enum)]
@@ -7206,7 +7214,7 @@ fn set_event_rows(
             event: scouted_event(&m.team, e, labels),
             score_us,
             score_them,
-            editable: !e.event_type.changes_lineup(),
+            editable: e.event_type.correctable(),
         })
         .collect())
 }
@@ -7245,7 +7253,7 @@ fn touch_rows(
                 },
                 score_us: a.score_us,
                 score_them: a.score_them,
-                editable: !e.event_type.changes_lineup(),
+                editable: e.event_type.correctable(),
             })
         })
         .collect()

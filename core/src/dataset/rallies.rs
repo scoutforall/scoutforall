@@ -125,6 +125,8 @@ fn attribution(event: &EventEntry, winner: TeamSideEnum) -> &'static str {
     use EventTypeEnum::*;
     match (event.event_type, winner) {
         (PW | PL, _) => "unattributed",
+        (RC, _) => "our_penalty",
+        (ORC, _) => "their_penalty",
         (OE, _) => "their_error",
         (OS, _) => "their_point",
         (F, _) => "our_fault",

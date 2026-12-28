@@ -301,6 +301,8 @@ impl Snapshot {
             lineup.find_position(player_id).is_some(),
             lineup.is_in_the_game(player_id),
         ) {
+            // a sanction also to whoever is on the bench
+            (e, _, _) if e.sanction().is_some() => None,
             (R, _, false) | (LF, _, false) => Some(Refusal::NotOnCourt(player)),
             (LF, _, true) if is_libero => Some(Refusal::Libero(player)),
             (R | LF, _, true) => None,
@@ -735,7 +737,7 @@ impl Snapshot {
         // be scored, and the substitutions and libero and setter changes
         // aren't part of the rally; the player only of the events asking
         // one (our freeball named it once)
-        let skip = event.event_type.changes_lineup()
+        let skip = event.event_type.outside_the_rally()
             || (event.event_type.requires_evaluation() && event.eval.is_none());
         let situation = match skip {
             true => self.rally,
@@ -931,9 +933,8 @@ impl Snapshot {
             event.event_type,
             event.eval,
         ) {
-            (PhaseEnum::Break, _, _, _, _) | (_, _, _, R | CL | LR | LF | CS, _) => {
-                (self.possession, false)
-            }
+            (PhaseEnum::Break, _, _, _, _) => (self.possession, false),
+            (_, _, _, e, _) if e.outside_the_rally() => (self.possession, false),
             (_, 0, _, P | OS, _) => (1, true),
             (_, 0, _, _, _) => (0, false),
             (_, n, false, D, Some(Perfect | Positive | Exclamative | Negative | Over))
@@ -1030,6 +1031,8 @@ impl Snapshot {
             PhaseEnum::SideOut => vec![OS, OE, F, P, PW, PL, R, CL, LR, CS, LF],
             PhaseEnum::Break => vec![OE, F, S, PW, PL, R, CL, LR, CS, LF],
         };
+        // the sanctions, at the dead ball
+        options.extend([YC, RC, EX, DQ, OYC, ORC, OEX, ODQ]);
         if self.current_lineup.get_fallback_libero().is_none() {
             options.retain(|o| *o != CL);
         }
@@ -1080,13 +1083,13 @@ impl Snapshot {
         //
         // a match, not a map: it runs for every event replayed.
         match (event.event_type, event.eval) {
-            (R | CL | LR | LF | CS, _) => self.available_options.clone(),
+            (e, _) if e.outside_the_rally() => self.available_options.clone(),
             // their point
-            (OS | F | PL, None) | (A | B | D | P | S, Some(Error)) | (A | B, Some(Over)) => {
+            (OS | F | PL | RC, None) | (A | B | D | P | S, Some(Error)) | (A | B, Some(Over)) => {
                 serve_them()
             }
             // ours
-            (OE | PW, None) | (A | B | S, Some(Perfect)) => serve_us(),
+            (OE | PW | ORC, None) | (A | B | S, Some(Perfect)) => serve_us(),
             // the ball stays with the blockers, or comes back to the
             // attackers: the dig or the cover after it optional
             (B, Some(Positive | Negative)) | (A, Some(Exclamative)) => {
@@ -1142,14 +1145,7 @@ impl Snapshot {
             }
         }
         self.current_lineup.update(event)?;
-        if !matches!(
-            event.event_type,
-            EventTypeEnum::R
-                | EventTypeEnum::CL
-                | EventTypeEnum::LR
-                | EventTypeEnum::LF
-                | EventTypeEnum::CS
-        ) {
+        if !event.event_type.outside_the_rally() {
             self.last_event = Some(event.clone());
         }
         Ok(())

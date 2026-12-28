@@ -1,0 +1,5 @@
+-- Schema v13: the sanctions. No column changes: the events table takes new
+-- codes (`YC` yellow, `RC` red, `EX` expulsion, `DQ` disqualification, and
+-- `OYC`... theirs), checked by the code that reads them (see 0001). The
+-- version alone tells the versions before that the data is newer, so they
+-- ask to update instead of meeting a code they don't know.

@@ -3279,4 +3279,51 @@ PR;3;C;O;Rigore;;;;;";
             assert_eq!(read.sets, plan.entry.sets);
         }
     }
+
+    /// `>REDCARD` and the point without a touch after it: the penalty of the
+    /// team losing it, on each side, also right after a point of the same
+    /// winner.
+    #[test]
+    fn a_red_card_is_the_penalty_of_the_team() {
+        use crate::dvw::both::translate_both;
+        use crate::rally::replay;
+        let mut file = File::new();
+        file.their_serve_error();
+        file.rally(&[">REDCARD", "*$$&H#", "a$$&H="], true);
+        let file = file.finished();
+        let events = evaluated(&file).expect("the set");
+        assert_eq!(
+            events.iter().map(|(t, _)| *t).take(2).collect::<Vec<_>>(),
+            vec![OE, ORC]
+        );
+        let dvw = parse(file.text().as_bytes()).expect("expected a DataVolley file");
+        let home: HashMap<u8, Uuid> = (1..=8).map(|n| (n, new_id())).collect();
+        let visiting: HashMap<u8, Uuid> = (11..=18).map(|n| (n, new_id())).collect();
+        let a = Us {
+            side: Side::Home,
+            players: &home,
+            liberos: &[HOME_LIBERO],
+        };
+        let b = Us {
+            side: Side::Visiting,
+            players: &visiting,
+            liberos: &[17],
+        };
+        let date = NaiveDate::from_ymd_opt(2015, 1, 25)
+            .expect("a date")
+            .and_time(NaiveTime::MIN)
+            .and_utc()
+            .fixed_offset();
+        let (both, _) = translate_both(&dvw, &a, &b, 1, date, 6).expect("expected the set");
+        let cards: Vec<_> = both
+            .touches
+            .iter()
+            .filter(|(_, e)| e.event_type.sanction().is_some())
+            .map(|(side, e)| (*side, e.event_type))
+            .collect();
+        assert_eq!(cards, vec![(crate::domain::Side::B, RC)]);
+        let (ours, theirs) = replay(&both.a, &both.b, &both.touches, 6).expect("both sides");
+        assert_eq!((ours.score_us, ours.score_them), (25, 0));
+        assert_eq!((theirs.score_us, theirs.score_them), (0, 25));
+    }
 }

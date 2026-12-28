@@ -750,6 +750,8 @@ impl ScoutingSession {
             .get_available_options()
             .iter()
             .copied()
+            // the sanctions aren't offered while scouting yet (TODO 027)
+            .filter(|event| event.sanction().is_none())
             .filter(|event| self.theirs.is_none() || self.admits(side, *event, None))
             .collect()
     }
@@ -1726,7 +1728,7 @@ impl ScoutingSession {
 /// fault, a point without a cause.
 fn is_neutral(event: EventTypeEnum) -> bool {
     use EventTypeEnum::*;
-    matches!(event, R | CL | LR | LF | CS | F | PW | PL)
+    matches!(event, R | CL | LR | LF | CS | F | PW | PL) || event.sanction().is_some()
 }
 
 /// The inverted P1 of the last event of the match, in this set or in the

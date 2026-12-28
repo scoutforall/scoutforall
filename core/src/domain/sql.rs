@@ -205,6 +205,14 @@ db_text!(EventTypeEnum, "event type", EventTypeEnum::ALL, {
     EventTypeEnum::CS => "CS",
     EventTypeEnum::PW => "PW",
     EventTypeEnum::PL => "PL",
+    EventTypeEnum::YC => "YC",
+    EventTypeEnum::RC => "RC",
+    EventTypeEnum::EX => "EX",
+    EventTypeEnum::DQ => "DQ",
+    EventTypeEnum::OYC => "OYC",
+    EventTypeEnum::ORC => "ORC",
+    EventTypeEnum::OEX => "OEX",
+    EventTypeEnum::ODQ => "ODQ",
 });
 
 db_text!(EvalEnum, "evaluation", EvalEnum::ALL, {

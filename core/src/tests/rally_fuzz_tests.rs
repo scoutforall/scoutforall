@@ -137,6 +137,8 @@ pub(crate) mod tests {
             // the point without a cause, offered always, is rare
             .filter(|e| match e {
                 PW | PL => rng.one_in(40),
+                // the sanctions rarer still
+                YC | RC | EX | DQ | OYC | ORC | OEX | ODQ => rng.one_in(120),
                 R | F | CL | LR | LF | CS => rng.one_in(8),
                 _ => true,
             })
@@ -195,7 +197,7 @@ pub(crate) mod tests {
         use EvalEnum::*;
         let ball: Vec<&(Side, EventEntry)> = touches
             .iter()
-            .filter(|(_, e)| !matches!(e.event_type, R | CL | LR | LF | CS))
+            .filter(|(_, e)| !e.event_type.outside_the_rally())
             .collect();
         ball.windows(2)
             .filter_map(|pair| {
@@ -206,7 +208,7 @@ pub(crate) mod tests {
                 let same = side == next_side;
                 let to_ball_side = same == (held == TeamSideEnum::Us);
                 let complete = match (prev.event_type, prev.eval, same, next.event_type) {
-                    (_, _, _, F | PW | PL) => true,
+                    (_, _, _, F | PW | PL | RC | ORC) => true,
                     (_, _, _, B) if next.eval == Some(Over) => true,
                     (S, _, other, P) | (A, _, other, D | B) => !other,
                     (B, Some(Positive | Negative), same, D) => same,

@@ -203,6 +203,7 @@ pub(crate) fn translate_lined(
         at: None,
         inverted_p1: false,
         block_left_out: false,
+        red_card: false,
     };
     set.translate(lines)
         .map_err(|(line, issue)| fail(line, issue))?;
@@ -508,6 +509,8 @@ struct SetTranslator<'a> {
     // our block of no attack keeping the ball left out (see `apply_flagged`):
     // our dig after it too
     block_left_out: bool,
+    // `>REDCARD` since the last point
+    red_card: bool,
 }
 
 /// Where a rally starts (the dead ball before it): to translate again from
@@ -534,6 +537,10 @@ impl SetTranslator<'_> {
             self.step = 0;
             self.tick(line);
             match &line.code {
+                // the point after it is its penalty
+                Code::Note(note) if note.trim().eq_ignore_ascii_case(">REDCARD") => {
+                    self.red_card = true;
+                }
                 // the six on court of the file left aside: DataVolley may
                 // leave them behind, ours follow the rules
                 Code::Skill(side, skill) => {
@@ -571,6 +578,7 @@ impl SetTranslator<'_> {
                             _ => return Err((self.at.take().or(at), issue)),
                         }
                     }
+                    self.red_card = false;
                     self.rally_number += 1;
                     checkpoints.push(self.checkpoint(index));
                     let ours = (self.snapshot.score_us, self.snapshot.score_them);
@@ -660,6 +668,7 @@ impl SetTranslator<'_> {
         self.inverted_p1 = checkpoint.inverted_p1;
         self.rally_number = rally_number;
         self.block_left_out = false;
+        self.red_card = false;
     }
 
     // the time of the line (in the video, when linked to it), or a second
@@ -741,7 +750,7 @@ impl SetTranslator<'_> {
         };
         // a change of the lineup between the block and the dig keeps it
         self.block_left_out = match event_type {
-            R | CL | LR | LF | CS => self.block_left_out,
+            e if e.outside_the_rally() => self.block_left_out,
             _ => matches!(
                 (event_type, eval, no_attack),
                 (B, Some(Positive | Negative), true)
@@ -950,11 +959,15 @@ impl SetTranslator<'_> {
             // a point without a touch (`$$&`, e.g. a rotation fault, a net
             // fault): the point without a cause, ours or theirs
             (false, winner, None, Some(green)) if green == winner => {
-                self.mapped("point without a touch: PW or PL");
-                let event_type = match winner {
-                    TeamSideEnum::Us => EventTypeEnum::PW,
-                    TeamSideEnum::Them => EventTypeEnum::PL,
+                let event_type = match (self.red_card, winner) {
+                    (true, TeamSideEnum::Us) => EventTypeEnum::ORC,
+                    (true, TeamSideEnum::Them) => EventTypeEnum::RC,
+                    (false, TeamSideEnum::Us) => EventTypeEnum::PW,
+                    (false, TeamSideEnum::Them) => EventTypeEnum::PL,
                 };
+                if !self.red_card {
+                    self.mapped("point without a touch: PW or PL");
+                }
                 self.apply(event_type, None, None, None, None)
             }
             (false, _, _, _) => Err(Issue::Untranslatable(Untranslatable::PointWithoutCause)),

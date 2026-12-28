@@ -277,6 +277,27 @@ pub enum EventTypeEnum {
     CS,
     PW,
     PL,
+    /// Our sanctions (rule 21), given at a dead ball, the player told or
+    /// not: yellow card (warning), red card (penalty: their point and
+    /// service), expulsion, disqualification.
+    YC,
+    RC,
+    EX,
+    DQ,
+    /// Theirs, the same.
+    OYC,
+    ORC,
+    OEX,
+    ODQ,
+}
+
+/// The card of a sanction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CardEnum {
+    Yellow,
+    Red,
+    Expulsion,
+    Disqualification,
 }
 
 impl fmt::Display for EventTypeEnum {
@@ -300,6 +321,14 @@ impl fmt::Display for EventTypeEnum {
             CS => "CS",
             PW => "PW",
             PL => "PL",
+            YC => "YC",
+            RC => "RC",
+            EX => "EX",
+            DQ => "DQ",
+            OYC => "OYC",
+            ORC => "ORC",
+            OEX => "OEX",
+            ODQ => "ODQ",
         };
         write!(f, "{}", label)
     }
@@ -313,7 +342,7 @@ impl WithDesc<EventTypeEnum> for EventTypeEnum {
 }
 
 impl EventTypeEnum {
-    pub const ALL: [EventTypeEnum; 17] = [
+    pub const ALL: [EventTypeEnum; 25] = [
         EventTypeEnum::S,  // serve
         EventTypeEnum::P,  // pass/reception
         EventTypeEnum::A,  // attack
@@ -331,7 +360,64 @@ impl EventTypeEnum {
         EventTypeEnum::CS, // change setter
         EventTypeEnum::PW, // our point, no cause
         EventTypeEnum::PL, // their point, no cause
+        EventTypeEnum::YC, // our yellow card
+        EventTypeEnum::RC, // our red card
+        EventTypeEnum::EX, // our expulsion
+        EventTypeEnum::DQ, // our disqualification
+        EventTypeEnum::OYC,
+        EventTypeEnum::ORC,
+        EventTypeEnum::OEX,
+        EventTypeEnum::ODQ,
     ];
+
+    /// The card of a sanction and the team it's given to; none for every
+    /// other event.
+    pub fn sanction(&self) -> Option<(CardEnum, TeamSideEnum)> {
+        use EventTypeEnum::*;
+        use TeamSideEnum::{Them, Us};
+        match self {
+            YC => Some((CardEnum::Yellow, Us)),
+            RC => Some((CardEnum::Red, Us)),
+            EX => Some((CardEnum::Expulsion, Us)),
+            DQ => Some((CardEnum::Disqualification, Us)),
+            OYC => Some((CardEnum::Yellow, Them)),
+            ORC => Some((CardEnum::Red, Them)),
+            OEX => Some((CardEnum::Expulsion, Them)),
+            ODQ => Some((CardEnum::Disqualification, Them)),
+            _ => None,
+        }
+    }
+
+    /// The same sanction as the other team is told it.
+    pub fn sanction_of_the_other(&self) -> Option<EventTypeEnum> {
+        use EventTypeEnum::*;
+        match self {
+            YC => Some(OYC),
+            RC => Some(ORC),
+            EX => Some(OEX),
+            DQ => Some(ODQ),
+            OYC => Some(YC),
+            ORC => Some(RC),
+            OEX => Some(EX),
+            ODQ => Some(DQ),
+            _ => None,
+        }
+    }
+
+    /// Whether a saved event can be corrected into another: a touch or a
+    /// point, not a change of the lineup or a sanction.
+    pub fn correctable(&self) -> bool {
+        !self.changes_lineup() && self.sanction().is_none()
+    }
+
+    /// Whether the event leaves the rally as it was, neither a touch nor a
+    /// point: a change of the lineup, a sanction giving no point.
+    pub fn outside_the_rally(&self) -> bool {
+        self.changes_lineup()
+            || self
+                .sanction()
+                .is_some_and(|(card, _)| card != CardEnum::Red)
+    }
 
     /// Whether the event changes the lineup (a substitution, a libero or
     /// setter change) instead of touching the ball.
@@ -364,7 +450,11 @@ impl EventTypeEnum {
     /// and our freeball, which named it before it became a team event (the
     /// statistics ignore it).
     pub fn accepts_player(&self) -> bool {
-        self.asks_player() || *self == EventTypeEnum::FB
+        self.asks_player()
+            || *self == EventTypeEnum::FB
+            || self
+                .sanction()
+                .is_some_and(|(_, team)| team == TeamSideEnum::Us)
     }
 
     pub fn available_evals(&self) -> Vec<EvalEnum> {
@@ -396,8 +486,8 @@ impl EventTypeEnum {
         use EvalEnum::*;
         use EventTypeEnum::*;
         match (self, eval) {
-            (OE | PW, _) | (B | A | S, Some(Perfect)) => Some(TeamSideEnum::Us),
-            (B | A, Some(Error | Over)) | (D | P | S, Some(Error)) | (F | OS | PL, _) => {
+            (OE | PW | ORC, _) | (B | A | S, Some(Perfect)) => Some(TeamSideEnum::Us),
+            (B | A, Some(Error | Over)) | (D | P | S, Some(Error)) | (F | OS | PL | RC, _) => {
                 Some(TeamSideEnum::Them)
             }
             _ => None,
@@ -421,6 +511,7 @@ impl EventTypeEnum {
         use EventTypeEnum::*;
         match (self.rally_winner(eval), self, eval) {
             (Some(_), _, _) | (None, R | CL | LR | LF | CS | F | OS | OE | PW | PL, _) => None,
+            (None, YC | RC | EX | DQ | OYC | ORC | OEX | ODQ, _) => None,
             (None, S, Some(Over))
             | (None, P | D, Some(Perfect | Positive | Exclamative | Negative))
             | (None, A, Some(Exclamative))
@@ -466,6 +557,14 @@ impl FriendlyName for EventTypeEnum {
             CS => labels.change_setter,
             PW => labels.point_won,
             PL => labels.point_lost,
+            YC => labels.yellow_card,
+            RC => labels.red_card,
+            EX => labels.expulsion,
+            DQ => labels.disqualification,
+            OYC => labels.opponent_yellow_card,
+            ORC => labels.opponent_red_card,
+            OEX => labels.opponent_expulsion,
+            ODQ => labels.opponent_disqualification,
         }
     }
 }
@@ -492,6 +591,14 @@ impl FromStr for EventTypeEnum {
             "CS" => Ok(CS),
             "PW" => Ok(PW),
             "PL" => Ok(PL),
+            "YC" => Ok(YC),
+            "RC" => Ok(RC),
+            "EX" => Ok(EX),
+            "DQ" => Ok(DQ),
+            "OYC" => Ok(OYC),
+            "ORC" => Ok(ORC),
+            "OEX" => Ok(OEX),
+            "ODQ" => Ok(ODQ),
             _ => Err(AppError::IO(IOError::Msg(format!(
                 "invalid event type: {}",
                 s

@@ -215,7 +215,7 @@ pub(super) fn replay(
                     let played_with = std::mem::replace(&mut lineup, after.current_lineup.clone());
                     let ball_before = std::mem::replace(&mut ball, after.get_ball_side());
                     // only between two rallies
-                    if event.event_type.changes_lineup() {
+                    if event.event_type.outside_the_rally() {
                         before = Start::of(state, after);
                         return;
                     }

@@ -159,6 +159,9 @@ fn told(event_type: EventTypeEnum, timestamp: DateTime<Utc>, flags: EventFlags) 
 
 /// What the side is told of a point the other side ended with this event.
 fn told_to_the_other(ended_by: EventTypeEnum, won: bool) -> EventTypeEnum {
+    if let Some(told) = ended_by.sanction_of_the_other() {
+        return told;
+    }
     match (won, ended_by) {
         (_, EventTypeEnum::PW) => EventTypeEnum::PL,
         (_, EventTypeEnum::PL) => EventTypeEnum::PW,
@@ -178,6 +181,14 @@ fn close(streams: Streams, point: &Point) -> Streams {
 /// The touch, in a rally being played.
 fn play(streams: Streams, source: usize, side: Side, entry: &EventEntry) -> (Streams, State) {
     let streams = streams.push(side, entry.clone(), source);
+    // a sanction is told to the other team at once, a red card's point with
+    // it: nothing the other side writes is the other half of it
+    if let Some(told) = entry.event_type.sanction_of_the_other() {
+        return (
+            streams.tell(side.other(), told, entry.timestamp, source),
+            State::Playing,
+        );
+    }
     match (winner(side, entry), entry.event_type) {
         (Some(winner), event_type) => (
             streams,
@@ -211,6 +222,7 @@ pub fn project(touches: &[(Side, EventEntry)]) -> Streams {
             State::Told(point)
                 if *side != point.told_by
                     && entry.event_type != EventTypeEnum::S
+                    && entry.event_type.sanction().is_none()
                     && winner(*side, entry) == Some(point.winner) =>
             {
                 (streams.push(*side, entry.clone(), source), State::Playing)
@@ -329,7 +341,7 @@ fn last_touch(touches: &[(Side, EventEntry)]) -> Option<&(Side, EventEntry)> {
     touches
         .iter()
         .rev()
-        .find(|(_, e)| !e.event_type.changes_lineup())
+        .find(|(_, e)| !e.event_type.outside_the_rally())
 }
 
 /// The side of the net the touch of the side leaves the ball on, while
@@ -502,6 +514,8 @@ fn follows(touch: Option<&(Side, EventEntry)>, ball: Side, side: Side, entry: &E
         // a block answers the other side's attack, nothing else
         (B, None) => false,
         (F | PW | PL | R | CL | LR | LF | CS, _) => true,
+        // at a dead ball only: before the serve of either side
+        (e, _) if e.sanction().is_some() => touch.is_none_or(|(s, e)| winner(*s, e).is_some()),
         // the other half of the point
         (_, Some((s, e))) if winner(*s, e).is_some() => fits(e),
         (event_type, Some((_, e))) => fits(e) && touch_admitted(event_type),
