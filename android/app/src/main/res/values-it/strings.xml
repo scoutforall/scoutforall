@@ -866,4 +866,17 @@
     <string name="sanction_on_court">In campo</string>
     <string name="sanction_bench">In panchina</string>
     <string name="sanction_give">Assegna</string>
+    <string name="expulsion">Espulsione</string>
+    <string name="disqualification">Squalifica</string>
+    <string name="expulsion_says">Giallo e rosso in una mano: fuori per il set, nessun punto</string>
+    <string name="disqualification_says">Giallo e rosso in due mani: fuori per la partita, nessun punto</string>
+    <string name="sanction_who_told">Chi</string>
+    <string name="sanction_next">Avanti</string>
+    <string name="sanction_substitution">Chi entra (cambio regolare)</string>
+    <string name="sanction_exceptional">Chi entra (sostituzione eccezionale)</string>
+    <string name="sanction_exceptional_says">Nessun cambio regolare è possibile. Questo non conta, e chi esce non rientra più nella partita.</string>
+    <string name="sanction_new_libero">Nuovo libero</string>
+    <string name="sanction_no_libero">Senza libero</string>
+    <string name="sanction_second_libero">%1$s gioca da libero</string>
+    <string name="sanction_incomplete">Nessuno può entrare: squadra incompleta</string>
 </resources>

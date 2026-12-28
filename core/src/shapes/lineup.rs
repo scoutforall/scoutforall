@@ -1,7 +1,9 @@
 use crate::{
     errors::{AppError, SnapshotError},
     shapes::{
-        enums::{EvalEnum, EventTypeEnum, LineupRulesEnum, PhaseEnum, RoleEnum, ZoneEnum},
+        enums::{
+            CardEnum, EvalEnum, EventTypeEnum, LineupRulesEnum, PhaseEnum, RoleEnum, ZoneEnum,
+        },
         player::PlayerEntry,
         refusal::Refusal,
         snapshot::EventEntry,
@@ -11,7 +13,16 @@ use crate::{
 use std::collections::HashSet;
 use uuid::Uuid;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct SentOff {
+    pub player: Uuid,
+    pub card: CardEnum,
+    /// not back in the match: disqualified, replaced by the exceptional
+    /// substitution, or a libero another was designated for
+    pub for_the_match: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct SubstitutionRecord {
     pub replacement: Uuid, // who's in
     pub replaced: Uuid,    // who's out
@@ -44,6 +55,10 @@ pub struct Lineup {
     // the libero went out in this dead ball: it comes back in, for whoever,
     // after a rally (a completed rally between two libero replacements)
     libero_waiting: bool,
+    // expelled or disqualified: they don't come back
+    sent_off: Vec<SentOff>,
+    // the only libero was sent off and no other designated
+    no_libero: bool,
 }
 
 impl Lineup {
@@ -87,6 +102,8 @@ impl Lineup {
             chosen: false,
             libero_for: None,
             libero_waiting: false,
+            sent_off: vec![],
+            no_libero: false,
         };
         if has_libero {
             // set is started: put the libero in
@@ -786,6 +803,139 @@ impl Lineup {
         }
     }
 
+    /// `replacement` takes the place of `replaced`, and what they are for
+    /// the lineup.
+    fn swap_in(&mut self, replaced: &Uuid, replacement: &Uuid) -> Result<(), AppError> {
+        // on court, or in the place of the player out for the libero: the
+        // libero stays on court
+        match self.find_position(replaced) {
+            Some(pos) => self.try_set(replacement, pos)?,
+            None => self.idle_player = Some(*replacement),
+        }
+        // refresh current_setter if needed
+        if self.current_setter == *replaced {
+            self.current_setter = *replacement;
+        }
+        // the substitute is the one replacing the libero
+        if self.rules != LineupRulesEnum::V1 && self.libero_replacement == Some(*replaced) {
+            self.libero_replacement = Some(*replacement);
+        }
+        // ...and the one the libero is for
+        if self.libero_for == Some(*replaced) {
+            self.libero_for = Some(*replacement);
+        }
+        Ok(())
+    }
+
+    /// Whether the replacement of a sent off player would be a regular
+    /// substitution: a player not used yet, or the one the rules tie them
+    /// to (rule 15.6).
+    pub fn is_legal_substitution(&self, replaced: &Uuid, replacement: &Uuid) -> bool {
+        let used = self
+            .substitutions
+            .iter()
+            .any(|s| s.replaced == *replacement || s.replacement == *replacement);
+        let paired = self.get_enforced_replacement(replaced) == Some(*replacement);
+        self.substitution_refusal(replaced, replacement).is_none() && (!used || paired)
+    }
+
+    /// Sends a player off the set (rules 15.7 and 19.4). A player in the
+    /// game is replaced by `replacement`: a substitution if it's legal,
+    /// the exceptional one otherwise, which doesn't count and keeps the
+    /// sent off player out for the match. The libero leaves the place to
+    /// the second libero; with none, the player they replaced comes back
+    /// and `replacement` is the new libero, if one is designated.
+    pub fn send_off(
+        &mut self,
+        player: &Uuid,
+        card: CardEnum,
+        replacement: Option<Uuid>,
+    ) -> Result<(), AppError> {
+        let mut for_the_match = card == CardEnum::Disqualification;
+        if self.is_acting_libero(player) {
+            match (self.fallback_libero, replacement) {
+                (Some(second), _) => {
+                    if let Some(position) = self.find_position(player) {
+                        self.try_set(&second, position)?;
+                    }
+                    self.current_libero = second;
+                    self.fallback_libero = None;
+                    self.liberos_played.push(second);
+                }
+                (None, new) => {
+                    if self.idle_player.is_some() {
+                        self.libero_goes_out()?;
+                    }
+                    // from here the rules tell where the libero plays
+                    self.chosen = true;
+                    self.libero_waiting = true;
+                    match new {
+                        Some(new) => {
+                            self.current_libero = new;
+                            self.libero_out = false;
+                            self.liberos_played.push(new);
+                            for_the_match = true;
+                        }
+                        None => {
+                            self.libero_out = true;
+                            self.no_libero = true;
+                        }
+                    }
+                }
+            }
+        } else if self.fallback_libero == Some(*player) {
+            self.fallback_libero = None;
+        } else if let (true, Some(replacement)) = (self.is_in_the_game(player), replacement) {
+            match self.is_legal_substitution(player, &replacement) {
+                true => self.add_substitution(player, &replacement)?,
+                false => {
+                    self.swap_in(player, &replacement)?;
+                    for_the_match = true;
+                }
+            }
+        }
+        self.sent_off.push(SentOff {
+            player: *player,
+            card,
+            for_the_match,
+        });
+        Ok(())
+    }
+
+    /// Who can take the place of `player`, sent off: the players neither
+    /// in the game, nor libero, nor sent off.
+    pub fn send_off_candidates<'a>(&self, team: &'a TeamEntry) -> Vec<&'a PlayerEntry> {
+        team.players
+            .iter()
+            .filter(|p| {
+                !p.deleted
+                    && !self.is_in_the_game(&p.id)
+                    && !self.is_sent_off(&p.id)
+                    && self.current_libero != p.id
+                    && self.fallback_libero != Some(p.id)
+            })
+            .collect()
+    }
+
+    /// The players sent off in this set.
+    pub fn get_sent_off(&self) -> &[SentOff] {
+        &self.sent_off
+    }
+
+    pub fn is_sent_off(&self, player_id: &Uuid) -> bool {
+        self.sent_off.iter().any(|s| s.player == *player_id)
+    }
+
+    /// Whether the player is the libero of the team now.
+    pub fn is_acting_libero(&self, player_id: &Uuid) -> bool {
+        !self.no_libero && self.current_libero == *player_id
+    }
+
+    /// Whether the team has no libero left.
+    pub fn has_no_libero(&self) -> bool {
+        self.no_libero
+    }
+
     pub fn add_substitution(
         &mut self,
         replaced: &Uuid,
@@ -798,29 +948,12 @@ impl Lineup {
                 )));
             }
 
-            // on court, or in the place of the player out for the libero:
-            // the libero stays on court
-            match self.find_position(replaced) {
-                Some(pos) => self.try_set(replacement, pos)?,
-                None => self.idle_player = Some(*replacement),
-            }
+            self.swap_in(replaced, replacement)?;
             // add entry into substitutions
             self.substitutions.push(SubstitutionRecord {
                 replaced: *replaced,
                 replacement: *replacement,
             });
-            // refresh current_setter if needed
-            if self.current_setter == *replaced {
-                self.current_setter = *replacement;
-            }
-            // the substitute is the one replacing the libero
-            if self.rules != LineupRulesEnum::V1 && self.libero_replacement == Some(*replaced) {
-                self.libero_replacement = Some(*replacement);
-            }
-            // ...and the one the libero is for
-            if self.libero_for == Some(*replaced) {
-                self.libero_for = Some(*replacement);
-            }
             Ok(())
         } else {
             Err(AppError::Snapshot(SnapshotError::LineupError(format!(
@@ -924,6 +1057,7 @@ impl Lineup {
                 // still open
                 let s = subs[0];
                 if s.replacement == replaced_id
+                    && !self.is_sent_off(&s.replaced)
                     && let Some(player) = team.players.iter().find(|p| p.id == s.replaced)
                 {
                     return vec![(1, player)];
@@ -949,6 +1083,7 @@ impl Lineup {
             .iter()
             .filter(|p| {
                 !p.deleted
+                    && !self.is_sent_off(&p.id)
                     && !options.contains(&p.id)
                     && !excluded.contains(&p.id)
                     && p.id != self.current_libero

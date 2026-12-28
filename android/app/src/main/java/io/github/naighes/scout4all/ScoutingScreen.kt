@@ -147,6 +147,8 @@ import io.github.naighes.scout4all.core.TechniqueEnum
 import io.github.naighes.scout4all.core.CardEnum
 import io.github.naighes.scout4all.core.SanctionTeam
 import io.github.naighes.scout4all.core.SanctionedTo
+import io.github.naighes.scout4all.core.SendOffKind
+import io.github.naighes.scout4all.core.SendOffRow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -316,9 +318,13 @@ class ScoutingViewModel(
     }
 
     /** A card to a team, saved as an event: a red one gives the point. */
-    fun sanction(team: SanctionTeam, card: CardEnum, to: SanctionedTo) = choose("sanction $card") {
-        it.giveSanction(team.sideB, card, to)
+    fun sanction(team: SanctionTeam, card: CardEnum, to: SanctionedTo, replacement: String?) = choose("sanction $card") {
+        it.giveSanction(team.sideB, card, to, replacement)
     }
+
+    /** What sending the player off takes: nothing before the set is read. */
+    fun sendOff(team: SanctionTeam, player: String): SendOffRow =
+        scouting?.sendOff(team.sideB, player) ?: SendOffRow(SendOffKind.NOTHING, emptyList())
 
     fun undo() = choose("undo") {
         it.undo()
@@ -1331,9 +1337,10 @@ private fun LineupChanges(
     if (sanctioning && sanctionable) {
         SanctionSheet(
             sanctions,
-            onGive = { team, card, to ->
+            takes = model::sendOff,
+            onGive = { team, card, to, replacement ->
                 sanctioning = false
-                model.sanction(team, card, to)
+                model.sanction(team, card, to, replacement)
             },
             onDismiss = { sanctioning = false },
         )

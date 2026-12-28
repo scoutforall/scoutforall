@@ -9,7 +9,7 @@ use crate::{
     shapes::{
         court_zone::TargetKind,
         enums::{
-            EvalEnum, EventTypeEnum, FriendlyName, LineupRulesEnum, PhaseEnum, RoleEnum,
+            CardEnum, EvalEnum, EventTypeEnum, FriendlyName, LineupRulesEnum, PhaseEnum, RoleEnum,
             TeamSideEnum,
         },
         flags::BlockersEnum,
@@ -324,6 +324,7 @@ impl Snapshot {
     fn can_come_in(&self, player_id: &Uuid) -> bool {
         let lineup = &self.current_lineup;
         !lineup.is_in_the_game(player_id)
+            && !lineup.is_sent_off(player_id)
             && lineup.get_current_libero() != *player_id
             && lineup.get_fallback_libero() != Some(*player_id)
     }
@@ -438,6 +439,11 @@ impl Snapshot {
     }
 
     fn replacement_issue(&self, event: &EventEntry) -> Option<Refusal> {
+        if let Some((CardEnum::Expulsion | CardEnum::Disqualification, TeamSideEnum::Us)) =
+            event.event_type.sanction()
+        {
+            return self.send_off_issue(event);
+        }
         match (event.event_type, event.target_player) {
             (EventTypeEnum::R, None) => Some(Refusal::MissingReplacement),
             (EventTypeEnum::R, Some(replacement)) if !self.can_come_in(&replacement) => {
@@ -445,6 +451,30 @@ impl Snapshot {
             }
             (EventTypeEnum::R, Some(_)) | (_, None) => None,
             (_, Some(_)) => Some(Refusal::UnexpectedReplacement),
+        }
+    }
+
+    /// Who replaces the player sent off: needed for a player in the game,
+    /// optional for the libero with no second one, none otherwise.
+    fn send_off_issue(&self, event: &EventEntry) -> Option<Refusal> {
+        let lineup = &self.current_lineup;
+        let (needed, allowed) = match event.player {
+            Some(player) if lineup.is_acting_libero(&player) => {
+                (false, lineup.get_fallback_libero().is_none())
+            }
+            Some(player) => {
+                let playing = lineup.is_in_the_game(&player);
+                (playing, playing)
+            }
+            None => (false, false),
+        };
+        match (event.target_player, needed, allowed) {
+            (None, true, _) => Some(Refusal::MissingReplacement),
+            (Some(_), _, false) => Some(Refusal::UnexpectedReplacement),
+            (Some(replacement), _, true) if !self.can_come_in(&replacement) => {
+                Some(Refusal::CantComeIn(replacement))
+            }
+            _ => None,
         }
     }
 
@@ -1035,10 +1065,25 @@ impl Snapshot {
         };
         // the sanctions, at the dead ball
         options.extend([YC, RC, EX, DQ, OYC, ORC, OEX, ODQ]);
+        self.playable_libero_options(&mut options);
+        options
+    }
+
+    /// The options less the changes of a libero the team doesn't have.
+    fn playable_libero_options(&self, options: &mut Vec<EventTypeEnum>) {
+        use EventTypeEnum::{CL, LF, LR};
         if self.current_lineup.get_fallback_libero().is_none() {
             options.retain(|o| *o != CL);
         }
-        options
+        if self.current_lineup.has_no_libero() {
+            options.retain(|o| !matches!(o, CL | LR | LF));
+        }
+    }
+
+    fn drop_libero_options(&mut self) {
+        let mut options = std::mem::take(&mut self.available_options);
+        self.playable_libero_options(&mut options);
+        self.available_options = options;
     }
 
     fn get_next_options(&self, event: &EventEntry) -> Vec<EventTypeEnum> {
@@ -1123,9 +1168,20 @@ impl Snapshot {
                     .add_substitution(&replaced, &replacement)?;
             }
         }
+        if let (
+            Some((card @ (CardEnum::Expulsion | CardEnum::Disqualification), TeamSideEnum::Us)),
+            Some(player),
+        ) = (event.event_type.sanction(), event.player)
+        {
+            self.current_lineup
+                .send_off(&player, card, event.target_player)?;
+        }
         self.set_score(event);
         self.record_stats(event)?;
         self.available_options = self.get_next_options(event);
+        // a card keeps the options there were: less the libero's ones, if
+        // it took one away
+        self.drop_libero_options();
         if event.event_type == EventTypeEnum::CL
             && self.current_lineup.get_fallback_libero().is_some()
         {

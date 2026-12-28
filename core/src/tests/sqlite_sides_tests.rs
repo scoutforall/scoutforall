@@ -894,13 +894,13 @@ mod tests {
         .unwrap();
         let player = session.sanction_players(Side::B)[0].id;
         session
-            .give_sanction(Side::B, Yellow, Sanctioned::Player(player))
+            .give_sanction(Side::B, Yellow, Sanctioned::Player(player), None)
             .await
             .unwrap();
         // a point of A without a cause, then the red card of B
         session.choose_event_of(Side::A, PW).await.unwrap();
         session
-            .give_sanction(Side::B, Red, Sanctioned::Staff)
+            .give_sanction(Side::B, Red, Sanctioned::Staff, None)
             .await
             .unwrap();
         let ours = session.snapshot_of(Side::A).unwrap();

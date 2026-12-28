@@ -866,4 +866,17 @@
     <string name="sanction_on_court">Em quadra</string>
     <string name="sanction_bench">No banco</string>
     <string name="sanction_give">Aplicar</string>
+    <string name="expulsion">Expulsão</string>
+    <string name="disqualification">Desqualificação</string>
+    <string name="expulsion_says">Os dois cartões em uma mão: fora do set, nenhum ponto</string>
+    <string name="disqualification_says">Um cartão em cada mão: fora do jogo, nenhum ponto</string>
+    <string name="sanction_who_told">Quem</string>
+    <string name="sanction_next">Avançar</string>
+    <string name="sanction_substitution">Quem entra (substituição regular)</string>
+    <string name="sanction_exceptional">Quem entra (substituição excepcional)</string>
+    <string name="sanction_exceptional_says">Nenhuma substituição regular é possível. Esta não conta, e quem sai não volta neste jogo.</string>
+    <string name="sanction_new_libero">Novo líbero</string>
+    <string name="sanction_no_libero">Sem líbero</string>
+    <string name="sanction_second_libero">%1$s passa a ser o líbero</string>
+    <string name="sanction_incomplete">Ninguém pode entrar: equipe incompleta</string>
 </resources>

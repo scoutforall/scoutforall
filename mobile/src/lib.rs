@@ -78,8 +78,8 @@ use scout4all_core::{
         training_totals::TrainingTotals,
     },
     scouting::{
-        ChoiceOrder, PlayerChoice, Progress, Sanctioned, ScoutingError, ScoutingSession,
-        ScoutingStep,
+        self, ChoiceOrder, PlayerChoice, Progress, Sanctioned, ScoutingError, ScoutingSession,
+        ScoutingStep, SendOffKind,
     },
     season::{self, SeasonError, SeasonMember},
     server_addons::{
@@ -337,6 +337,26 @@ pub struct SanctionPlayerRow {
     pub name: String,
     pub number: u8,
     pub on_court: bool,
+    /// the card that sent them off: they can't play
+    pub sent_off: Option<CardEnum>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SendOffKind {
+    Nothing,
+    Substitution,
+    Exceptional,
+    SecondLibero,
+    NewLibero,
+    Incomplete,
+}
+
+/// What expelling or disqualifying a player takes: who replaces them.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SendOffRow {
+    pub kind: SendOffKind,
+    /// who can come in; for the second libero, them
+    pub players: Vec<SanctionPlayerRow>,
 }
 
 /// A team in the sanction panel: the cards it can get now (none but at a
@@ -2626,30 +2646,45 @@ impl Scouting {
         .map(|(side, name)| SanctionTeam {
             side_b: side == ScoutSide::B,
             name,
-            cards: [CardEnum::Yellow, CardEnum::Red]
-                .into_iter()
-                .filter(|card| session.can_sanction(side, *card))
-                .collect(),
+            cards: [
+                CardEnum::Yellow,
+                CardEnum::Red,
+                CardEnum::Expulsion,
+                CardEnum::Disqualification,
+            ]
+            .into_iter()
+            .filter(|card| session.can_sanction(side, *card))
+            .collect(),
             players: session
                 .sanction_players(side)
                 .into_iter()
-                .map(|p| SanctionPlayerRow {
-                    id: p.id.to_string(),
-                    name: p.name,
-                    number: p.number,
-                    on_court: p.on_court,
-                })
+                .map(sanction_player_row)
                 .collect(),
         })
         .collect()
     }
 
-    /// Gives a team a card: saved as an event, a red one giving the point.
+    /// What sending the player off takes.
+    pub fn send_off(&self, side_b: bool, player: String) -> Result<SendOffRow, MobileError> {
+        let side = match side_b {
+            true => ScoutSide::B,
+            false => ScoutSide::A,
+        };
+        let takes = self.session().send_off(side, parse_id(&player)?);
+        Ok(SendOffRow {
+            kind: takes.kind,
+            players: takes.choices.into_iter().map(sanction_player_row).collect(),
+        })
+    }
+
+    /// Gives a team a card: saved as an event, a red one giving the point,
+    /// an expulsion or a disqualification with who comes in.
     pub fn give_sanction(
         &self,
         side_b: bool,
         card: CardEnum,
         to: SanctionedTo,
+        replacement: Option<String>,
     ) -> Result<Progress, MobileError> {
         let side = match side_b {
             true => ScoutSide::B,
@@ -2660,8 +2695,12 @@ impl Scouting {
             SanctionedTo::Player { id } => Sanctioned::Player(parse_id(&id)?),
             SanctionedTo::Staff => Sanctioned::Staff,
         };
+        let replacement = replacement.as_deref().map(parse_id).transpose()?;
         let mut session = self.session();
-        self.scouted(self.runtime.block_on(session.give_sanction(side, card, to)))
+        self.scouted(
+            self.runtime
+                .block_on(session.give_sanction(side, card, to, replacement)),
+        )
     }
 
     /// Swaps the side the choices are for (F5): true when it is B's now.
@@ -3570,6 +3609,16 @@ fn technique_choice(t: TechniqueEnum, chosen: bool, labels: &Labels) -> Techniqu
         .map(str::to_string),
         name: t.description(labels),
         chosen,
+    }
+}
+
+fn sanction_player_row(p: scouting::SanctionPlayer) -> SanctionPlayerRow {
+    SanctionPlayerRow {
+        id: p.id.to_string(),
+        name: p.name,
+        number: p.number,
+        on_court: p.on_court,
+        sent_off: p.sent_off,
     }
 }
 
@@ -5292,7 +5341,7 @@ impl Scout4All {
         team_id: String,
         match_id: String,
     ) -> Result<Arc<SetStart>, MobileError> {
-        let m = self.read_match(&team_id, &match_id)?;
+        let m = scouting::without_barred(self.read_match(&team_id, &match_id)?);
         match next_set(&m.get_status()?, &m.team) {
             NextSet::Start(form) => Ok(Arc::new(SetStart {
                 team: m.team,
@@ -5321,7 +5370,11 @@ impl Scout4All {
         match both {
             false => Ok(None),
             true => {
-                let m = self.read_match_of(&team_id, &match_id, MatchSide::B)?;
+                let m = scouting::without_barred(self.read_match_of(
+                    &team_id,
+                    &match_id,
+                    MatchSide::B,
+                )?);
                 match next_set(&m.get_status()?, &m.team) {
                     NextSet::Start(form) => Ok(Some(Arc::new(SetStart {
                         team: m.team,

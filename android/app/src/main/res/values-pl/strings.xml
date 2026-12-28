@@ -887,4 +887,17 @@
     <string name="sanction_on_court">Na boisku</string>
     <string name="sanction_bench">Na ławce</string>
     <string name="sanction_give">Przyznaj</string>
+    <string name="expulsion">Wykluczenie</string>
+    <string name="disqualification">Dyskwalifikacja</string>
+    <string name="expulsion_says">Obie kartki w jednej ręce: poza setem, bez punktu</string>
+    <string name="disqualification_says">Kartki w obu rękach: poza meczem, bez punktu</string>
+    <string name="sanction_who_told">Kto</string>
+    <string name="sanction_next">Dalej</string>
+    <string name="sanction_substitution">Kto wchodzi (zmiana regulaminowa)</string>
+    <string name="sanction_exceptional">Kto wchodzi (zmiana wyjątkowa)</string>
+    <string name="sanction_exceptional_says">Zmiana regulaminowa nie jest możliwa. Ta się nie liczy, a schodzący nie wraca już do meczu.</string>
+    <string name="sanction_new_libero">Nowe libero</string>
+    <string name="sanction_no_libero">Bez libero</string>
+    <string name="sanction_second_libero">%1$s gra jako libero</string>
+    <string name="sanction_incomplete">Nikt nie może wejść: drużyna niekompletna</string>
 </resources>

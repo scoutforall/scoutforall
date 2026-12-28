@@ -417,9 +417,20 @@ impl ScoutingScreen {
         match step {
             sanction::Step::Stay => {}
             sanction::Step::Close => self.sanction = None,
-            sanction::Step::Give(side_b, card, to) => {
+            sanction::Step::Ask(side_b, player) => {
+                match self.scouting.send_off(side_b, player.clone()) {
+                    Ok(takes) => {
+                        if let Some(step) = self.sanction.as_mut().map(|p| p.takes(&player, takes))
+                        {
+                            self.sanctioned(step);
+                        }
+                    }
+                    Err(e) => self.notice = Some(e.to_string()),
+                }
+            }
+            sanction::Step::Give(side_b, card, to, replacement) => {
                 self.sanction = None;
-                let r = self.scouting.give_sanction(side_b, card, to);
+                let r = self.scouting.give_sanction(side_b, card, to, replacement);
                 self.show(r.map_err(|e| e.to_string()));
             }
             sanction::Step::Error(e) => self.notice = Some(self.scouting.message(&e)),
@@ -2219,6 +2230,39 @@ pub(crate) mod tests {
         assert_eq!(last_shirt(&screen), Some(Some(12)));
         assert!(screen.sanction.is_none());
         assert!(screen.notice.is_none());
+    }
+
+    /// An expulsion asks who comes in: the player sent off can't be given
+    /// another card, and nothing is given without saying who.
+    #[test]
+    fn a_player_is_expelled_by_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let core =
+            Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "it".into()).unwrap();
+        let (team, m) = team_with_shirts(&core);
+        let scouting = core.scouting(team.clone(), m.clone()).unwrap();
+        let mut screen = ScoutingScreen::new(scouting, ScoutingKeys::default(), team, m);
+        let on_court = |screen: &ScoutingScreen, number: u8| {
+            screen.scouting.sanction_teams()[0]
+                .players
+                .iter()
+                .find(|p| p.number == number)
+                .is_some_and(|p| p.on_court)
+        };
+        screen.key(SANCTION_KEY);
+        screen.key(key!('3'));
+        // not to the team
+        screen.key(key!(enter));
+        assert!(screen.sanction.is_some() && screen.snapshot.state.events.is_empty());
+        screen.key(key!('1'));
+        screen.key(key!('2'));
+        // who comes in: 33, on the bench
+        assert!(screen.snapshot.state.events.is_empty());
+        screen.key(key!('3'));
+        screen.key(key!('3'));
+        assert!(screen.sanction.is_none() && screen.notice.is_none());
+        assert!(on_court(&screen, 33) && !on_court(&screen, 12));
+        assert_eq!(screen.snapshot.state.score_them, 0);
     }
 
     /// A team whose shirt numbers start the same (3, 30, 31), with a 0 as

@@ -867,4 +867,17 @@
     <string name="sanction_on_court">On court</string>
     <string name="sanction_bench">Bench</string>
     <string name="sanction_give">Give the card</string>
+    <string name="expulsion">Expulsion</string>
+    <string name="disqualification">Disqualification</string>
+    <string name="expulsion_says">Both cards in one hand: out for the set, no point</string>
+    <string name="disqualification_says">One card in each hand: out for the match, no point</string>
+    <string name="sanction_who_told">Who</string>
+    <string name="sanction_next">Next</string>
+    <string name="sanction_substitution">Who comes in (regular substitution)</string>
+    <string name="sanction_exceptional">Who comes in (exceptional substitution)</string>
+    <string name="sanction_exceptional_says">No regular substitution is possible. This one does not count, and who goes out cannot return in this match.</string>
+    <string name="sanction_new_libero">New libero</string>
+    <string name="sanction_no_libero">No libero</string>
+    <string name="sanction_second_libero">%1$s takes over as libero</string>
+    <string name="sanction_incomplete">No one can come in: the team is incomplete</string>
 </resources>

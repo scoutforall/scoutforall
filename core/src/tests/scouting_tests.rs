@@ -867,7 +867,7 @@ mod tests {
     async fn a_sanction_is_given_at_a_dead_ball() {
         use crate::domain::Side;
         use crate::scouting::Sanctioned;
-        use crate::shapes::enums::CardEnum::{Expulsion, Red, Yellow};
+        use crate::shapes::enums::CardEnum::{Red, Yellow};
         let mut s = scouting().await;
         let score = |s: &Scouting| {
             (
@@ -881,21 +881,19 @@ mod tests {
         assert!(players[..7].iter().all(|p| p.on_court) && !players[7].on_court);
         // nobody to choose for the opponent, its players not scouted
         assert!(s.session.sanction_players(Side::B).is_empty());
-        // TODO 027: not before the change it forces
-        assert!(!s.session.can_sanction(Side::A, Expulsion));
         let bench = players[7].id;
         s.session
-            .give_sanction(Side::A, Yellow, Sanctioned::Player(bench))
+            .give_sanction(Side::A, Yellow, Sanctioned::Player(bench), None)
             .await
             .unwrap();
         assert_eq!(score(&s), (0, 0));
         s.session
-            .give_sanction(Side::A, Red, Sanctioned::Staff)
+            .give_sanction(Side::A, Red, Sanctioned::Staff, None)
             .await
             .unwrap();
         assert_eq!(score(&s), (0, 1));
         s.session
-            .give_sanction(Side::B, Red, Sanctioned::Team)
+            .give_sanction(Side::B, Red, Sanctioned::Team, None)
             .await
             .unwrap();
         assert_eq!(score(&s), (1, 1));
@@ -913,10 +911,128 @@ mod tests {
         assert!(!s.session.can_sanction(Side::A, Red));
         assert!(
             s.session
-                .give_sanction(Side::A, Red, Sanctioned::Team)
+                .give_sanction(Side::A, Red, Sanctioned::Team, None)
                 .await
                 .is_err()
         );
+    }
+
+    /// An expulsion brings in a substitute, regular while the rules allow
+    /// one, exceptional after; undo takes the card and the change back
+    /// together.
+    #[tokio::test]
+    async fn a_player_sent_off_is_replaced() {
+        use crate::domain::Side;
+        use crate::scouting::{Sanctioned, SendOffKind};
+        use crate::shapes::enums::CardEnum::{Expulsion, Yellow};
+        let mut roles = ROLES.to_vec();
+        roles.extend([RoleEnum::OutsideHitter, RoleEnum::Setter]);
+        let mut s = scouting_of(&roles, roles.len()).await;
+        let players = s.session.sanction_players(Side::A);
+        let libero = s.session.snapshot().current_lineup.get_current_libero();
+        let starter = players
+            .iter()
+            .find(|p| p.on_court && p.id != libero)
+            .unwrap()
+            .id;
+        let takes = s.session.send_off(Side::A, starter);
+        assert_eq!(takes.kind, SendOffKind::Substitution);
+        let bench = takes.choices[0].id;
+        // somebody has to be told, and somebody to come in
+        for (to, replacement) in [
+            (Sanctioned::Team, None),
+            (Sanctioned::Player(starter), None),
+        ] {
+            assert!(
+                s.session
+                    .give_sanction(Side::A, Expulsion, to, replacement)
+                    .await
+                    .is_err()
+            );
+        }
+        s.session
+            .give_sanction(Side::A, Expulsion, Sanctioned::Player(starter), Some(bench))
+            .await
+            .unwrap();
+        let lineup = &s.session.snapshot().current_lineup;
+        assert!(lineup.is_in_the_game(&bench) && !lineup.is_in_the_game(&starter));
+        assert_eq!(lineup.get_substitutions().len(), 1);
+        assert_eq!(s.session.snapshot().score_them, 0);
+        let out = s.session.sanction_players(Side::A);
+        let told = out.iter().find(|p| p.id == starter).unwrap();
+        assert_eq!(told.sent_off, Some(Expulsion));
+        // the substitute sent off too: only the starter is paired with them,
+        // and the starter is out
+        let takes = s.session.send_off(Side::A, bench);
+        assert_eq!(takes.kind, SendOffKind::Exceptional);
+        assert!(
+            takes
+                .choices
+                .iter()
+                .all(|p| p.id != starter && p.id != bench)
+        );
+        let other = takes.choices[0].id;
+        s.session
+            .give_sanction(Side::A, Expulsion, Sanctioned::Player(bench), Some(other))
+            .await
+            .unwrap();
+        let lineup = &s.session.snapshot().current_lineup;
+        assert!(lineup.is_in_the_game(&other));
+        // it doesn't count
+        assert_eq!(lineup.get_substitutions().len(), 1);
+        assert!(
+            lineup
+                .get_sent_off()
+                .iter()
+                .any(|p| p.player == bench && p.for_the_match)
+        );
+        s.session.undo().await.unwrap();
+        assert_eq!(s.session.step(), ScoutingStep::Event);
+        assert!(s.session.snapshot().current_lineup.is_in_the_game(&bench));
+        // a card to a player undone leaves nothing half chosen
+        s.session
+            .give_sanction(Side::A, Yellow, Sanctioned::Player(other), None)
+            .await
+            .unwrap();
+        s.session.undo().await.unwrap();
+        assert_eq!(s.session.step(), ScoutingStep::Event);
+    }
+
+    /// The only libero sent off: the player they replaced comes back, and
+    /// another is designated, or the team plays without one.
+    #[tokio::test]
+    async fn a_libero_sent_off_can_be_designated_again() {
+        use crate::domain::Side;
+        use crate::scouting::{Sanctioned, SendOffKind};
+        use crate::shapes::enums::CardEnum::Disqualification;
+        for designate in [true, false] {
+            let mut s = scouting().await;
+            let libero = s.session.snapshot().current_lineup.get_current_libero();
+            let takes = s.session.send_off(Side::A, libero);
+            assert_eq!(takes.kind, SendOffKind::NewLibero);
+            let new = designate.then(|| takes.choices[0].id);
+            s.session
+                .give_sanction(Side::A, Disqualification, Sanctioned::Player(libero), new)
+                .await
+                .unwrap();
+            let lineup = &s.session.snapshot().current_lineup;
+            assert!(!lineup.is_in_the_game(&libero));
+            assert_eq!(lineup.has_no_libero(), !designate);
+            assert_eq!(lineup.is_acting_libero(&takes.choices[0].id), designate);
+            assert!(lineup.get_substitutions().is_empty());
+            let options = s.session.snapshot().get_available_options();
+            assert_eq!(options.contains(&LR), designate);
+            // the rallies go on, the new libero in by the rules
+            for _ in 0..4 {
+                assert_eq!(s.session.choose_event(PL).await, Ok(Progress::Saved));
+                assert_eq!(s.session.choose_event(PW).await, Ok(Progress::Saved));
+            }
+            let lineup = &s.session.snapshot().current_lineup;
+            assert!(!lineup.is_in_the_game(&libero));
+            if let Some(new) = new {
+                assert!(lineup.is_in_the_game(&new));
+            }
+        }
     }
 
     /// With the player first, the fault comes before its player: the team
