@@ -8,6 +8,7 @@ mod tests {
     use crate::reporting::logo::{Logo, MatchLogos};
     use crate::reporting::model::{Cell, Point, Report, build_report, build_report_of_both};
     use crate::reporting::pdf::{render_both_pdf, render_match_pdf, render_report_pdf};
+    use crate::shapes::technique::TechniqueEnum;
     use crate::shapes::{
         enums::{EvalEnum, EventTypeEnum, LanguageEnum, LineupRulesEnum, PhaseEnum, TeamSideEnum},
         r#match::MatchEntry,
@@ -314,6 +315,60 @@ mod tests {
         assert_eq!(row_of(lost, labels.no_cause)[1..], ["1", "25", "1"]);
         assert_eq!(row_of(lost, labels.total)[1], "4");
         assert!(report.points_lost.total);
+    }
+
+    #[test]
+    fn the_cards_and_the_penalties() {
+        let labels = EN;
+        let t = Team::new();
+        let mut set = t.rallies();
+        let expelled = EventEntry {
+            target_player: Some(t.opposite),
+            ..ev(EX, Some(t.oh1), None)
+        };
+        let staff = EventEntry {
+            technique: Some(TechniqueEnum::Staff),
+            ..ev(RC, None, None)
+        };
+        // at 2-3: our staff's red card, theirs, one of ours expelled
+        set.events.extend([staff, opp(ORC), expelled]);
+        let m = match_entry(t.team("us"), "them", false, vec![set]);
+        let report = build_report(&m, EN).expect("expected the report");
+        assert_eq!(row_of(&report.points_won.rows, labels.penalties)[1], "1");
+        assert_eq!(row_of(&report.points_won.rows, labels.total)[1], "3");
+        assert_eq!(row_of(&report.points_lost.rows, labels.penalties)[1], "1");
+        assert_eq!(row_of(&report.points_lost.rows, labels.total)[1], "4");
+        let cards = &report.sanctions.as_ref().expect("expected the cards").rows;
+        let named = |id| {
+            let p = m.team.find_player(id).expect("expected the player");
+            format!("{} {}", p.number, p.name)
+        };
+        let (leaves, comes_in) = (named(t.oh1), named(t.opposite));
+        let told: Vec<Vec<&str>> = cards
+            .iter()
+            .map(|r| r.iter().map(String::as_str).collect())
+            .collect();
+        // the home team first: theirs
+        assert_eq!(
+            told,
+            [
+                ["1", "3-2", "us", labels.red_card, labels.staff, ""],
+                ["1", "4-2", "them", labels.red_card, "-", ""],
+                ["1", "4-3", "us", labels.expulsion, &leaves, &comes_in],
+            ]
+        );
+        assert!(away_report().sanctions.is_none());
+        // two teams: each one's own cards, once, under our pages
+        let u = Team::new();
+        let mut theirs = u.rallies();
+        theirs.events.push(ev(YC, Some(u.oh1), None));
+        let b = match_entry(u.team("them"), "us", true, vec![theirs]);
+        let both = build_report_of_both(&m, &b, EN).expect("expected the report");
+        let rows = both.sanctions.expect("expected the cards").rows;
+        let teams: Vec<&str> = rows.iter().map(|r| r[2].as_str()).collect();
+        assert_eq!(teams, ["us", "them", "us"]);
+        assert!(both.opponent.is_some_and(|r| r.sanctions.is_none()));
+        render_report_pdf(&report).expect("expected the pdf");
     }
 
     #[test]

@@ -10,13 +10,14 @@ use crate::localization::Labels;
 use crate::overview::{balance, side_out_possessions};
 use crate::reporting::logo::{Logo, MatchLogos};
 use crate::shapes::enums::{
-    EvalEnum, EventTypeEnum, FriendlyName, PhaseEnum, TeamSideEnum, ZoneEnum,
+    CardEnum, EvalEnum, EventTypeEnum, FriendlyName, PhaseEnum, TeamSideEnum, ZoneEnum,
 };
 use crate::shapes::r#match::MatchEntry;
 use crate::shapes::player::PlayerEntry;
 use crate::shapes::set::SetEntry;
-use crate::shapes::snapshot::Snapshot;
+use crate::shapes::snapshot::{EventEntry, Snapshot};
 use crate::shapes::stats::{FirstRallySummary, Metric, PossessionSummary, Stats, StatsFilter};
+use crate::shapes::technique::TechniqueEnum;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::iter::once;
@@ -45,6 +46,8 @@ pub struct Report {
     pub points_won: Table,
     pub points_lost: Table,
     pub point_sequence: PointSequence,
+    /// the cards given, only when the match has some
+    pub sanctions: Option<Table>,
     /// the two teams side by side, A | B: only when both sides are scouted
     pub versus: Option<Versus>,
     /// the pages of the other team, as the report of its own match
@@ -296,6 +299,7 @@ pub fn build_report(m: &MatchEntry, labels: &Labels) -> Result<Report, AppError>
         points_won: points_won_table(labels, &replay),
         points_lost: points_lost_table(labels, &replay),
         point_sequence: point_sequence(labels, m, &replay),
+        sanctions: sanctions_table(labels, &[m], |_| true),
         versus: None,
         opponent: None,
     })
@@ -334,9 +338,105 @@ pub fn build_report_of_both(
     );
     Ok(Report {
         versus: Some(versus),
-        opponent: Some(Box::new(build_report(b, labels)?)),
+        // the cards once, under our pages: each team's own, which tell
+        // who got them
+        sanctions: sanctions_table(labels, &[a, b], |team| team == TeamSideEnum::Us),
+        opponent: Some(Box::new(Report {
+            sanctions: None,
+            ..build_report(b, labels)?
+        })),
         ..build_report(a, labels)?
     })
+}
+
+/// The cards given in the matches, in order, with the score they were given
+/// at, the home team first: from each match, the ones of the sides `told`
+/// keeps. None when there are none.
+fn sanctions_table(
+    labels: &Labels,
+    matches: &[&MatchEntry],
+    told: impl Fn(TeamSideEnum) -> bool,
+) -> Option<Table> {
+    let mut given = Vec::new();
+    for m in matches {
+        for set in &m.sets {
+            let mut score = (0u8, 0u8);
+            for event in &set.events {
+                if let Some((card, team)) = event.event_type.sanction()
+                    && told(team)
+                {
+                    // by the points played, the same seen from both sides
+                    let played = u16::from(score.0) + u16::from(score.1);
+                    given.push((
+                        (set.set_number, played, event.timestamp),
+                        sanction_row(labels, m, set.set_number, score, card, team, event),
+                    ));
+                }
+                match event.event_type.rally_winner(event.eval) {
+                    Some(TeamSideEnum::Us) => score.0 = score.0.saturating_add(1),
+                    Some(TeamSideEnum::Them) => score.1 = score.1.saturating_add(1),
+                    None => (),
+                }
+            }
+        }
+    }
+    given.sort_by_key(|(at, _)| *at);
+    (!given.is_empty()).then(|| Table {
+        title: labels.sanctions.to_string(),
+        columns: [
+            "set",
+            labels.set_score,
+            labels.card_team,
+            labels.card,
+            labels.player,
+            labels.card_comes_in,
+        ]
+        .map(str::to_string)
+        .to_vec(),
+        rows: given.into_iter().map(|(_, row)| row).collect(),
+        total: false,
+    })
+}
+
+fn sanction_row(
+    labels: &Labels,
+    m: &MatchEntry,
+    set_number: u8,
+    (us, them): (u8, u8),
+    card: CardEnum,
+    team: TeamSideEnum,
+    event: &EventEntry,
+) -> Vec<String> {
+    let player = |id: Option<Uuid>| {
+        id.and_then(|id| m.team.find_player(id))
+            .map(|p| format!("{} {}", p.number, p.name))
+    };
+    let [left, right] = sides(m, us, them);
+    let to = match event.technique {
+        Some(TechniqueEnum::Staff) => Some(labels.staff.to_string()),
+        _ => player(event.player),
+    };
+    let comes_in = match event.technique {
+        Some(TechniqueEnum::Incomplete) => Some(labels.incomplete_team.to_string()),
+        _ => player(event.target_player),
+    };
+    vec![
+        set_number.to_string(),
+        format!("{left}-{right}"),
+        match team {
+            TeamSideEnum::Us => m.team.name.clone(),
+            TeamSideEnum::Them => m.opponent.clone(),
+        },
+        match card {
+            CardEnum::Yellow => labels.yellow_card,
+            CardEnum::Red => labels.red_card,
+            CardEnum::Expulsion => labels.expulsion,
+            CardEnum::Disqualification => labels.disqualification,
+        }
+        .to_string(),
+        to.unwrap_or_else(|| "-".to_string()),
+        comes_in.unwrap_or_default(),
+    ]
 }
 
 fn versus(labels: &Labels, names: [&String; 2], stats: [&Stats; 2]) -> Versus {
@@ -1176,21 +1276,29 @@ fn origin_table(
     title: &str,
     replay: &Replay,
     sources: Vec<(&str, &dyn Fn(&Stats) -> u32)>,
-    no_cause: EventTypeEnum,
+    (penalty, no_cause): (EventTypeEnum, EventTypeEnum),
 ) -> Table {
     let stats = once(&replay.stats)
         .chain(replay.sets.iter().map(|(_, snapshot)| &snapshot.stats))
         .collect::<Vec<_>>();
     let all = StatsFilter::default();
-    let no_cause_count = |s: &Stats| s.event_count(no_cause, None, &all);
+    let counted = |event_type| {
+        let all = &all;
+        stats
+            .iter()
+            .map(|s| s.event_count(event_type, None, all))
+            .collect::<Vec<_>>()
+    };
     let counts: Vec<(&str, Vec<u32>)> = sources
         .iter()
         .map(|(label, count)| (*label, stats.iter().map(|s| count(s)).collect()))
+        // the ones only some matches have
         .chain(
-            Some((
-                labels.no_cause,
-                stats.iter().map(|s| no_cause_count(s)).collect::<Vec<_>>(),
-            ))
+            [
+                (labels.penalties, counted(penalty)),
+                (labels.no_cause, counted(no_cause)),
+            ]
+            .into_iter()
             .filter(|(_, c)| c.first().is_some_and(|n| *n > 0)),
         )
         .collect();
@@ -1246,7 +1354,7 @@ fn points_won_table(labels: &Labels, replay: &Replay) -> Table {
             (labels.block, &count(B, Some(Perfect))),
             (labels.opponent_errors, &count(OE, None)),
         ],
-        PW,
+        (ORC, PW),
     )
 }
 
@@ -1275,7 +1383,7 @@ fn points_lost_table(labels: &Labels, replay: &Replay) -> Table {
             (labels.defense, &count(D, Some(Error))),
             (labels.faults, &count(F, None)),
         ],
-        PL,
+        (RC, PL),
     )
 }
 
