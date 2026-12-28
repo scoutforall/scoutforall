@@ -9,6 +9,7 @@ use {
         charts::{self, Trend},
         court::{Content, Court, Touch},
         keymap, notice,
+        sanction::{self, SanctionPanel},
         strings::Strings,
         theme::{self, Colors, SIZE_BODY, SIZE_SCORE, SIZE_SMALL, grade_color},
         ui,
@@ -30,8 +31,8 @@ use {
         },
     },
     scout4all_keys::{
-        BACK_KEY, BLOCKERS_KEY, KeyCombination, PlayerKeysEnum, STATS_KEY, SWAP_SIDE_KEY,
-        ScoutingKeys, ScoutingOptionEnum, UNDO_KEY, ZONE_KEY, key,
+        BACK_KEY, BLOCKERS_KEY, KeyCombination, PlayerKeysEnum, SANCTION_KEY, STATS_KEY,
+        SWAP_SIDE_KEY, ScoutingKeys, ScoutingOptionEnum, UNDO_KEY, ZONE_KEY, key,
         shirt::{self, Pick},
     },
     scout4all_mobile::{
@@ -77,6 +78,9 @@ pub enum Message {
     Recent(bool),
     Series(usize),
     Dismiss,
+    /// F6: the sanction panel, opened or closed
+    Sanctions,
+    Sanction(sanction::Message),
 }
 
 /// What the screen does after a message or a key.
@@ -107,6 +111,8 @@ struct Snapshot {
     stats: Option<LiveStats>,
     /// B's, to compare with `stats`
     versus: Option<LiveStats>,
+    /// a card can be given now: the ball is still
+    cards: bool,
 }
 
 /// What the statistics show, of a match scouted on both sides.
@@ -125,6 +131,8 @@ pub struct ScoutingScreen {
     pub match_id: String,
     scouting: Arc<Scouting>,
     keys: ScoutingKeys,
+    /// open in place of the choices
+    sanction: Option<SanctionPanel>,
     snapshot: Snapshot,
     /// the cursor of the arrows on the court where the ball went
     target_cursor: Option<CourtCell>,
@@ -173,6 +181,7 @@ impl ScoutingScreen {
             match_id,
             scouting,
             keys,
+            sanction: None,
             snapshot,
             target_cursor: None,
             net_cursor: None,
@@ -261,6 +270,22 @@ impl ScoutingScreen {
         let mobile = |r: Result<Progress, MobileError>| r.map_err(|e| e.to_string());
         let outcome = match message {
             Message::Dismiss => return self.dismiss(),
+            Message::Sanctions => {
+                self.sanction = match self.sanction {
+                    Some(_) => None,
+                    None => SanctionPanel::open(
+                        self.scouting.sanction_teams(),
+                        self.snapshot.state.side_b,
+                    ),
+                };
+                Outcome::Stay
+            }
+            Message::Sanction(message) => {
+                if let Some(step) = self.sanction.as_mut().map(|p| p.update(message)) {
+                    self.sanctioned(step);
+                }
+                Outcome::Stay
+            }
             Message::Event(side_b, e) => {
                 let r = mobile(self.scouting.choose_event_of(side_b, e));
                 self.show(r);
@@ -388,6 +413,19 @@ impl ScoutingScreen {
         }
     }
 
+    fn sanctioned(&mut self, step: sanction::Step) {
+        match step {
+            sanction::Step::Stay => {}
+            sanction::Step::Close => self.sanction = None,
+            sanction::Step::Give(side_b, card, to) => {
+                self.sanction = None;
+                let r = self.scouting.give_sanction(side_b, card, to);
+                self.show(r.map_err(|e| e.to_string()));
+            }
+            sanction::Step::Error(e) => self.notice = Some(self.scouting.message(&e)),
+        }
+    }
+
     fn option(&mut self, option: ScoutingOptionEnum) {
         match option {
             ScoutingOptionEnum::InvertedP1 => self.with(|s, _| {
@@ -411,6 +449,17 @@ impl ScoutingScreen {
     pub fn key(&mut self, ck: KeyCombination) -> Outcome {
         if self.notice.is_some() {
             return self.dismiss();
+        }
+        if ck == SANCTION_KEY {
+            return self.update(Message::Sanctions);
+        }
+        // the panel takes all the keys but the statistics
+        if ck != STATS_KEY
+            && let Some(step) = self.sanction.as_mut().map(|p| p.key(ck))
+        {
+            self.sanctioned(step);
+            self.refresh();
+            return Outcome::Stay;
         }
         let step = self.with(|s, _| s.step());
         match (ck, step) {
@@ -802,6 +851,10 @@ fn read(scouting: &Scouting, match_scope: bool, view: StatsView, filter: DetailF
             StatsView::A | StatsView::B => None,
         },
         state,
+        cards: scouting
+            .sanction_teams()
+            .iter()
+            .any(|t| !t.cards.is_empty()),
     }
 }
 
@@ -983,6 +1036,18 @@ impl ScoutingScreen {
                 c,
             )
         }))
+        // while the ball is still
+        .push(
+            (st.step == ScoutingStep::Event && self.sanction.is_none() && self.snapshot.cards)
+                .then(|| {
+                    ui::pill(
+                        &format!("{} {}", keymap::label(&SANCTION_KEY, s), s.sanction),
+                        false,
+                        Some(Message::Sanctions),
+                        c,
+                    )
+                }),
+        )
         .spacing(6)
         .wrap();
         // the phase at a glance: its color, its icon, its name; then the
@@ -1054,6 +1119,10 @@ impl ScoutingScreen {
         c: Colors,
         compact: bool,
     ) -> Element<'a, Message> {
+        if let Some(panel) = &self.sanction {
+            let list = panel.view(s, c).map(Message::Sanction);
+            return ui::tall_panel(None, list, None, c);
+        }
         let snap = &self.snapshot;
         let st = &snap.state;
         let mut list = Column::new().spacing(2);
@@ -2120,6 +2189,37 @@ pub(crate) mod tests {
         scout4all_core::{scouting::ChoiceOrder, shapes::enums::LanguageEnum},
         scout4all_mobile::Scout4All,
     };
+
+    /// F6, the card by its key, then who by the shirt number: a red card
+    /// is the opponent's point. Esc goes a step back.
+    #[test]
+    fn a_card_is_given_by_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let core =
+            Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "it".into()).unwrap();
+        let (team, m) = team_with_shirts(&core);
+        let scouting = core.scouting(team.clone(), m.clone()).unwrap();
+        let mut screen = ScoutingScreen::new(scouting, ScoutingKeys::default(), team, m);
+        assert!(screen.snapshot.cards);
+        screen.key(SANCTION_KEY);
+        screen.key(key!('1'));
+        // back from the card, then out of the panel
+        screen.key(BACK_KEY);
+        screen.key(BACK_KEY);
+        assert!(screen.sanction.is_none());
+        screen.key(SANCTION_KEY);
+        screen.key(key!('1'));
+        screen.key(key!('s'));
+        assert_eq!(screen.snapshot.state.score_them, 0);
+        screen.key(SANCTION_KEY);
+        screen.key(key!('2'));
+        screen.key(key!('1'));
+        screen.key(key!('2'));
+        assert_eq!(screen.snapshot.state.score_them, 1);
+        assert_eq!(last_shirt(&screen), Some(Some(12)));
+        assert!(screen.sanction.is_none());
+        assert!(screen.notice.is_none());
+    }
 
     /// A team whose shirt numbers start the same (3, 30, 31), with a 0 as
     /// libero (in for the 1) and two on the bench, in its first set: we

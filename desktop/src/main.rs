@@ -40,6 +40,7 @@ mod period;
 mod player_stats;
 mod profile;
 mod reveal;
+mod sanction;
 mod scouting;
 mod settings;
 mod share;

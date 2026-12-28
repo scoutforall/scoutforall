@@ -34,6 +34,8 @@ pub const PREVIEW_KEY: KeyCombination = key!(f4);
 /// Scouting both teams, swaps the side the choices are for: the ball isn't
 /// where it seems.
 pub const SWAP_SIDE_KEY: KeyCombination = key!(f5);
+/// Gives a team a card, while the ball is still.
+pub const SANCTION_KEY: KeyCombination = key!(f6);
 
 /// Move the cursor on the court where the ball went, while evaluating.
 pub const ZONE_CURSOR_KEYS: [KeyCombination; 4] = [key!(left), key!(up), key!(down), key!(right)];
@@ -54,6 +56,7 @@ pub fn is_reserved_key(ck: &KeyCombination) -> bool {
         STATS_KEY,
         PREVIEW_KEY,
         SWAP_SIDE_KEY,
+        SANCTION_KEY,
         ZONE_KEY,
         BLOCKERS_KEY,
     ]
@@ -763,12 +766,13 @@ fn test_fixed_keys() {
         key!(f3),
         key!(f4),
         key!(f5),
+        key!(f6),
         key!('0'),
         key!('9'),
     ] {
         assert!(is_fixed_key(&ck), "{ck}");
     }
-    for ck in [key!(a), key!(u), key!(f6), key!('+'), key!(ctrl - '1')] {
+    for ck in [key!(a), key!(u), key!(f7), key!('+'), key!(ctrl - '1')] {
         assert!(!is_fixed_key(&ck), "{ck}");
     }
 }
