@@ -154,6 +154,9 @@ pub struct Snapshot {
     pub partials: Vec<(u8, u8)>, // (us, them)
     /// the team winning each rally, in order
     pub points: Vec<TeamSideEnum>,
+    /// the last of `points`, given to a team because the other was declared
+    /// incomplete: no rally played them
+    pub awarded: u8,
     set_number: u8,
     // the events that can come next
     available_options: Vec<EventTypeEnum>,
@@ -242,6 +245,7 @@ impl Snapshot {
             last_event: None,
             partials: vec![],
             points: vec![],
+            awarded: 0,
             set_number: set_entry.set_number,
             available_options: vec![],
             pending_freeball: false,
@@ -458,6 +462,17 @@ impl Snapshot {
     /// optional for the libero with no second one, none otherwise.
     fn send_off_issue(&self, event: &EventEntry) -> Option<Refusal> {
         let lineup = &self.current_lineup;
+        // nobody comes in: only for a player leaving a place in the game
+        if event.technique == Some(TechniqueEnum::Incomplete) {
+            let leaves = event
+                .player
+                .is_some_and(|p| lineup.is_in_the_game(&p) && !lineup.is_acting_libero(&p));
+            return match (leaves, event.target_player) {
+                (false, _) => Some(Refusal::MissingPlayer),
+                (true, Some(_)) => Some(Refusal::UnexpectedReplacement),
+                (true, None) => None,
+            };
+        }
         let (needed, allowed) = match event.player {
             Some(player) if lineup.is_acting_libero(&player) => {
                 (false, lineup.get_fallback_libero().is_none())
@@ -618,23 +633,64 @@ impl Snapshot {
             .collect()
     }
 
+    /// The points of the rallies played, without the ones awarded.
+    pub fn played_points(&self) -> &[TeamSideEnum] {
+        let played = self.points.len().saturating_sub(usize::from(self.awarded));
+        self.points.get(..played).unwrap_or_default()
+    }
+
+    /// The final score, winner first, if `incomplete` were declared
+    /// incomplete now: the other team gets the points it needs to win the
+    /// set, the incomplete one keeps its own.
+    pub fn score_if_incomplete(&self, incomplete: TeamSideEnum) -> (u8, u8) {
+        let target = if self.set_number == 5 {
+            TIE_BREAK_SET_TARGET_SCORE
+        } else {
+            DEFAULT_SET_TARGET_SCORE
+        };
+        let kept = match incomplete {
+            TeamSideEnum::Us => self.score_us,
+            TeamSideEnum::Them => self.score_them,
+        };
+        (target.max(kept.saturating_add(2)), kept)
+    }
+
     fn set_score(&mut self, event: &EventEntry) {
         if let Some(side) = event.event_type.rally_winner(event.eval) {
-            let (score, opponent_score) = match side {
-                TeamSideEnum::Us => (&mut self.score_us, self.score_them),
-                TeamSideEnum::Them => (&mut self.score_them, self.score_us),
+            self.add_point(side);
+        }
+        let incomplete = event
+            .event_type
+            .sanction()
+            .filter(|_| event.technique == Some(TechniqueEnum::Incomplete));
+        if let Some((_, team)) = incomplete {
+            let (winning, _) = self.score_if_incomplete(team);
+            let (winner, has) = match team {
+                TeamSideEnum::Us => (TeamSideEnum::Them, self.score_them),
+                TeamSideEnum::Them => (TeamSideEnum::Us, self.score_us),
             };
-            *score += 1;
-            self.points.push(side);
-            // keep track of the partials
-            let partials = if self.set_number == 5 {
-                TIE_BREAK_SET_PARTIALS
-            } else {
-                DEFAULT_SET_PARTIALS
-            };
-            if partials.contains(&*score) && *score > opponent_score {
-                self.partials.push((self.score_us, self.score_them));
+            for _ in has..winning {
+                self.add_point(winner);
+                self.awarded = self.awarded.saturating_add(1);
             }
+        }
+    }
+
+    fn add_point(&mut self, side: TeamSideEnum) {
+        let (score, opponent_score) = match side {
+            TeamSideEnum::Us => (&mut self.score_us, self.score_them),
+            TeamSideEnum::Them => (&mut self.score_them, self.score_us),
+        };
+        *score += 1;
+        self.points.push(side);
+        // keep track of the partials
+        let partials = if self.set_number == 5 {
+            TIE_BREAK_SET_PARTIALS
+        } else {
+            DEFAULT_SET_PARTIALS
+        };
+        if partials.contains(&*score) && *score > opponent_score {
+            self.partials.push((self.score_us, self.score_them));
         }
     }
 

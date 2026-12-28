@@ -106,6 +106,24 @@ class ScoutingTest {
     }
 
     @Test
+    fun aTeamWithNobodyToComeInLosesTheSet() {
+        // nobody on the bench
+        show()
+        val scouting = core { it.scouting(team, match) }
+        val expelled = scouting.sanctionTeams()[0].players.first { it.onCourt && it.number.toInt() != 6 }
+        rule.onNode(hasContentDescription(string(R.string.lineup)) and hasClickAction()).performClick()
+        touch(string(R.string.sanction))
+        rule.waitForText(string(R.string.sanction_who))
+        rule.onNode(hasText(string(R.string.expulsion)) and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText("${expelled.number} ${expelled.name}") and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText(string(R.string.sanction_next)) and hasClickAction()).performClick()
+        rule.waitForText("25-0", substring = true)
+        rule.onNode(hasText(string(R.string.sanction_close_set)) and hasClickAction()).performClick()
+        rule.waitForText(string(R.string.set_lost, 1))
+        rule.waitForText(string(R.string.score_to, 0, 25), substring = true)
+    }
+
+    @Test
     fun anAceIsOurPoint() {
         show()
         touch("#")

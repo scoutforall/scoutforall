@@ -1035,6 +1035,52 @@ mod tests {
         }
     }
 
+    /// Nobody can come in for the player expelled: the team is incomplete
+    /// and the other one gets the points to win the set, which no rally
+    /// played.
+    #[tokio::test]
+    async fn an_incomplete_team_loses_the_set() {
+        use crate::domain::Side;
+        use crate::scouting::{Sanctioned, SendOffKind};
+        use crate::shapes::enums::{CardEnum::Expulsion, TeamSideEnum};
+        let mut s = scouting().await;
+        for _ in 0..24 {
+            assert_eq!(s.session.choose_event(PW).await, Ok(Progress::Saved));
+        }
+        // send the same place off until nobody is left
+        let libero = s.session.snapshot().current_lineup.get_current_libero();
+        let mut leaving = s
+            .session
+            .sanction_players(Side::A)
+            .iter()
+            .find(|p| p.on_court && p.id != libero)
+            .unwrap()
+            .id;
+        let takes = loop {
+            let takes = s.session.send_off(Side::A, leaving);
+            if takes.kind == SendOffKind::Incomplete {
+                break takes;
+            }
+            let next = takes.choices[0].id;
+            s.session
+                .give_sanction(Side::A, Expulsion, Sanctioned::Player(leaving), Some(next))
+                .await
+                .unwrap();
+            leaving = next;
+        };
+        assert_eq!(takes.set_ends, Some((26, 24)));
+        let given = s
+            .session
+            .give_sanction(Side::A, Expulsion, Sanctioned::Player(leaving), None)
+            .await;
+        assert_eq!(given, Ok(Progress::SetOver));
+        let snapshot = s.session.snapshot();
+        assert_eq!((snapshot.score_us, snapshot.score_them), (24, 26));
+        assert_eq!(snapshot.get_set_winner(1), Some(TeamSideEnum::Them));
+        assert_eq!(snapshot.awarded, 26);
+        assert_eq!(snapshot.played_points().len(), 24);
+    }
+
     /// With the player first, the fault comes before its player: the team
     /// can make it too.
     #[tokio::test]
@@ -1811,7 +1857,9 @@ mod tests {
                 .into_iter()
                 .filter_map(|t| match t {
                     TechniqueEnum::Set(set) => Some(set),
-                    TechniqueEnum::Serve(_) | TechniqueEnum::Staff => None,
+                    TechniqueEnum::Serve(_) | TechniqueEnum::Staff | TechniqueEnum::Incomplete => {
+                        None
+                    }
                 })
                 .collect()
         };

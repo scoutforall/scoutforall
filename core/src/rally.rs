@@ -24,6 +24,7 @@ use crate::{
         flags::EventFlags,
         set::SetEntry,
         snapshot::{EventEntry, Snapshot},
+        technique::TechniqueEnum,
     },
 };
 use chrono::{DateTime, Utc};
@@ -78,8 +79,23 @@ impl Streams {
         timestamp: DateTime<Utc>,
         source: usize,
     ) -> Self {
+        self.tell_with(side, event_type, None, timestamp, source)
+    }
+
+    fn tell_with(
+        self,
+        side: Side,
+        event_type: EventTypeEnum,
+        technique: Option<TechniqueEnum>,
+        timestamp: DateTime<Utc>,
+        source: usize,
+    ) -> Self {
         let flags = going_on(self.of(side).last().map(|p| &p.entry));
-        self.push(side, told(event_type, timestamp, flags), source)
+        let entry = EventEntry {
+            technique,
+            ..told(event_type, timestamp, flags)
+        };
+        self.push(side, entry, source)
     }
 
     fn push(mut self, side: Side, entry: EventEntry, source: usize) -> Self {
@@ -184,8 +200,10 @@ fn play(streams: Streams, source: usize, side: Side, entry: &EventEntry) -> (Str
     // a sanction is told to the other team at once, a red card's point with
     // it: nothing the other side writes is the other half of it
     if let Some(told) = entry.event_type.sanction_of_the_other() {
+        // an incomplete team gives the other the set: told with it
+        let technique = entry.technique.filter(|t| *t == TechniqueEnum::Incomplete);
         return (
-            streams.tell(side.other(), told, entry.timestamp, source),
+            streams.tell_with(side.other(), told, technique, entry.timestamp, source),
             State::Playing,
         );
     }

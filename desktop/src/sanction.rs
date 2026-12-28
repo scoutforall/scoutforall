@@ -236,6 +236,7 @@ impl SanctionPanel {
                     Err(e) => Step::Error(e),
                 }
             }
+            SendOffKind::Incomplete if enter => self.update(Message::ComesIn(None)),
             SendOffKind::SecondLibero | SendOffKind::Nothing | SendOffKind::Incomplete => {
                 Step::Stay
             }
@@ -463,7 +464,23 @@ impl SanctionPanel {
             SendOffKind::Exceptional => s.sanction_exceptional.to_string(),
             SendOffKind::NewLibero => s.sanction_new_libero.to_string(),
             SendOffKind::SecondLibero => s.sanction_second_libero.replacen("{}", &second, 1),
-            SendOffKind::Incomplete | SendOffKind::Nothing => s.sanction_incomplete.to_string(),
+            // the other team, and the score giving it the set
+            SendOffKind::Incomplete => {
+                let other = self
+                    .teams
+                    .iter()
+                    .find(|t| t.side_b != self.side_b)
+                    .map(|t| t.name.as_str())
+                    .unwrap_or_default();
+                let ends = takes
+                    .set_ends
+                    .map(|e| format!("{}-{}", e.winner, e.loser))
+                    .unwrap_or_default();
+                s.sanction_incomplete
+                    .replacen("{}", other, 1)
+                    .replacen("{}", &ends, 1)
+            }
+            SendOffKind::Nothing => String::new(),
         };
         list = list.push(container(ui::body(title)).padding(Padding::from([4, 6])));
         if takes.kind == SendOffKind::Exceptional {
@@ -505,7 +522,16 @@ impl SanctionPanel {
                     ));
                 }
             }
-            SendOffKind::Incomplete | SendOffKind::Nothing => {}
+            SendOffKind::Incomplete => {
+                list = list.push(ui::choice(
+                    enter.clone(),
+                    ui::body(s.sanction_close_set),
+                    false,
+                    Some(Message::ComesIn(None)),
+                    c,
+                ));
+            }
+            SendOffKind::Nothing => {}
         }
         if takes.kind == SendOffKind::NewLibero && self.typed.is_empty() {
             list = list.push(ui::choice(

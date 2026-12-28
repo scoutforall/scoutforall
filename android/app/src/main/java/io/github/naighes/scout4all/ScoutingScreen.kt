@@ -324,7 +324,7 @@ class ScoutingViewModel(
 
     /** What sending the player off takes: nothing before the set is read. */
     fun sendOff(team: SanctionTeam, player: String): SendOffRow =
-        scouting?.sendOff(team.sideB, player) ?: SendOffRow(SendOffKind.NOTHING, emptyList())
+        scouting?.sendOff(team.sideB, player) ?: SendOffRow(SendOffKind.NOTHING, emptyList(), null)
 
     fun undo() = choose("undo") {
         it.undo()

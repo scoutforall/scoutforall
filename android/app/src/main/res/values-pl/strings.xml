@@ -899,5 +899,6 @@
     <string name="sanction_new_libero">Nowe libero</string>
     <string name="sanction_no_libero">Bez libero</string>
     <string name="sanction_second_libero">%1$s gra jako libero</string>
-    <string name="sanction_incomplete">Nikt nie może wejść: drużyna niekompletna</string>
+    <string name="sanction_incomplete">Drużyna niekompletna: set dla %1$s %2$d-%3$d</string>
+    <string name="sanction_close_set">Przyznaj i zakończ set</string>
 </resources>

@@ -73,6 +73,8 @@ pub struct SendOff {
     pub kind: SendOffKind,
     /// who can come in, by number
     pub choices: Vec<SanctionPlayer>,
+    /// for an incomplete team: the final score of the set, winner first
+    pub set_ends: Option<(u8, u8)>,
 }
 
 /// A player a sanction can be given to.
@@ -1017,6 +1019,7 @@ impl ScoutingSession {
         let nothing = SendOff {
             kind: SendOffKind::Nothing,
             choices: vec![],
+            set_ends: None,
         };
         let (Some(team), Some(snapshot)) = (self.team_of(side), self.snapshot_of(side)) else {
             return nothing;
@@ -1046,10 +1049,12 @@ impl ScoutingSession {
                 Some(second) => SendOff {
                     kind: SendOffKind::SecondLibero,
                     choices: shown(team.players.iter().filter(|p| p.id == second).collect()),
+                    set_ends: None,
                 },
                 None => SendOff {
                     kind: SendOffKind::NewLibero,
                     choices: shown(candidates),
+                    set_ends: None,
                 },
             };
         }
@@ -1069,6 +1074,8 @@ impl ScoutingSession {
         SendOff {
             kind,
             choices: shown(choices),
+            set_ends: (kind == SendOffKind::Incomplete)
+                .then(|| snapshot.score_if_incomplete(crate::shapes::enums::TeamSideEnum::Us)),
         }
     }
 
@@ -1105,6 +1112,7 @@ impl ScoutingSession {
                 | None,
                 None,
             ) => true,
+            (Some(SendOffKind::Incomplete), None) => true,
             _ => false,
         };
         if !fits {
@@ -1117,6 +1125,11 @@ impl ScoutingSession {
         if !self.can_sanction(side, card) || !known {
             return Err(ScoutingError::EventNotAvailable(event_type));
         }
+        let technique = match (to, takes.map(|t| t.kind)) {
+            (Sanctioned::Staff, _) => Some(TechniqueEnum::Staff),
+            (_, Some(SendOffKind::Incomplete)) => Some(TechniqueEnum::Incomplete),
+            _ => None,
+        };
         let before = self.side;
         self.side = saved_side;
         let saved = self
@@ -1129,7 +1142,7 @@ impl ScoutingSession {
                     Sanctioned::Team | Sanctioned::Staff => None,
                 },
                 target_player: replacement,
-                technique: (to == Sanctioned::Staff).then_some(TechniqueEnum::Staff),
+                technique,
                 flags: Default::default(),
                 attack: Default::default(),
             })
@@ -1314,7 +1327,7 @@ impl ScoutingSession {
             .iter()
             .filter_map(|t| match t {
                 TechniqueEnum::Set(set) => Some(*set),
-                TechniqueEnum::Serve(_) | TechniqueEnum::Staff => None,
+                TechniqueEnum::Serve(_) | TechniqueEnum::Staff | TechniqueEnum::Incomplete => None,
             })
             .collect();
         if sets.is_empty() {

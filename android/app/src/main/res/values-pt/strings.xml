@@ -878,5 +878,6 @@
     <string name="sanction_new_libero">Novo líbero</string>
     <string name="sanction_no_libero">Sem líbero</string>
     <string name="sanction_second_libero">%1$s passa a ser o líbero</string>
-    <string name="sanction_incomplete">Ninguém pode entrar: equipe incompleta</string>
+    <string name="sanction_incomplete">Equipe incompleta: o set vai para %1$s %2$d-%3$d</string>
+    <string name="sanction_close_set">Aplicar e encerrar o set</string>
 </resources>

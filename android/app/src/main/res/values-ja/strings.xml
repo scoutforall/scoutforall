@@ -866,5 +866,6 @@
     <string name="sanction_new_libero">新しいリベロ</string>
     <string name="sanction_no_libero">リベロなし</string>
     <string name="sanction_second_libero">%1$sがリベロになります</string>
-    <string name="sanction_incomplete">交代できる選手がいません：不完全なチーム</string>
+    <string name="sanction_incomplete">不完全なチーム：セットは%1$s %2$d-%3$d</string>
+    <string name="sanction_close_set">与えてセットを終了</string>
 </resources>

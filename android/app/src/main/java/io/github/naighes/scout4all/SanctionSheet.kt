@@ -97,7 +97,7 @@ fun SanctionSheet(
                         "${cardName(card!!)} · ${sentOff.number} ${sentOff.name}",
                         style = MaterialTheme.typography.titleLarge,
                     )
-                    WhoComesIn(page, replacement, noLibero) { id ->
+                    WhoComesIn(page, other.name, replacement, noLibero) { id ->
                         replacement = id
                         noLibero = id == null
                     }
@@ -150,7 +150,6 @@ fun SanctionSheet(
             val ready = card != null && card in team.cards && told && sentOff?.sentOff == null && when (page?.kind) {
                 SendOffKind.SUBSTITUTION, SendOffKind.EXCEPTIONAL -> replacement != null
                 SendOffKind.NEW_LIBERO -> replacement != null || noLibero
-                SendOffKind.INCOMPLETE -> false
                 else -> true
             }
             // whether the card chosen takes a second page
@@ -172,7 +171,14 @@ fun SanctionSheet(
                 },
                 enabled = ready,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            ) { Text(stringResource(if (more != null) R.string.sanction_next else R.string.sanction_give)) }
+            ) {
+                val label = when {
+                    more != null -> R.string.sanction_next
+                    page?.kind == SendOffKind.INCOMPLETE -> R.string.sanction_close_set
+                    else -> R.string.sanction_give
+                }
+                Text(stringResource(label))
+            }
         }
     }
 }
@@ -248,14 +254,23 @@ private fun PlayerChip(player: SanctionPlayerRow, to: SanctionedTo, onChoose: (S
 /** Who takes the place of the player sent off, saying how. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WhoComesIn(takes: SendOffRow, chosen: String?, noLibero: Boolean, onChoose: (String?) -> Unit) {
+private fun WhoComesIn(
+    takes: SendOffRow,
+    opponent: String,
+    chosen: String?,
+    noLibero: Boolean,
+    onChoose: (String?) -> Unit,
+) {
     val title = when (takes.kind) {
         SendOffKind.SUBSTITUTION -> stringResource(R.string.sanction_substitution)
         SendOffKind.EXCEPTIONAL -> stringResource(R.string.sanction_exceptional)
         SendOffKind.NEW_LIBERO -> stringResource(R.string.sanction_new_libero)
         SendOffKind.SECOND_LIBERO ->
             stringResource(R.string.sanction_second_libero, takes.players.firstOrNull()?.let { "${it.number} ${it.name}" } ?: "")
-        SendOffKind.INCOMPLETE -> stringResource(R.string.sanction_incomplete)
+        // the other team, and the score giving it the set
+        SendOffKind.INCOMPLETE -> takes.setEnds?.let {
+            stringResource(R.string.sanction_incomplete, opponent, it.winner.toInt(), it.loser.toInt())
+        } ?: ""
         SendOffKind.NOTHING -> ""
     }
     Text(title, style = MaterialTheme.typography.titleSmall)

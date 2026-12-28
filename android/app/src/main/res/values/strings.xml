@@ -879,5 +879,6 @@
     <string name="sanction_new_libero">New libero</string>
     <string name="sanction_no_libero">No libero</string>
     <string name="sanction_second_libero">%1$s takes over as libero</string>
-    <string name="sanction_incomplete">No one can come in: the team is incomplete</string>
+    <string name="sanction_incomplete">Incomplete team: the set goes to %1$s %2$d-%3$d</string>
+    <string name="sanction_close_set">Give the card and close the set</string>
 </resources>

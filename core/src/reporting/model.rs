@@ -468,7 +468,7 @@ fn sets_table(labels: &Labels, m: &MatchEntry, replay: &Replay) -> Table {
         .sets
         .iter()
         .map(|(set, snapshot)| {
-            let runs = Runs::new(&snapshot.points);
+            let runs = Runs::new(snapshot.played_points());
             let pair = |(us, them): (u8, u8)| {
                 let [left, right] = sides(m, us, them);
                 format!("{left} · {right}")

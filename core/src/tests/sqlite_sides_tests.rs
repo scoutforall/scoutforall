@@ -860,7 +860,7 @@ mod tests {
     #[tokio::test]
     async fn a_red_card_on_both_sides_is_a_point_of_its_own() {
         use crate::scouting::Sanctioned;
-        use crate::shapes::enums::CardEnum::{Red, Yellow};
+        use crate::shapes::enums::CardEnum::{Expulsion, Red, Yellow};
         let p = Sqlite::new();
         let (_, team_b, m, start_a, start_b) = on_both_sides(&p).await;
         let side = |s: &SetEntry| crate::set_start::SideInput {
@@ -907,6 +907,33 @@ mod tests {
         let theirs = session.snapshot_of(Side::B).unwrap();
         assert_eq!((ours.score_us, ours.score_them), (2, 0));
         assert_eq!((theirs.score_us, theirs.score_them), (0, 2));
+        // B incomplete: the set is A's on both sides
+        let libero = theirs.current_lineup.get_current_libero();
+        let mut leaving = session
+            .sanction_players(Side::B)
+            .iter()
+            .find(|p| p.on_court && p.id != libero)
+            .unwrap()
+            .id;
+        loop {
+            let takes = session.send_off(Side::B, leaving);
+            let next = takes.choices.first().map(|p| p.id);
+            let given = session
+                .give_sanction(Side::B, Expulsion, Sanctioned::Player(leaving), next)
+                .await;
+            match next {
+                Some(next) => leaving = next,
+                None => {
+                    assert_eq!(given, Ok(crate::scouting::Progress::SetOver));
+                    break;
+                }
+            }
+            assert!(given.is_ok());
+        }
+        let ours = session.snapshot_of(Side::A).unwrap();
+        let theirs = session.snapshot_of(Side::B).unwrap();
+        assert_eq!((ours.score_us, ours.score_them), (25, 0));
+        assert_eq!((theirs.score_us, theirs.score_them), (0, 25));
     }
 
     #[tokio::test]

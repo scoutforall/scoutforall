@@ -806,7 +806,7 @@ impl ScoutingScreen {
         match technique {
             TechniqueEnum::Set(set) => self.keys.set_type_keybindings.key_for(set),
             TechniqueEnum::Serve(serve) => self.keys.serve_type_keybindings.key_for(serve),
-            TechniqueEnum::Staff => None,
+            TechniqueEnum::Staff | TechniqueEnum::Incomplete => None,
         }
     }
 }
@@ -2263,6 +2263,18 @@ pub(crate) mod tests {
         assert!(screen.sanction.is_none() && screen.notice.is_none());
         assert!(on_court(&screen, 33) && !on_court(&screen, 12));
         assert_eq!(screen.snapshot.state.score_them, 0);
+        // then 33, and 8 who came in for them: nobody left, Enter closes
+        for keys in [&[key!('3'), key!('3'), key!('8')][..], &[key!('8')][..]] {
+            screen.key(SANCTION_KEY);
+            screen.key(key!('3'));
+            for &k in keys {
+                screen.key(k);
+            }
+        }
+        assert!(screen.sanction.is_some());
+        screen.key(key!(enter));
+        assert!(screen.sanction.is_none() && screen.set_over);
+        assert_eq!(screen.scouting.state().score_them, 25);
     }
 
     /// A team whose shirt numbers start the same (3, 30, 31), with a 0 as

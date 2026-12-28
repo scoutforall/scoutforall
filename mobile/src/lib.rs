@@ -309,6 +309,7 @@ pub enum TechniqueEnum {
     Set(SetTypeEnum),
     Serve(ServeTypeEnum),
     Staff,
+    Incomplete,
 }
 
 #[uniffi::remote(Enum)]
@@ -357,6 +358,15 @@ pub struct SendOffRow {
     pub kind: SendOffKind,
     /// who can come in; for the second libero, them
     pub players: Vec<SanctionPlayerRow>,
+    /// for an incomplete team: how the set ends
+    pub set_ends: Option<SetEndsRow>,
+}
+
+/// The final score of a set an incomplete team loses.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct SetEndsRow {
+    pub winner: u8,
+    pub loser: u8,
 }
 
 /// A team in the sanction panel: the cards it can get now (none but at a
@@ -2674,6 +2684,9 @@ impl Scouting {
         Ok(SendOffRow {
             kind: takes.kind,
             players: takes.choices.into_iter().map(sanction_player_row).collect(),
+            set_ends: takes
+                .set_ends
+                .map(|(winner, loser)| SetEndsRow { winner, loser }),
         })
     }
 
@@ -3604,7 +3617,7 @@ fn technique_choice(t: TechniqueEnum, chosen: bool, labels: &Labels) -> Techniqu
         short_name: match t {
             TechniqueEnum::Set(set) => set.friendly_name(labels),
             TechniqueEnum::Serve(serve) => Some(serve.friendly_name(labels)),
-            TechniqueEnum::Staff => None,
+            TechniqueEnum::Staff | TechniqueEnum::Incomplete => None,
         }
         .map(str::to_string),
         name: t.description(labels),
@@ -3634,6 +3647,7 @@ fn scouted_event(team: &TeamEntry, e: &EventEntry, labels: &Labels) -> ScoutedEv
         symbol: e.eval.map(|v| v.to_string()),
         technique: e.technique.map(|t| match t {
             TechniqueEnum::Staff => labels.staff.to_string(),
+            TechniqueEnum::Incomplete => labels.incomplete_team.to_string(),
             t => t.to_string(),
         }),
         target: e.flags.target().map(|t| t.described()),
