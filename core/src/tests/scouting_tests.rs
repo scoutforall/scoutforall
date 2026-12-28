@@ -1079,6 +1079,13 @@ mod tests {
         assert_eq!(snapshot.get_set_winner(1), Some(TeamSideEnum::Them));
         assert_eq!(snapshot.awarded, 26);
         assert_eq!(snapshot.played_points().len(), 24);
+        // taken back: the set goes on, the player still to be expelled
+        s.session.undo().await.unwrap();
+        let snapshot = s.session.snapshot();
+        assert_eq!((snapshot.score_us, snapshot.score_them), (24, 0));
+        assert_eq!(snapshot.awarded, 0);
+        assert!(snapshot.current_lineup.is_in_the_game(&leaving));
+        assert_eq!(s.session.step(), ScoutingStep::Event);
     }
 
     /// With the player first, the fault comes before its player: the team
