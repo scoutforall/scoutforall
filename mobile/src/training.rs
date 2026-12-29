@@ -147,7 +147,6 @@ pub struct SessionDraft {
 pub struct ActivityRecord {
     pub id: String,
     pub session_id: String,
-    pub position: u16,
     pub name: String,
     pub description: String,
     pub planned_min: Option<u16>,
@@ -599,7 +598,6 @@ fn activity_record(a: &Activity) -> ActivityRecord {
     ActivityRecord {
         id: a.id.to_string(),
         session_id: a.session_id.to_string(),
-        position: a.position,
         name: a.name.clone(),
         description: a.description.clone(),
         planned_min: a.planned_min,

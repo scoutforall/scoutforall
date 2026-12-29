@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests {
     use crate::tests::ids::sequence;
+    use crate::tests::video_sql::{file, file_with};
     use crate::{
         errors::{AppError, IOError},
         local_archives::{self, LocalArchiveError},
@@ -45,16 +46,18 @@ mod tests {
                     ('{m2}', '{team}', 'Y', '2026-11-27T12:00:00Z', 6, 0),
                     ('{m3}', '{team}', 'Z', '2026-11-28T12:00:00Z', 6, 1);
              INSERT INTO match_videos (match_id) VALUES ('{m1}'), ('{m2}'), ('{m3}');
-             INSERT INTO match_video_files (match_id, position, path) VALUES
-                 ('{m1}', 0, '.videos/a.mp4'), ('{m1}', 1, '/elsewhere/b.mp4'),
-                 ('{m2}', 0, '.videos/a.mp4'), ('{m2}', 1, 'content://films/c'),
-                 ('{m3}', 0, '/elsewhere/removed.mp4');
+             {}{}{}{}{}
              INSERT INTO training_sessions (id, team_id, start_local, duration_min, deleted)
              VALUES ('{}', '{team}', '2026-11-26T18:00', 90, 0),
                     ('{}', '{team}', '2026-11-27T18:00', 90, 1),
                     ('{}', '{gone}', '2026-11-28T18:00', 90, 0);",
             id(21),
             id(22),
+            file(&m1, 0, ".videos/a.mp4"),
+            file(&m1, 1, "/elsewhere/b.mp4"),
+            file(&m2, 0, ".videos/a.mp4"),
+            file(&m2, 1, "content://films/c"),
+            file(&m3, 0, "/elsewhere/removed.mp4"),
             id(31),
             id(32),
             id(33),
@@ -106,8 +109,8 @@ mod tests {
         let sql = format!(
             "UPDATE persons SET email = 'a@b.c', height_cm = 180 WHERE id = '{nobody}';
              INSERT INTO persons (id, name) VALUES ('{player}', 'Played'), ('{guest}', 'Guest');
-             INSERT INTO team_members (team_id, person_id, position, number, deleted)
-                 VALUES ('{team}', '{player}', 0, 7, 1);
+             INSERT INTO team_members (team_id, person_id, number, deleted)
+                 VALUES ('{team}', '{player}', 7, 1);
              INSERT INTO match_roster (match_id, team_id, person_id, number)
                  VALUES ('{m1}', '{team}', '{player}', 7);
              INSERT INTO venues (id, name, deleted) VALUES
@@ -144,21 +147,21 @@ mod tests {
         let db = archive();
         let (m1, m2, kept, undone) = (id(11), id(12), id(71), id(72));
         let sql = format!(
-            "INSERT INTO match_video_files (match_id, position, path, name) VALUES
-                 ('{m1}', 2, '/data/.videos/d.mp4', 'd.mp4'),
-                 ('{m1}', 3, 'content://films/document/primary%3AMovies%2Fe%201.mp4', NULL),
-                 ('{m1}', 4, 'content://films/42', 'f.mp4'),
-                 ('{m1}', 5, '/data/.archives/{m2}/.videos/g.mp4', NULL);
+            "{}{}{}{}
              INSERT INTO sets (match_id, number, serving) VALUES ('{m1}', 1, 'a');
              INSERT INTO events (id, match_id, set_number, seq, side, timestamp, event_type, deleted)
              VALUES ('{kept}', '{m1}', 1, 0, 'a', '2026-11-26T12:01:00Z', 'S', 0),
                     ('{undone}', '{m1}', 1, 1, 'a', '2026-11-26T12:02:00Z', 'S', 1);
-             INSERT INTO match_video_corrections VALUES
+             INSERT INTO match_video_corrections (match_id, event_id, by_ms) VALUES
                  ('{m1}', '{kept}', 100), ('{m1}', '{undone}', 200);
              UPDATE match_videos SET anchor_at = '2026-11-26T12:01:00Z',
                  anchor_offset_ms = 5,
                  anchor_event = CASE match_id WHEN '{m1}' THEN '{kept}' END
-             WHERE match_id = '{m1}';"
+             WHERE match_id = '{m1}';",
+            file_with(&m1, 2, "/data/.videos/d.mp4", ["'d.mp4'", "NULL", "NULL", "NULL"]),
+            file(&m1, 3, "content://films/document/primary%3AMovies%2Fe%201.mp4"),
+            file_with(&m1, 4, "content://films/42", ["'f.mp4'", "NULL", "NULL", "NULL"]),
+            file(&m1, 5, &format!("/data/.archives/{m2}/.videos/g.mp4")),
         );
         db.write(|tx| {
             tx.execute_batch(&sql).unwrap();
@@ -225,7 +228,12 @@ mod tests {
             .filter(|table| !files.contains_key(&format!("{table}.json")))
             .collect();
         // the images are apart
-        let mut expected = vec!["assets", "match_summary", "upload_queue"];
+        let mut expected = vec![
+            "assets",
+            "match_summary",
+            "matches_born_here",
+            "upload_queue",
+        ];
         let mut left = left;
         left.sort_unstable();
         expected.sort_unstable();
@@ -238,7 +246,7 @@ mod tests {
         let of = |table: &str, name: &str| column(&files, table, name);
         assert_eq!(of("match_videos", "match_id"), ids_of(&[11, 12]));
         assert_eq!(
-            of("match_video_files", "path"),
+            of("match_video_paths", "path"),
             [
                 // of the first match
                 ".videos/a.mp4",
@@ -265,12 +273,11 @@ mod tests {
         let db = archive();
         let m1 = id(11);
         let sql = format!(
-            r"DELETE FROM match_video_files;
-             INSERT INTO match_video_files (match_id, position, path) VALUES
-                 ('{m1}', 0, '.videos\a.mp4'),
-                 ('{m1}', 1, 'c:\data\.videos\b.mp4'),
-                 ('{m1}', 2, 'D:\Cam\GOPR0001.mp4'),
-                 ('{m1}', 3, '\\nas\share\c.mp4');"
+            "DELETE FROM match_video_paths; DELETE FROM match_video_files; {}{}{}{}",
+            file(&m1, 0, r".videos\a.mp4"),
+            file(&m1, 1, r"c:\data\.videos\b.mp4"),
+            file(&m1, 2, r"D:\Cam\GOPR0001.mp4"),
+            file(&m1, 3, r"\\nas\share\c.mp4"),
         );
         db.write(|tx| {
             tx.execute_batch(&sql).unwrap();
@@ -286,7 +293,7 @@ mod tests {
         );
         let files = files(&archive.unwrap());
         assert_eq!(
-            column(&files, "match_video_files", "path"),
+            column(&files, "match_video_paths", "path"),
             [".videos/a.mp4", ".videos/b.mp4", "GOPR0001.mp4", "c.mp4"]
         );
     }

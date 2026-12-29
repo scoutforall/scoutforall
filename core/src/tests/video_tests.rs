@@ -58,6 +58,7 @@ mod tests {
 
     fn file(path: &str, start: Option<DateTime<FixedOffset>>) -> VideoFile {
         VideoFile {
+            id: None,
             name: None,
             path: path.into(),
             start,
@@ -333,6 +334,8 @@ mod tests {
         assert!(in_archive(data, ".videos/a.mp4"));
         assert!(in_archive(data, "/home/me/.scout4all/videos/a.mp4"));
         assert!(!in_archive(data, "/media/videos/b.mp4"));
+        // no path: not on this device
+        assert!(!in_archive(data, ""));
         assert!(!in_archive(data, "../b.mp4"));
         assert!(!in_archive(data, "/home/me/.scout4all/../b.mp4"));
         // another archive, inside the folder of the default one

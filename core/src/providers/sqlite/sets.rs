@@ -15,7 +15,8 @@ use crate::{
             matches::match_uuid,
             not_found,
             rows::{
-                events, insert_event, next_seq, remove_event, set_rows, update_event, write_set,
+                born_here, events, insert_event, next_seq, remove_event, set_rows, update_event,
+                write_set,
             },
             sqlite,
             summary::refresh,
@@ -217,7 +218,7 @@ fn events_of_a(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<Vec<E
 fn on_both_sides(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<bool, AppError> {
     tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM set_lineups
-             WHERE match_id = ?1 AND set_number = ?2 AND side = ?3)",
+             WHERE match_id = ?1 AND set_number = ?2 AND side = ?3 AND deleted = 0)",
         params![Sql(match_id), set_number, Side::B],
         |row| row.get(0),
     )
@@ -278,6 +279,23 @@ fn rewrite(tx: &Transaction, rows: &SetRows, saved: &[Event]) -> Result<(), AppE
         })
 }
 
+/// The first set of a match makes it of this device, wherever the match
+/// came from (one shared before it's played, scouted here); not a set of a
+/// match that has any, even removed.
+fn first_scouted_here(tx: &Transaction, match_id: Uuid) -> Result<(), AppError> {
+    let any: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sets WHERE match_id = ?1)",
+            [Sql(match_id)],
+            |row| row.get(0),
+        )
+        .map_err(sqlite)?;
+    match any {
+        true => Ok(()),
+        false => born_here(tx, match_id),
+    }
+}
+
 #[async_trait]
 impl SetWriter for SqliteSetWriter {
     /// A removed set with the same number comes back as this one, its old
@@ -311,6 +329,7 @@ impl SetWriter for SqliteSetWriter {
                 self.language.labels().match_already_exists.to_string(),
             ))),
             _ => {
+                first_scouted_here(tx, id)?;
                 write_set(tx, &rows)?;
                 append(tx, id, set_number, &set.events, self.db.ids())?;
                 refresh(tx, id)
@@ -332,6 +351,7 @@ impl SetWriter for SqliteSetWriter {
                 self.language.labels().match_already_exists.to_string(),
             ))),
             _ => {
+                first_scouted_here(tx, id)?;
                 write_set(tx, &rows)?;
                 refresh(tx, id)
             }
@@ -430,6 +450,7 @@ impl SetWriter for SqliteSetWriter {
         self.db.write(|tx| {
             of_a_only(tx, id, set.set_number)?;
             let saved = events_of_a(tx, id, set.set_number)?;
+            first_scouted_here(tx, id)?;
             rewrite(tx, &rows, &saved)?;
             refresh(tx, id)
         })
@@ -465,6 +486,7 @@ impl SetWriter for SqliteSetWriter {
         }?;
         self.db.write(|tx| {
             let saved = events(tx, id, a.set_number)?;
+            first_scouted_here(tx, id)?;
             rewrite(tx, &rows, &saved)?;
             refresh(tx, id)
         })

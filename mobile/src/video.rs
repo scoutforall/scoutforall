@@ -807,6 +807,7 @@ impl VideoReview {
         let fresh: Vec<VideoFile> = video_start::in_order(fresh.collect())
             .into_iter()
             .map(|(f, start)| VideoFile {
+                id: Some(self.core.new_id()()),
                 path: f.path.clone(),
                 name: Some(f.name.clone()),
                 start: start.saved(),
@@ -2248,6 +2249,12 @@ pub(crate) mod tests {
         assert_eq!(again, copy);
         assert_eq!(content.size, 5);
         assert_eq!(content.digest, digest.to_lowercase());
+        let saved = || match app.video(&team_id, &match_id).unwrap().1 {
+            StoredProfile::Profile(profile) => profile.files[0].id,
+            _ => panic!("a profile"),
+        };
+        let id = saved();
+        assert!(id.is_some());
         review
             .use_copy(
                 path,
@@ -2270,6 +2277,16 @@ pub(crate) mod tests {
             (Some(5), Some(content.digest))
         );
         assert!(source.exists());
+        // the same file, also found again somewhere else
+        assert_eq!(saved(), id);
+        let found = NewVideoFile {
+            sha256: None,
+            size: Some(5),
+            path: source.to_string_lossy().into_owned(),
+            name,
+        };
+        assert_eq!(review.relink(vec![copy], vec![found]).unwrap().found, 1);
+        assert_eq!(saved(), id);
     }
 
     /// Tied by hand, the events line up with the video; shifted, back to

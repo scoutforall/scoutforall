@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::video_sql::before_v14;
     use crate::{
         assets,
         providers::sqlite::{
@@ -41,10 +42,10 @@ mod tests {
                 "INSERT INTO teams (id, name, year) VALUES ('{TEAM}', 'Team', 2026);
                  INSERT INTO persons (id, name) VALUES ('{PERSON}', 'Player');
                  INSERT INTO persons (id, name) VALUES ('{REMOVED}', 'Removed');
-                 INSERT INTO team_members (team_id, person_id, position, number, role, deleted)
-                    VALUES ('{TEAM}', '{PERSON}', 0, 7, 'setter', 0);
-                 INSERT INTO team_members (team_id, person_id, position, number, role, deleted)
-                    VALUES ('{TEAM}', '{REMOVED}', 1, 8, 'setter', 1);"
+                 INSERT INTO team_members (team_id, person_id, number, role, deleted)
+                    VALUES ('{TEAM}', '{PERSON}', 7, 'setter', 0);
+                 INSERT INTO team_members (team_id, person_id, number, role, deleted)
+                    VALUES ('{TEAM}', '{REMOVED}', 8, 'setter', 1);"
             ),
         );
         if images {
@@ -207,7 +208,7 @@ mod tests {
             crate::tests::clock::now(),
         )
         .unwrap();
-        let old = rewritten(&archive, |name, json| match name {
+        let old = rewritten(&before(&archive), |name, json| match name {
             "manifest.json" => json["schema"] = Json::from(4),
             "persons.json" => each_row(json, |row| {
                 [
@@ -231,6 +232,11 @@ mod tests {
         import(&there, &old, &en()).unwrap();
         assert!(assets::team_logo(&there, TEAM).unwrap().is_some());
         assert!(assets::person_photo(&there, PERSON).unwrap().is_some());
+    }
+
+    /// The archive with its tables as before schema 14.
+    fn before(archive: &[u8]) -> Vec<u8> {
+        rewritten(archive, before_v14)
     }
 
     /// A team with images and a session the player attended.
@@ -277,7 +283,7 @@ mod tests {
         )
         .unwrap();
         let pointer = Json::from("44444444-4444-4444-4444-444444444444");
-        let old = rewritten(&archive, |name, json| match name {
+        let old = rewritten(&before(&archive), |name, json| match name {
             "manifest.json" => json["schema"] = Json::from(7),
             "teams.json" => each_row(json, |row| {
                 row.insert("logo_asset_id".into(), pointer.clone());

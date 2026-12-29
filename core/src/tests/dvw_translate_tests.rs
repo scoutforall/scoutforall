@@ -2813,6 +2813,60 @@ PR;3;C;O;Rigore;;;;;";
             assert_eq!(p.queued(), vec![(team.team.id, saved.id)]);
         }
 
+        /// Two players of a team with the same number: the file is refused,
+        /// whichever team it is.
+        #[test]
+        fn a_number_twice_in_a_team_is_refused() {
+            use crate::dvw::import::{OpponentChoice, TeamIssue, opponent_plan, team_plan};
+            let text = three_sets_won().text();
+            let sound = parse(text.as_bytes()).expect("a file");
+            let ours = team_plan(&sound, Side::Home, new_team(), &sequence()).expect("team A");
+            for (from, to, number) in [
+                ("\n0;8;8;", "\n0;1;8;", 1),
+                ("\n1;18;18;", "\n1;11;18;", 11),
+            ] {
+                assert!(text.contains(from));
+                let file = parse(text.replace(from, to).as_bytes()).expect("a file");
+                let b = |choice| {
+                    opponent_plan(&file, Side::Home, &ours.team, choice, &sequence()).err()
+                };
+                for issue in [
+                    team_plan(&file, Side::Home, new_team(), &sequence()).err(),
+                    b(OpponentChoice::New { country: None }),
+                    b(OpponentChoice::Name),
+                ] {
+                    assert!(
+                        matches!(&issue, Some(TeamIssue::NumberTwice { number: n, .. }) if *n == number),
+                        "{issue:?}"
+                    );
+                }
+            }
+        }
+
+        /// Two players with the same surname, one of ours with the number
+        /// of the other: two players, nobody lost.
+        #[test]
+        fn two_players_with_a_surname_stay_two() {
+            use crate::dvw::import::team_plan;
+            let file = |text: &str| parse(text.as_bytes()).expect("a file");
+            let text = three_sets_won().text();
+            let ours =
+                team_plan(&file(&text), Side::Home, new_team(), &sequence()).expect("a team");
+            // our number 5 plays with the 1, the 5 is of her sister
+            let sisters = text
+                .replace(";P1;Surname1;Name1;", ";P1;Surname5;Name5;")
+                .replace(";P5;Surname5;Name5;", ";P5;Surname5;Sister;");
+            let plan = team_plan(
+                &file(&sisters),
+                Side::Home,
+                TeamChoice::Existing(&ours.team),
+                &sequence(),
+            )
+            .expect("a team");
+            let ids: std::collections::HashSet<Uuid> = plan.numbers.values().copied().collect();
+            assert_eq!((plan.numbers.len(), ids.len()), (8, 8));
+        }
+
         /// The match exported and imported on another device: still
         /// imported from DataVolley.
         #[tokio::test]
@@ -3118,7 +3172,8 @@ PR;3;C;O;Rigore;;;;;";
         #[tokio::test]
         async fn the_roster_of_b_goes_with_it() {
             use crate::{
-                domain::ScoutingMode, dvw::import::OpponentChoice,
+                domain::ScoutingMode,
+                dvw::import::{ImportedSides, MatchPlan, OpponentChoice},
                 providers::match_writer::MatchWriter,
             };
             let p = Providers::new();
@@ -3128,12 +3183,25 @@ PR;3;C;O;Rigore;;;;;";
                 new_team(),
                 OpponentChoice::New { country: None },
             );
+            // a file whose touches of B don't translate: only A's side, with
+            // the roster of B
+            let plan = MatchPlan {
+                sides: ImportedSides::A(None),
+                ..plan
+            };
             let saved = p.save_with(&team, &b, &plan).await.expect("saved");
+            assert_eq!(
+                p.text("SELECT scouting FROM matches"),
+                Some("a".to_string())
+            );
             assert_eq!(p.sql("SELECT count(DISTINCT team_id) FROM match_roster"), 2);
+            // only A again: nothing changes, the roster of B alone isn't
+            // something scouted
             p.match_writer
                 .save_scouting(&saved, ScoutingMode::A)
                 .await
                 .expect("only A");
+            assert_eq!(p.sql("SELECT count(DISTINCT team_id) FROM match_roster"), 2);
             p.match_writer
                 .update(
                     &saved,

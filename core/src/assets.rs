@@ -233,7 +233,7 @@ pub fn insert(
 
 pub fn load(db: &Connection, id: &str) -> Result<Option<Image>, AppError> {
     db.query_row(
-        "SELECT mime, width, height, data FROM assets WHERE id = ?1",
+        "SELECT mime, width, height, data FROM assets WHERE id = ?1 AND deleted = 0",
         [id],
         |row| {
             let mime: String = row.get(0)?;

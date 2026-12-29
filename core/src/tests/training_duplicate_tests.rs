@@ -151,12 +151,12 @@ mod tests {
         let list = t.activities(&copy.id).await.unwrap();
         assert_eq!(
             list.iter()
-                .map(|a| (a.position, a.name.as_str(), a.planned_min))
+                .map(|a| (a.name.as_str(), a.planned_min))
                 .collect::<Vec<_>>(),
             [
-                (0, "Warm up", Some(15)),
-                (1, "Serving", Some(30)),
-                (2, "Drill", None)
+                ("Warm up", Some(15)),
+                ("Serving", Some(30)),
+                ("Drill", None)
             ]
         );
         assert!(list.iter().all(|a| {

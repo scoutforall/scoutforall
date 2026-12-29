@@ -173,6 +173,8 @@ pub struct Labels {
     pub set_first_event_not_valid: &'static str,
     pub dvw_unreadable: &'static str,
     pub dvw_no_year: &'static str,
+    /// `{team}`, `{number}`
+    pub dvw_number_twice: &'static str,
     /// the round of an imported match: its phase and the day of the league
     pub dvw_phase_day: &'static str,
     /// the round of an imported match: the day of the league alone
@@ -636,6 +638,7 @@ const EN: Labels = Labels {
     set_event_not_valid: "set {set}, row {row}: {event} after {previous} isn't valid in this version",
     set_first_event_not_valid: "set {set}, row {row}: {event} isn't valid in this version",
     dvw_unreadable: "the file can't be read as DataVolley ({detail})",
+    dvw_number_twice: "{team}: two players have number {number} in the file",
     dvw_no_year: "the season of the match can't be told",
     dvw_phase_day: "{phase} – matchday {day}",
     dvw_day: "Matchday {day}",
@@ -1040,6 +1043,7 @@ const IT: Labels = Labels {
     set_event_not_valid: "set {set}, riga {row}: {event} dopo {previous} non è valido in questa versione",
     set_first_event_not_valid: "set {set}, riga {row}: {event} non è valido in questa versione",
     dvw_unreadable: "il file non si legge come DataVolley ({detail})",
+    dvw_number_twice: "{team}: due giocatori hanno il numero {number} nel file",
     dvw_no_year: "la stagione della partita non si può stabilire",
     dvw_phase_day: "{phase} – giornata {day}",
     dvw_day: "Giornata {day}",
@@ -1444,6 +1448,7 @@ const PT: Labels = Labels {
     set_event_not_valid: "set {set}, linha {row}: {event} depois de {previous} não é válido nesta versão",
     set_first_event_not_valid: "set {set}, linha {row}: {event} não é válido nesta versão",
     dvw_unreadable: "o arquivo não pode ser lido como DataVolley ({detail})",
+    dvw_number_twice: "{team}: dois jogadores têm o número {number} no arquivo",
     dvw_no_year: "a temporada da partida não pode ser determinada",
     dvw_phase_day: "{phase} – rodada {day}",
     dvw_day: "Rodada {day}",
@@ -1848,6 +1853,7 @@ const PL: Labels = Labels {
     set_event_not_valid: "set {set}, wiersz {row}: {event} po {previous} jest nieprawidłowe w tej wersji",
     set_first_event_not_valid: "set {set}, wiersz {row}: {event} jest nieprawidłowe w tej wersji",
     dvw_unreadable: "pliku nie można odczytać jako DataVolley ({detail})",
+    dvw_number_twice: "{team}: dwóch zawodników ma numer {number} w pliku",
     dvw_no_year: "nie można ustalić sezonu meczu",
     dvw_phase_day: "{phase} – kolejka {day}",
     dvw_day: "Kolejka {day}",
@@ -2252,6 +2258,7 @@ const JA: Labels = Labels {
     set_event_not_valid: "第{set}セット {row}行目: {previous}の後の{event}はこのバージョンでは無効です",
     set_first_event_not_valid: "第{set}セット {row}行目: {event}はこのバージョンでは無効です",
     dvw_unreadable: "ファイルをDataVolleyとして読み込めません ({detail})",
+    dvw_number_twice: "{team}：ファイル内で背番号{number}の選手が2人います",
     dvw_no_year: "試合のシーズンを特定できません",
     dvw_phase_day: "{phase} 第{day}節",
     dvw_day: "第{day}節",

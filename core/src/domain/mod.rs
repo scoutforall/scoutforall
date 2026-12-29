@@ -61,14 +61,12 @@ pub struct Team {
     pub deleted: bool,
 }
 
-/// A person in a team, with the team's number and role, at its place in
-/// the list of the team's players. Deleted: removed from the team, the
-/// person stays, and its place too.
+/// A person in a team, with the team's number and role. Deleted: removed
+/// from the team, the person stays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Membership {
     pub team_id: Uuid,
     pub person_id: Uuid,
-    pub position: u16,
     pub number: u8,
     pub role: Option<RoleEnum>,
     pub deleted: bool,
@@ -391,13 +389,15 @@ pub struct VideoAnchor {
     pub event: Option<Uuid>,
 }
 
-/// A file of the video of a match, at its place among them: they're
-/// played one after the other.
+/// A file of the video of a match, listed in their order: they're played
+/// one after the other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchVideoFile {
+    /// none when not saved yet, nor given one
+    pub id: Option<Uuid>,
     pub match_id: Uuid,
-    pub position: u16,
-    /// relative to the data folder when in it, absolute otherwise
+    /// relative to the data folder when in it, absolute otherwise; empty
+    /// when this device doesn't have the file
     pub path: String,
     /// as chosen, when the path doesn't tell it
     pub name: Option<String>,

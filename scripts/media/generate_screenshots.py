@@ -231,24 +231,28 @@ def video_data(app, source, match, video, lang, into, work):
     if len(found) != 1:
         fail(f"{source}: {len(found)} matches {match}, one expected")
     team, match_id = found[0]
-    files = query(into, "SELECT position, path FROM match_video_files"
-                  " WHERE match_id = ? ORDER BY position", match_id)
+    files = query(into, "SELECT f.id, p.path FROM match_video_files f"
+                  " JOIN match_video_paths p ON p.file_id = f.id"
+                  " WHERE f.match_id = ? AND f.deleted = 0 ORDER BY f.position", match_id)
     if not files:
         fail(f"{match}: no video (link the video to the match in the app first)")
     # the paths saved relative to the data: from the data the match is in
-    paths = [(position, Path(path) if Path(path).is_absolute() else source / path)
-             for position, path in files]
+    paths = [(file, Path(path) if Path(path).is_absolute() else source / path)
+             for file, path in files]
     if video:
-        paths = [(0, Path(video).expanduser().resolve())]
+        paths = [(files[0][0], Path(video).expanduser().resolve())]
     for _, path in paths:
         if not path.exists():
             fail(f"{path}: the video isn't there")
     with sqlite3.connect(into / DATABASE) as db:
-        db.execute("DELETE FROM match_video_files WHERE match_id = ? AND position >= ?",
-                   (match_id, len(paths)))
-        for position, path in paths:
-            db.execute("UPDATE match_video_files SET path = ? WHERE match_id = ? AND position = ?",
-                       (str(path), match_id, position))
+        kept = {file for file, _ in paths}
+        for file, _ in files:
+            if file not in kept:
+                db.execute("DELETE FROM match_video_paths WHERE file_id = ?", (file,))
+                db.execute("DELETE FROM match_video_files WHERE id = ?", (file,))
+        for file, path in paths:
+            db.execute("UPDATE match_video_paths SET path = ? WHERE file_id = ?",
+                       (str(path), file))
     return team, match_id
 
 

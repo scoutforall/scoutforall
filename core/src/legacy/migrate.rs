@@ -41,6 +41,7 @@ use crate::{
         sql::Sql,
     },
     errors::{AppError, IOError},
+    ids::NewId,
     legacy::{
         folder::{LegacyTeam, NotRead, read_folder, read_video, team_folders},
         format::set_file,
@@ -50,7 +51,7 @@ use crate::{
     logging::logger::log_info,
     providers::sqlite::{
         Database, not_found,
-        rows::{insert_match, match_rows},
+        rows::{born_here, insert_match, match_rows},
         sqlite, summary,
         video::{self, write_video},
     },
@@ -313,12 +314,14 @@ pub async fn migrate(
         let written = match &step {
             Step::Write { rows, video, .. } => db.write(|tx| {
                 insert_checked(tx, rows)?;
+                // its folder was of this device
+                born_here(tx, rows.row.id)?;
                 video
                     .as_ref()
-                    .map_or(Ok(()), |video| write_video_checked(tx, video))
+                    .map_or(Ok(()), |video| write_video_checked(tx, video, db.ids()))
             }),
             Step::Already { video, .. } => video.as_ref().map_or(Ok(()), |video| {
-                db.write(|tx| write_video_checked(tx, video))
+                db.write(|tx| write_video_checked(tx, video, db.ids()))
             }),
         };
         let remove = match (written, step) {
@@ -503,14 +506,10 @@ pub(crate) fn insert_team_rows(tx: &Transaction, team: &TeamRows) -> Result<(), 
         .map(|_| ())
         .map_err(sqlite)
     })?;
-    let mut members: Vec<_> = team.members.iter().collect();
-    members.sort_by_key(|m| m.position);
-    members.iter().try_for_each(|m| {
+    team.members.iter().try_for_each(|m| {
         tx.execute(
-            "INSERT INTO team_members (team_id, person_id, position, number, role, deleted)
-             VALUES (?1, ?2,
-                     (SELECT coalesce(max(position) + 1, 0) FROM team_members WHERE team_id = ?1),
-                     ?3, ?4, ?5)
+            "INSERT INTO team_members (team_id, person_id, number, role, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (team_id, person_id) DO NOTHING",
             params![
                 Sql(m.team_id),
@@ -566,7 +565,7 @@ fn plan(
                 (Ok(true), Ok(None)) => Ok(Plan::Already { video: None }),
                 (Ok(true), Ok(Some(video))) => match video::video_rows(tx, id)? {
                     None => Ok(Plan::Already { video: Some(video) }),
-                    Some(saved) if saved == video => Ok(Plan::Already { video: None }),
+                    Some(saved) if saved.same_video(&video) => Ok(Plan::Already { video: None }),
                     Some(_) => Ok(Plan::Differs),
                 },
             })
@@ -615,7 +614,8 @@ fn insert_checked(tx: &Transaction, rows: &MatchRows) -> Result<(), AppError> {
     insert_match(tx, rows)?;
     let sorted = |rows: &MatchRows| {
         let mut rows = rows.clone();
-        rows.roster.sort_by_key(|r| (r.team_id, r.number));
+        rows.roster
+            .sort_by_key(|r| (r.team_id, r.number, r.person_id));
         rows
     };
     match match_rows(tx, rows.row.id)? {
@@ -627,12 +627,12 @@ fn insert_checked(tx: &Transaction, rows: &MatchRows) -> Result<(), AppError> {
     }
 }
 
-/// The video written, then read back: the same rows, or nothing is
-/// written.
-fn write_video_checked(tx: &Transaction, rows: &VideoRows) -> Result<(), AppError> {
-    write_video(tx, rows)?;
+/// The video written, then read back: the same rows (but the ids given to
+/// the files), or nothing is written.
+fn write_video_checked(tx: &Transaction, rows: &VideoRows, new_id: &NewId) -> Result<(), AppError> {
+    write_video(tx, rows, new_id)?;
     match video::video_rows(tx, rows.row.match_id)? {
-        Some(back) if back == *rows => Ok(()),
+        Some(back) if back.same_video(rows) => Ok(()),
         _ => Err(AppError::IO(IOError::Msg(format!(
             "video of match {}: not read back as written",
             rows.row.match_id

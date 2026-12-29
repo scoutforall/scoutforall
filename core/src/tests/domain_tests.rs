@@ -881,7 +881,6 @@ mod tests {
                 .map(|(i, p)| Membership {
                     team_id: team,
                     person_id: p.id,
-                    position: u16::try_from(i).unwrap(),
                     number: 7,
                     role: RoleEnum::ALL.get(i).copied(),
                     deleted: i == 2,
@@ -965,32 +964,22 @@ mod tests {
         );
     }
 
-    /// The players are in the order of the places of their memberships,
-    /// whatever the order of the rows; a removed player keeps its place.
+    /// The players are in the order of their memberships, whatever the order
+    /// of the persons.
     #[test]
-    fn the_players_are_in_the_order_of_their_places() {
+    fn the_players_are_in_the_order_of_their_memberships() {
         let mut rows = sample_team();
         let ids = |rows: &TeamRows| -> Vec<Uuid> {
             rows.entry().unwrap().players.iter().map(|p| p.id).collect()
         };
         let order: Vec<Uuid> = rows.persons.iter().map(|p| p.id).collect();
-        rows.members.reverse();
         rows.persons.rotate_left(1);
         assert_eq!(ids(&rows), order);
         // the first player last
-        rows.members
-            .iter_mut()
-            .for_each(|m| m.position = (m.position + 2) % 3);
+        rows.members.rotate_left(1);
         assert_eq!(ids(&rows), [order[1], order[2], order[0]]);
         assert!(rows.entry().unwrap().players[1].deleted);
-        // read back, the places start from 0 again in that order
         let back = TeamRows::of(&rows.entry().unwrap()).unwrap();
-        assert_eq!(
-            back.members
-                .iter()
-                .map(|m| (m.person_id, m.position))
-                .collect::<Vec<_>>(),
-            vec![(order[1], 0), (order[2], 1), (order[0], 2)]
-        );
+        assert_eq!(back.members, rows.members);
     }
 }

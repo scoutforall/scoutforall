@@ -1727,6 +1727,7 @@ impl VideoScreen {
                     && !video::in_archive(archive, &stored)
                     && !there.iter().any(|f| f.path == stored);
                 let file = VideoFile {
+                    id: Some(self.core.new_id()()),
                     // a copy may be saved under another name
                     name: path
                         .file_name()

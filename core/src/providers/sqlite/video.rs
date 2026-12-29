@@ -3,10 +3,11 @@
 //! `match_video_corrections`, turned into the profile of today by
 //! `VideoRows`, from A's side.
 //!
-//! - The video is of this device (its files are paths of this computer):
-//!   the profile is replaced as a whole when saved, as the roster of a
-//!   match, never synced, and exported only with a whole archive, its
-//!   paths rewritten (`whole_archive`).
+//! - The profile is replaced as a whole when saved, its files keeping
+//!   their id and, unless moved, their place; it's exported only with a
+//!   whole archive. Where each file is is of this device
+//!   (`match_video_paths`): a file may have no path here, its path is then
+//!   empty; the exports rewrite the paths (`whole_archive`).
 //! - Its events are referred to by their ids: an event corrected in its
 //!   row (`SetWriter::update`) keeps its correction; an event undone, or
 //!   of a set removed, no longer has one (with the files, the same index
@@ -21,6 +22,8 @@ use crate::{
         sql::Sql,
     },
     errors::{AppError, IOError},
+    ids::NewId,
+    places::place,
     providers::sqlite::{Database, matches::match_uuid, not_found, rows::set_rows, sqlite},
     video::{PendingIdentity, Repoint, StoredProfile, VideoProfile, VideoProfiles, VideoUse},
     video_copy::Content,
@@ -28,7 +31,7 @@ use crate::{
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, Utc};
 use rusqlite::{OptionalExtension, Transaction, params};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 pub struct SqliteVideoProfiles(pub Database);
@@ -49,13 +52,14 @@ impl VideoProfiles for SqliteVideoProfiles {
     async fn uses(&self) -> Result<Vec<VideoUse>, AppError> {
         self.0.read(|tx| {
             tx.prepare(
-                "SELECT m.id, a.name, coalesce(b.name, m.team_b_name, ''), m.start, f.path, f.name, f.size
+                "SELECT m.id, a.name, coalesce(b.name, m.team_b_name, ''), m.start, p.path, f.name, f.size
                  FROM match_video_files f
+                 JOIN match_video_paths p ON p.file_id = f.id
                  JOIN matches m ON m.id = f.match_id
                  JOIN teams a ON a.id = m.team_a
                  LEFT JOIN teams b ON b.id = m.team_b
-                 WHERE m.deleted = 0
-                 ORDER BY julianday(m.start), m.id, f.position",
+                 WHERE m.deleted = 0 AND f.deleted = 0
+                 ORDER BY julianday(m.start), m.id, f.position, f.id",
             )
             .and_then(|mut statement| {
                 statement
@@ -83,15 +87,17 @@ impl VideoProfiles for SqliteVideoProfiles {
             all.iter().try_for_each(|one| {
                 one.from.iter().try_for_each(|path| {
                     tx.execute(
-                        "UPDATE match_video_files SET path = ?2, name = coalesce(name, ?3),
-                         size = coalesce(size, ?4) WHERE path = ?1",
-                        params![
-                            path,
-                            one.to,
-                            one.name,
-                            one.size.and_then(|s| i64::try_from(s).ok())
-                        ],
+                        "UPDATE match_video_files SET name = coalesce(name, ?2),
+                         size = coalesce(size, ?3)
+                         WHERE id IN (SELECT file_id FROM match_video_paths WHERE path = ?1)",
+                        params![path, one.name, one.size.and_then(|s| i64::try_from(s).ok())],
                     )
+                    .and_then(|_| {
+                        tx.execute(
+                            "UPDATE match_video_paths SET path = ?2 WHERE path = ?1",
+                            params![path, one.to],
+                        )
+                    })
                     .map(|_| ())
                     .map_err(sqlite)
                 })?;
@@ -105,13 +111,14 @@ impl VideoProfiles for SqliteVideoProfiles {
     async fn pending_identities(&self) -> Result<Vec<PendingIdentity>, AppError> {
         self.0.read(|tx| {
             tx.prepare(
-                "SELECT f.path, max(f.size)
+                "SELECT p.path, max(f.size)
                  FROM match_video_files f
+                 JOIN match_video_paths p ON p.file_id = f.id
                  JOIN matches m ON m.id = f.match_id
-                 WHERE m.deleted = 0
-                 GROUP BY f.path
+                 WHERE m.deleted = 0 AND f.deleted = 0
+                 GROUP BY p.path
                  HAVING max(f.sha256) IS NULL
-                 ORDER BY min(julianday(m.start)), f.path",
+                 ORDER BY min(julianday(m.start)), p.path",
             )
             .and_then(|mut statement| {
                 statement
@@ -146,7 +153,7 @@ impl VideoProfiles for SqliteVideoProfiles {
         self.0.write(|tx| {
             let id = match_of(tx, team_id, match_id)?;
             let events = EventRefs::of(&set_rows(tx, id)?);
-            write_video(tx, &VideoRows::of(profile, id, &events)?)
+            write_video(tx, &VideoRows::of(profile, id, &events)?, self.0.ids())
         })
     }
 }
@@ -173,7 +180,7 @@ pub(crate) fn video_rows(tx: &Transaction, match_id: Uuid) -> Result<Option<Vide
     let anchor: Option<AnchorColumns> = tx
         .query_row(
             "SELECT anchor_at, anchor_offset_ms, anchor_event FROM match_videos
-             WHERE match_id = ?1",
+             WHERE match_id = ?1 AND deleted = 0",
             [Sql(match_id)],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -199,24 +206,25 @@ pub(crate) fn video_rows(tx: &Transaction, match_id: Uuid) -> Result<Option<Vide
     };
     let files = tx
         .prepare(
-            "SELECT position, path, name, start, size, sha256 FROM match_video_files
-             WHERE match_id = ?1 ORDER BY position",
+            "SELECT coalesce(p.path, ''), f.name, f.start, f.size, f.sha256, f.id
+             FROM match_video_files f LEFT JOIN match_video_paths p ON p.file_id = f.id
+             WHERE f.match_id = ?1 AND f.deleted = 0 ORDER BY f.position, f.id",
         )
         .and_then(|mut statement| {
             statement
                 .query_map([Sql(match_id)], |r| {
                     Ok(MatchVideoFile {
+                        id: Some(r.get::<_, Sql<Uuid>>(5)?.0),
                         match_id,
-                        position: r.get(0)?,
-                        path: r.get(1)?,
-                        name: r.get(2)?,
+                        path: r.get(0)?,
+                        name: r.get(1)?,
                         start: r
-                            .get::<_, Option<Sql<DateTime<FixedOffset>>>>(3)?
+                            .get::<_, Option<Sql<DateTime<FixedOffset>>>>(2)?
                             .map(|s| s.0),
                         size: r
-                            .get::<_, Option<i64>>(4)?
+                            .get::<_, Option<i64>>(3)?
                             .and_then(|s| u64::try_from(s).ok()),
-                        sha256: r.get(5)?,
+                        sha256: r.get(4)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()
@@ -225,7 +233,7 @@ pub(crate) fn video_rows(tx: &Transaction, match_id: Uuid) -> Result<Option<Vide
     let corrections = tx
         .prepare(
             "SELECT event_id, by_ms FROM match_video_corrections
-             WHERE match_id = ?1 ORDER BY event_id",
+             WHERE match_id = ?1 AND deleted = 0 ORDER BY event_id",
         )
         .and_then(|mut statement| {
             statement
@@ -246,6 +254,9 @@ pub(crate) fn video_rows(tx: &Transaction, match_id: Uuid) -> Result<Option<Vide
     }))
 }
 
+const FORGET_PATHS: &str = "DELETE FROM match_video_paths
+     WHERE file_id IN (SELECT id FROM match_video_files WHERE match_id = ?1)";
+
 /// No video for the match: of this device, it goes with the match.
 pub(crate) fn forget_video(tx: &Transaction, match_id: Uuid) -> Result<(), AppError> {
     let id = Sql(match_id);
@@ -253,6 +264,7 @@ pub(crate) fn forget_video(tx: &Transaction, match_id: Uuid) -> Result<(), AppEr
         "DELETE FROM match_video_corrections WHERE match_id = ?1",
         [id],
     )
+    .and_then(|_| tx.execute(FORGET_PATHS, [id]))
     .and_then(|_| tx.execute("DELETE FROM match_video_files WHERE match_id = ?1", [id]))
     .and_then(|_| tx.execute("DELETE FROM match_videos WHERE match_id = ?1", [id]))
     .map(|_| ())
@@ -267,7 +279,8 @@ fn fill_identity(tx: &Transaction, path: &str, content: &Content) -> Result<usiz
         i64::try_from(content.size).map_err(|e| AppError::IO(IOError::Msg(e.to_string())))?;
     tx.execute(
         "UPDATE match_video_files SET size = coalesce(size, ?2), sha256 = coalesce(sha256, ?3)
-         WHERE path = ?1 AND (size IS NULL OR size = ?2) AND (sha256 IS NULL OR sha256 = ?3)
+         WHERE id IN (SELECT file_id FROM match_video_paths WHERE path = ?1)
+           AND (size IS NULL OR size = ?2) AND (sha256 IS NULL OR sha256 = ?3)
            AND (size IS NULL OR sha256 IS NULL)",
         params![path, size, content.digest],
     )
@@ -280,8 +293,9 @@ fn identities(
     tx: &Transaction,
 ) -> Result<HashMap<String, (Option<u64>, Option<String>)>, AppError> {
     tx.prepare(
-        "SELECT path, max(size), max(sha256) FROM match_video_files
-         WHERE size IS NOT NULL OR sha256 IS NOT NULL GROUP BY path",
+        "SELECT p.path, max(f.size), max(f.sha256) FROM match_video_files f
+         JOIN match_video_paths p ON p.file_id = f.id
+         WHERE f.size IS NOT NULL OR f.sha256 IS NOT NULL GROUP BY p.path",
     )
     .and_then(|mut statement| {
         statement
@@ -320,14 +334,138 @@ fn identified(
     }
 }
 
+/// A file of the match as saved: what a profile tells it by, its id, or
+/// when it has none its path (its name when it has no path here).
+struct Saved {
+    id: Uuid,
+    position: String,
+    path: String,
+    name: Option<String>,
+}
+
+fn saved_files(tx: &Transaction, match_id: Uuid) -> Result<Vec<Saved>, AppError> {
+    tx.prepare(
+        "SELECT f.id, f.position, coalesce(p.path, ''), f.name
+         FROM match_video_files f LEFT JOIN match_video_paths p ON p.file_id = f.id
+         WHERE f.match_id = ?1 AND f.deleted = 0 ORDER BY f.position, f.id",
+    )
+    .and_then(|mut statement| {
+        statement
+            .query_map([Sql(match_id)], |r| {
+                Ok(Saved {
+                    id: r.get::<_, Sql<Uuid>>(0)?.0,
+                    position: r.get(1)?,
+                    path: r.get(2)?,
+                    name: r.get(3)?,
+                })
+            })?
+            .collect::<Result<_, _>>()
+    })
+    .map_err(sqlite)
+}
+
+/// The ids of `files` that are of the files of other matches.
+fn of_others(
+    tx: &Transaction,
+    match_id: Uuid,
+    files: &[MatchVideoFile],
+) -> Result<HashSet<Uuid>, AppError> {
+    files
+        .iter()
+        .filter_map(|f| f.id)
+        .filter_map(|id| {
+            tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM match_video_files WHERE id = ?1 AND match_id <> ?2)",
+                [Sql(id), Sql(match_id)],
+                |r| r.get::<_, bool>(0),
+            )
+            .map(|there| there.then_some(id))
+            .map_err(sqlite)
+            .transpose()
+        })
+        .collect()
+}
+
+/// The id and the place of each of `files`, in their order: those it had
+/// when saved already, wherever it is now; a new place only for the ones
+/// added or moved. The id of a file added is its own, unless `taken` or of
+/// one before it.
+fn placed(
+    files: &[MatchVideoFile],
+    mut saved: Vec<Saved>,
+    taken: HashSet<Uuid>,
+    new_id: &NewId,
+) -> Vec<(Uuid, String)> {
+    let mut find =
+        |found: &dyn Fn(&Saved) -> bool| saved.iter().position(found).map(|i| saved.remove(i));
+    // all by their ids first: a path may be the one another file had
+    let by_id: Vec<Option<Saved>> = files
+        .iter()
+        .map(|f| f.id.and_then(|id| find(&|s| s.id == id)))
+        .collect();
+    let had: Vec<Option<Saved>> = files
+        .iter()
+        .zip(by_id)
+        .map(|(f, had)| {
+            // one with an id is the file it says, or a new one
+            had.or_else(|| match f.id {
+                Some(_) => None,
+                None => find(&|s| s.path == f.path && (!f.path.is_empty() || s.name == f.name)),
+            })
+        })
+        .collect();
+    let mut taken: HashSet<Uuid> = had.iter().flatten().map(|s| s.id).chain(taken).collect();
+    let ids: Vec<Uuid> = files
+        .iter()
+        .zip(&had)
+        .map(|(f, had)| match (had, f.id) {
+            (Some(had), _) => had.id,
+            (None, Some(id)) if taken.insert(id) => id,
+            (None, _) => new_id(),
+        })
+        .collect();
+    had.iter().zip(ids).enumerate().fold(
+        Vec::<(Uuid, String)>::new(),
+        |mut done, (i, (file, id))| {
+            let last = done.last().map(|(_, position)| position.as_str());
+            let after_last = |position: &str| last.is_none_or(|last| last < position);
+            let position = match file {
+                Some(f) if after_last(&f.position) => f.position.clone(),
+                _ => {
+                    let next = had
+                        .iter()
+                        .skip(i + 1)
+                        .flatten()
+                        .map(|f| f.position.as_str())
+                        .find(|position| after_last(position));
+                    place(last, next, &id)
+                }
+            };
+            done.push((id, position));
+            done
+        },
+    )
+}
+
 /// The video of the match, in place of the one it had.
-pub(crate) fn write_video(tx: &Transaction, video: &VideoRows) -> Result<(), AppError> {
+pub(crate) fn write_video(
+    tx: &Transaction,
+    video: &VideoRows,
+    new_id: &NewId,
+) -> Result<(), AppError> {
     let id = Sql(video.row.match_id);
     let known = identities(tx)?;
+    let places = placed(
+        &video.files,
+        saved_files(tx, video.row.match_id)?,
+        of_others(tx, video.row.match_id, &video.files)?,
+        new_id,
+    );
     tx.execute(
         "DELETE FROM match_video_corrections WHERE match_id = ?1",
         [id],
     )
+    .and_then(|_| tx.execute(FORGET_PATHS, [id]))
     .and_then(|_| tx.execute("DELETE FROM match_video_files WHERE match_id = ?1", [id]))
     .map_err(sqlite)?;
     let anchor = video.row.anchor;
@@ -336,7 +474,7 @@ pub(crate) fn write_video(tx: &Transaction, video: &VideoRows) -> Result<(), App
          VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (match_id) DO UPDATE SET anchor_at = excluded.anchor_at,
              anchor_offset_ms = excluded.anchor_offset_ms,
-             anchor_event = excluded.anchor_event",
+             anchor_event = excluded.anchor_event, deleted = 0",
         params![
             id,
             anchor.map(|a| Sql(a.at)),
@@ -349,22 +487,30 @@ pub(crate) fn write_video(tx: &Transaction, video: &VideoRows) -> Result<(), App
         .files
         .iter()
         .map(|f| identified(f, &known))
-        .try_for_each(|f| {
+        .zip(&places)
+        .try_for_each(|(f, (file_id, position))| {
             tx.execute(
-            "INSERT INTO match_video_files (match_id, position, path, name, start, size, sha256)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                id,
-                f.position,
-                f.path,
-                f.name,
-                f.start.map(Sql),
-                f.size.and_then(|s| i64::try_from(s).ok()),
-                f.sha256
-            ],
-        )
-        .map(|_| ())
-        .map_err(sqlite)
+                "INSERT INTO match_video_files (id, match_id, position, name, start, size, sha256)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    Sql(*file_id),
+                    id,
+                    position,
+                    f.name,
+                    f.start.map(Sql),
+                    f.size.and_then(|s| i64::try_from(s).ok()),
+                    f.sha256
+                ],
+            )
+            .and_then(|_| match f.path.as_str() {
+                "" => Ok(0),
+                path => tx.execute(
+                    "INSERT INTO match_video_paths (file_id, path) VALUES (?1, ?2)",
+                    params![Sql(*file_id), path],
+                ),
+            })
+            .map(|_| ())
+            .map_err(sqlite)
         })?;
     video.corrections.iter().try_for_each(|c| {
         tx.execute(

@@ -50,7 +50,7 @@ pub(crate) const OWN: [(&str, &str); 6] = [
     ("mesocycles", "start_date, id"),
     ("microcycles", "start_date, id"),
     ("training_sessions", "start_local, id"),
-    ("training_activities", "session_id, position"),
+    ("training_activities", "session_id, position, id"),
     ("training_attendance", "session_id, person_id"),
 ];
 

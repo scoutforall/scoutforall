@@ -60,19 +60,20 @@ pub const PREFERENCES: &str = "preferences.json";
 /// The tables exported, in the order they're written (the foreign keys),
 /// each with the order of its rows; those of the training follow
 /// (`training_archive::OWN`).
-const TABLES: [(&str, &str); 13] = [
+const TABLES: [(&str, &str); 14] = [
     ("venues", "id"),
     ("persons", "id"),
     ("teams", "id"),
-    ("team_members", "team_id, position"),
+    ("team_members", "team_id, number, person_id"),
     ("competitions", "id"),
     ("matches", "start, id"),
-    ("match_roster", "match_id, team_id, number"),
+    ("match_roster", "match_id, team_id, number, person_id"),
     ("sets", "match_id, number"),
     ("set_lineups", "match_id, set_number, side"),
     ("events", "match_id, set_number, seq"),
     ("match_videos", "match_id"),
-    ("match_video_files", "match_id, position"),
+    ("match_video_files", "match_id, position, id"),
+    ("match_video_paths", "file_id"),
     ("match_video_corrections", "match_id, event_id"),
 ];
 
@@ -125,8 +126,9 @@ pub fn contents(db: &Database, folder: &Path) -> Result<Contents, AppError> {
 /// The saved paths of the video of the matches not removed.
 fn video_paths(tx: &Connection) -> Result<Vec<String>, AppError> {
     tx.prepare(
-        "SELECT DISTINCT f.path FROM match_video_files f
-         JOIN matches m ON m.id = f.match_id WHERE m.deleted = 0",
+        "SELECT DISTINCT p.path FROM match_video_paths p
+         JOIN match_video_files f ON f.id = p.file_id
+         JOIN matches m ON m.id = f.match_id WHERE m.deleted = 0 AND f.deleted = 0",
     )
     .and_then(|mut statement| {
         statement
@@ -222,7 +224,14 @@ pub fn check(archive: &[u8], language: &Language) -> Result<Staged, AppError> {
     let tables = TABLES.iter().chain(training_archive::OWN.iter());
     load(&staging, tables.map(|(table, _)| *table), &files, labels)?;
     db::migrate(&mut staging, MIGRATIONS)?;
+    // the matches of a file weren't scouted here (the migration takes those
+    // of a schema before for the ones of this device)
+    staging
+        .execute("DELETE FROM matches_born_here", [])
+        .map_err(sqlite)?;
     archive_assets::stage(&staging, &files, labels)?;
+    archive::unique_rosters(&staging, labels)?;
+    archive::sound_lists(&staging, labels)?;
     identities(&staging, labels)?;
     video_paths_relative(&staging, labels)?;
     replays(&mut staging, language)?;
@@ -260,7 +269,7 @@ fn identities(staging: &Connection, labels: &Labels) -> Result<(), AppError> {
 /// with `..`: after the import a removal would offer to delete any file.
 fn video_paths_relative(staging: &Connection, labels: &Labels) -> Result<(), AppError> {
     let mut statement = staging
-        .prepare("SELECT path FROM match_video_files")
+        .prepare("SELECT path FROM match_video_paths")
         .map_err(sqlite)?;
     let paths = statement
         .query_map([], |row| row.get::<_, String>(0))
@@ -417,6 +426,10 @@ async fn remove_stopped(store: &dyn Store) -> Result<(), AppError> {
     Ok(())
 }
 
+/// The rows of the videos not removed of the matches `?1`.
+const OF_VIDEOS: &str = "match_id IN (SELECT match_id FROM match_videos WHERE deleted = 0
+     AND match_id IN (SELECT value FROM json_each(?1)))";
+
 /// The rows exported, by table: see the module.
 fn tables(tx: &Connection) -> Result<Vec<(&'static str, Vec<Row>)>, AppError> {
     let matches = json_of_ids(&ids(tx, "SELECT id FROM matches WHERE deleted = 0", &[])?);
@@ -467,8 +480,18 @@ fn tables(tx: &Connection) -> Result<Vec<(&'static str, Vec<Row>)>, AppError> {
                         .to_string(),
                     [of_matches[2].clone(), attendance.clone(), String::new()],
                 ),
-                "match_videos" | "match_video_files" | "match_video_corrections" => (
-                    "match_id IN (SELECT value FROM json_each(?1))".to_string(),
+                "match_videos" => (
+                    "match_id IN (SELECT value FROM json_each(?1)) AND deleted = 0".to_string(),
+                    of_matches.clone(),
+                ),
+                "match_video_files" | "match_video_corrections" => {
+                    (format!("deleted = 0 AND {OF_VIDEOS}"), of_matches.clone())
+                }
+                "match_video_paths" => (
+                    format!(
+                        "file_id IN (SELECT id FROM match_video_files
+                                     WHERE deleted = 0 AND {OF_VIDEOS})"
+                    ),
                     of_matches.clone(),
                 ),
                 "competitions" => (
@@ -495,6 +518,19 @@ fn portable<'a>(tables: Vec<(&'a str, Vec<Row>)>, folder: &Path) -> Vec<(&'a str
     let events: HashSet<String> = column_of(&tables, "events", "id").into_iter().collect();
     let exported =
         |row: &Row, column| archive::text(row, column).is_some_and(|e| events.contains(e));
+    let rows_of = |name: &str| {
+        tables
+            .iter()
+            .find(|(table, _)| *table == name)
+            .map_or(&[][..], |(_, rows)| rows.as_slice())
+    };
+    // where each file is here, by its id
+    let stored: HashMap<String, String> = rows_of("match_video_paths")
+        .iter()
+        .filter_map(|row| archive::text(row, "file_id").zip(archive::text(row, "path")))
+        .map(|(id, path)| (id.to_string(), path.to_string()))
+        .collect();
+    let paths = portable_paths(folder, rows_of("match_video_files"), &stored);
     tables
         .into_iter()
         .map(|(table, rows)| {
@@ -508,28 +544,19 @@ fn portable<'a>(tables: Vec<(&'a str, Vec<Row>)>, folder: &Path) -> Vec<(&'a str
                         row
                     })
                     .collect(),
-                "match_video_files" => {
-                    let outside = outside_paths(folder, &rows);
-                    rows.into_iter()
-                        .map(|mut row| {
-                            let stored = archive::text(&row, "path").map(String::from);
-                            if let Some(stored) = stored {
-                                let name = archive::text(&row, "name");
-                                let path = outside
-                                    .get(&resolved_path(folder, &stored))
-                                    .cloned()
-                                    .unwrap_or_else(|| portable_path(folder, &stored, name));
-                                row.insert("path".into(), Json::from(path));
-                                if row.get("size").is_none_or(Json::is_null)
-                                    && let Some(size) = size_on_disk(folder, &stored)
-                                {
-                                    row.insert("size".into(), Json::from(size));
-                                }
-                            }
-                            row
-                        })
-                        .collect()
-                }
+                "match_video_files" => rows
+                    .into_iter()
+                    .map(|mut row| {
+                        let stored = archive::text(&row, "id").and_then(|id| stored.get(id));
+                        if row.get("size").is_none_or(Json::is_null)
+                            && let Some(size) = stored.and_then(|path| size_on_disk(folder, path))
+                        {
+                            row.insert("size".into(), Json::from(size));
+                        }
+                        row
+                    })
+                    .collect(),
+                "match_video_paths" => paths.clone(),
                 "match_video_corrections" => rows
                     .into_iter()
                     .filter(|row| exported(row, "event_id"))
@@ -537,6 +564,33 @@ fn portable<'a>(tables: Vec<(&'a str, Vec<Row>)>, folder: &Path) -> Vec<(&'a str
                 _ => rows,
             };
             (table, rows)
+        })
+        .collect()
+}
+
+/// The rows of the paths to export, in the order of the files: none for a
+/// file this device doesn't have.
+fn portable_paths(folder: &Path, files: &[Row], stored: &HashMap<String, String>) -> Vec<Row> {
+    let located: Vec<(&str, &str, Option<&str>)> = files
+        .iter()
+        .filter_map(|file| {
+            let id = archive::text(file, "id")?;
+            let path = stored.get(id)?;
+            Some((id, path.as_str(), archive::text(file, "name")))
+        })
+        .collect();
+    let outside = outside_paths(folder, &located);
+    located
+        .iter()
+        .map(|(id, stored, name)| {
+            let path = outside
+                .get(&resolved_path(folder, stored))
+                .cloned()
+                .unwrap_or_else(|| portable_path(folder, stored, *name));
+            Row::from_iter([
+                ("file_id".to_string(), Json::from(*id)),
+                ("path".to_string(), Json::from(path)),
+            ])
         })
         .collect()
 }
@@ -587,14 +641,13 @@ fn size_on_disk(folder: &Path, stored: &str) -> Option<u64> {
 /// two stay two files: another file outside, or one of the archive with
 /// that path (still missing since the archive was imported). The name
 /// stays the last part; the numbers taken by the archive are skipped.
-fn outside_paths(folder: &Path, rows: &[Row]) -> HashMap<PathBuf, String> {
-    let files = rows.iter().filter_map(|row| {
-        let stored = archive::text(row, "path")?;
-        Some((
-            stored,
-            portable_path(folder, stored, archive::text(row, "name")),
-        ))
-    });
+fn outside_paths(
+    folder: &Path,
+    located: &[(&str, &str, Option<&str>)],
+) -> HashMap<PathBuf, String> {
+    let files = located
+        .iter()
+        .map(|(_, stored, name)| (*stored, portable_path(folder, stored, *name)));
     let inside: HashSet<String> = files
         .clone()
         .filter(|(stored, _)| in_archive(folder, stored))

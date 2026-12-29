@@ -465,8 +465,8 @@ pub(crate) mod tests {
                  INSERT INTO persons (id, name, birth_date, height_cm, notes, nationality,
                          dominant_hand, federation_id)
                      VALUES ('{DETAILED}', 'p', '2004-03-01', 171, 'n', 'IT', 'left', '42');
-                 INSERT INTO team_members (team_id, person_id, position, number, role, deleted)
-                     VALUES ('{DETAILED_TEAM}', '{DETAILED}', 0, 7, 'setter', {});",
+                 INSERT INTO team_members (team_id, person_id, number, role, deleted)
+                     VALUES ('{DETAILED_TEAM}', '{DETAILED}', 7, 'setter', {});",
                 u8::from(removed)
             ),
         );
@@ -889,7 +889,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn new_members_go_after_the_players_here() {
+    async fn new_members_go_among_the_players_here_by_number() {
         let s = scouted().await;
         let other = database();
         import(
@@ -938,7 +938,7 @@ pub(crate) mod tests {
             .rev()
             .take(3)
             .collect();
-        assert_eq!(names, ["new there 2", "new there 1", "new here 2"]);
+        assert_eq!(names, ["new there 2", "new here 2", "new there 1"]);
     }
 
     #[tokio::test]

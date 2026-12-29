@@ -247,10 +247,10 @@ const TABLES: [(&str, &str); 10] = [
     ("venues", "id"),
     ("persons", "id"),
     ("teams", "id"),
-    ("team_members", "team_id, position"),
+    ("team_members", "team_id, number, person_id"),
     ("competitions", "id"),
     ("matches", "start, id"),
-    ("match_roster", "match_id, team_id, number"),
+    ("match_roster", "match_id, team_id, number, person_id"),
     ("sets", "match_id, number"),
     ("set_lineups", "match_id, set_number, side"),
     ("events", "match_id, set_number, seq"),
@@ -379,12 +379,12 @@ pub(crate) fn cited_by(tx: &Connection, matches: &str) -> Result<Vec<String>, Ap
     ids(
         tx,
         &format!(
-            "SELECT person_id FROM match_roster WHERE match_id IN {MATCHES}
+            "SELECT person_id FROM match_roster WHERE match_id IN {MATCHES} AND deleted = 0
              UNION SELECT j.value FROM set_lineups l
                  JOIN sets s ON s.match_id = l.match_id AND s.number = l.set_number,
                  json_each(json_array(l.p1, l.p2, l.p3, l.p4, l.p5, l.p6, l.libero,
                                       l.fallback_libero, l.setter)) j
-                 WHERE l.match_id IN {MATCHES} AND s.deleted = 0 AND j.value IS NOT NULL
+                 WHERE l.match_id IN {MATCHES} AND l.deleted = 0 AND s.deleted = 0 AND j.value IS NOT NULL
              UNION SELECT j.value FROM events e,
                  json_each(json_array(e.player, e.target_player)) j
                  WHERE e.match_id IN {MATCHES} AND e.deleted = 0 AND j.value IS NOT NULL
@@ -438,21 +438,18 @@ pub(crate) fn filter(table: &str) -> String {
         "competitions" => {
             format!("id IN (SELECT competition_id FROM matches WHERE id IN {MATCHES})")
         }
-        "matches" | "match_roster" => format!("{} IN {MATCHES}", key_of_match(table)),
+        "matches" => format!("id IN {MATCHES}"),
+        "match_roster" => format!("match_id IN {MATCHES} AND deleted = 0"),
         "sets" => format!("match_id IN {MATCHES} AND deleted = 0"),
-        "set_lineups" => format!("match_id IN {MATCHES} AND {}", set_kept("set_lineups")),
+        "set_lineups" => format!(
+            "match_id IN {MATCHES} AND deleted = 0 AND {}",
+            set_kept("set_lineups")
+        ),
         "events" => format!(
             "match_id IN {MATCHES} AND deleted = 0 AND {}",
             set_kept("events")
         ),
         _ => "0".to_string(),
-    }
-}
-
-fn key_of_match(table: &str) -> &'static str {
-    match table {
-        "matches" => "id",
-        _ => "match_id",
     }
 }
 
@@ -514,7 +511,8 @@ pub(crate) fn without_contacts((table, rows): (&str, Vec<Row>)) -> (&str, Vec<Ro
 }
 
 /// The details of a person: the columns, empty text or null when not given.
-const DETAILS: [(&str, Option<&str>); 9] = [
+const DETAILS: [(&str, Option<&str>); 10] = [
+    ("created_at", None),
     ("birth_date", None),
     ("height_cm", None),
     ("notes", Some("")),
@@ -749,7 +747,64 @@ fn staged(archive: &[u8], labels: &Labels) -> Result<(Manifest, Connection), App
     load(&staging, tables.map(|(table, _)| *table), &files, labels)?;
     db::migrate(&mut staging, MIGRATIONS)?;
     archive_assets::stage(&staging, &files, labels)?;
+    unique_rosters(&staging, labels)?;
+    sound_lists(&staging, labels)?;
     Ok((manifest, staging))
+}
+
+/// The players of a team in a match, in the file, each have a number of
+/// their own: the schema no longer tells.
+pub(crate) fn unique_rosters(staging: &Connection, labels: &Labels) -> Result<(), AppError> {
+    let twice: i64 = staging
+        .query_row(
+            "SELECT count(*) FROM (SELECT 1 FROM match_roster WHERE deleted = 0
+             GROUP BY match_id, team_id, number HAVING count(*) > 1)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(sqlite)?;
+    match twice {
+        0 => Ok(()),
+        n => Err(invalid(labels, format!("{n} numbers twice in a roster"))),
+    }
+}
+
+/// The lists the user orders can be read and changed: their elements have
+/// ids as the app writes them, and places all different (the form of each
+/// is checked by the schema).
+pub(crate) fn sound_lists(staging: &Connection, labels: &Labels) -> Result<(), AppError> {
+    [
+        ("training_activities", "session_id"),
+        ("match_video_files", "match_id"),
+    ]
+    .iter()
+    .try_for_each(|(table, list)| {
+        let ids: Vec<String> = staging
+            .prepare(&format!("SELECT id FROM {table}"))
+            .and_then(|mut s| s.query_map([], |row| row.get(0))?.collect())
+            .map_err(sqlite)?;
+        let written = |id: &String| Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == *id);
+        if let Some(id) = ids.iter().find(|id| !written(id)) {
+            return Err(invalid(labels, format!("{table}: id {id:?}")));
+        }
+        let twice: i64 = staging
+            .query_row(
+                &format!(
+                    "SELECT count(*) FROM (SELECT 1 FROM {table} WHERE deleted = 0
+                     GROUP BY {list}, position HAVING count(*) > 1)"
+                ),
+                [],
+                |row| row.get(0),
+            )
+            .map_err(sqlite)?;
+        match twice {
+            0 => Ok(()),
+            n => Err(invalid(
+                labels,
+                format!("{table}: {n} places twice in a list"),
+            )),
+        }
+    })
 }
 
 /// Adds what `staging` holds that isn't here, as an archive of `kind` of
@@ -1032,8 +1087,8 @@ pub(crate) fn update(tx: &Connection, table: &str, row: &Row) -> Result<(), Stri
     .map_err(|e| format!("{table}: {e}"))
 }
 
-/// The members of the teams: the missing ones after the players of their
-/// team, in their order; the others as they are here.
+/// The members of the teams: the missing ones added, the others as they
+/// are here.
 fn merge_members(tx: &Connection, rows: &[Row]) -> Result<Merged, AppError> {
     let known = columns(tx, "team_members")?;
     rows.iter().try_fold(Merged::default(), |merged, row| {
@@ -1048,17 +1103,7 @@ fn merge_members(tx: &Connection, rows: &[Row]) -> Result<Merged, AppError> {
                 ..merged
             }),
             None => {
-                let position: i64 = tx
-                    .query_row(
-                        "SELECT coalesce(max(position) + 1, 0) FROM team_members
-                         WHERE team_id = ?1",
-                        [text(row, "team_id").unwrap_or_default()],
-                        |r| r.get(0),
-                    )
-                    .map_err(sqlite)?;
-                let mut row = row.clone();
-                row.insert("position".into(), Json::from(position));
-                insert(tx, "team_members", &known, &row)
+                insert(tx, "team_members", &known, row)
                     .map_err(|e| AppError::IO(IOError::Msg(e)))?;
                 Ok(Merged {
                     added: merged.added + 1,

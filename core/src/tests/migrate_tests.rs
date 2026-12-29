@@ -9,6 +9,7 @@
 #[cfg(test)]
 mod tests {
     use crate::tests::ids::{new_id, sequence};
+    use crate::tests::video_sql::without_ids;
     use crate::{
         errors::{AppError, IOError},
         legacy::{
@@ -953,7 +954,7 @@ mod tests {
             .read(&team, &id)
             .await
             .unwrap();
-        (m, profile)
+        (m, without_ids(profile))
     }
 
     /// The profile of the video of the match in the folder.
@@ -1058,7 +1059,7 @@ mod tests {
         let rows_then = rows(&db);
         db.write(|tx| {
             tx.execute_batch(
-                "DELETE FROM match_video_corrections; DELETE FROM match_video_files;
+                "DELETE FROM match_video_corrections; DELETE FROM match_video_paths; DELETE FROM match_video_files;
                  DELETE FROM match_videos;",
             )
             .unwrap();
@@ -1317,9 +1318,9 @@ mod tests {
         let db = database();
         db.write(|tx| {
             tx.execute_batch(
-                "CREATE TEMP TRIGGER change AFTER INSERT ON match_video_files
-                 BEGIN UPDATE match_video_files SET path = 'elsewhere.mp4'
-                       WHERE match_id = NEW.match_id AND position = NEW.position; END;",
+                "CREATE TEMP TRIGGER change AFTER INSERT ON match_video_paths
+                 BEGIN UPDATE match_video_paths SET path = 'elsewhere.mp4'
+                       WHERE file_id = NEW.file_id; END;",
             )
             .unwrap();
             Ok(())
@@ -1346,7 +1347,7 @@ mod tests {
         db.write(|tx| {
             tx.execute_batch(&format!(
                 "UPDATE matches SET deleted = 1 WHERE legacy_id = '{VIDEO}';
-                 DELETE FROM match_video_corrections; DELETE FROM match_video_files;
+                 DELETE FROM match_video_corrections; DELETE FROM match_video_paths; DELETE FROM match_video_files;
                  DELETE FROM match_videos;"
             ))
             .unwrap();

@@ -301,11 +301,15 @@ mod tests {
         add(&p, &t, chosen(&players[1], "22")).await;
         add(&p, &t, chosen(&players[2], "3")).await;
         let back = read(&p, &t).await;
-        let ids: Vec<Uuid> = back.players.iter().map(|p| p.id).collect();
-        assert_eq!(ids, players.iter().map(|p| p.id).collect::<Vec<_>>());
-        let numbers: Vec<(u8, bool)> = back.players.iter().map(|p| (p.number, p.deleted)).collect();
-        assert_eq!(numbers[1], (22, false));
-        assert_eq!(numbers[2], (3, false));
+        assert_eq!(back.players.len(), players.len());
+        let number = |i: usize| {
+            back.find_player(players[i].id)
+                .map(|p| (p.number, p.deleted))
+        };
+        assert_eq!(number(1), Some((22, false)));
+        assert_eq!(number(2), Some((3, false)));
+        // the team is in the order of the numbers
+        assert!(back.players.is_sorted_by_key(|p| p.number));
         // the details come back from the form (a removed one shows none)
         assert_eq!(
             back.find_player(players[1].id).and_then(|p| p.height_cm),
@@ -480,6 +484,7 @@ mod tests {
         ));
 
         let input = season::new_team(&old, input(), &members).unwrap();
+        let as_before = read(&p, &old).await;
         let new = p.team_writer.save(input).await.unwrap();
         assert_ne!(new.id, old.id);
         let new = read(&p, &new).await;
@@ -508,7 +513,7 @@ mod tests {
         );
         assert_eq!(count(&p.db, "SELECT count(*) FROM persons"), persons);
         // the old team as it was
-        assert_eq!(read(&p, &old).await, old);
+        assert_eq!(read(&p, &old).await, as_before);
         let teams: Vec<u16> = p
             .persons
             .teams_of(&players[0].id)

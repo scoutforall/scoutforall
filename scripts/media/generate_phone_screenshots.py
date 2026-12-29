@@ -271,8 +271,9 @@ def site_video_data(phone, app, args, lang, work):
     data = work / lang / "video-data"
     _, match = desktop.video_data(app, args.video_data, args.video_match, args.video,
                                      lang, data, work)
-    files = desktop.query(data, "SELECT position, path FROM match_video_files"
-                          " WHERE match_id = ? ORDER BY position", match)
+    files = desktop.query(data, "SELECT f.id, p.path FROM match_video_files f"
+                          " JOIN match_video_paths p ON p.file_id = f.id"
+                          " WHERE f.match_id = ? AND f.deleted = 0 ORDER BY f.position", match)
     if len(files) != 1:
         fail(f"{args.video_match}: {len(files)} video files, one expected")
     video = Path(files[0][1])
@@ -280,7 +281,7 @@ def site_video_data(phone, app, args, lang, work):
     # a path of the app, as the app keeps it (a content:// or a path, no file://)
     path = f"{phone.files_dir()}/{SITE_VIDEO.removeprefix('files/')}/{video.name}"
     with sqlite3.connect(data / desktop.DATABASE) as db:
-        db.execute("UPDATE match_video_files SET path = ? WHERE match_id = ?", (path, match))
+        db.execute("UPDATE match_video_paths SET path = ? WHERE file_id = ?", (path, files[0][0]))
         only_match(db, match)
     opponent = desktop.query(data, "SELECT coalesce(t.name, m.team_b_name) FROM matches m"
                              " LEFT JOIN teams t ON t.id = m.team_b WHERE m.id = ?", match)[0][0]

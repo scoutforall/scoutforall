@@ -37,8 +37,8 @@ pub trait MatchWriter {
     ) -> Result<MatchEntry, AppError>;
 
     /// The match, saved, scouted as `scouting` from now on: on both sides
-    /// only against a team; scouting only A, the lineups and the touches
-    /// of B go.
+    /// only against a team; only A is refused, and nothing changes, when B
+    /// has lineups or touches (its roster alone stays).
     async fn save_scouting(&self, m: &MatchEntry, scouting: ScoutingMode) -> Result<(), AppError>;
 
     /// The match, saved, played in the gym named `name` (a name as the
