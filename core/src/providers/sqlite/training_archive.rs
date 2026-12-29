@@ -474,5 +474,6 @@ fn sum(a: Merged, b: Merged) -> Merged {
         added: a.added + b.added,
         same: a.same + b.same,
         kept_local: a.kept_local + b.kept_local,
+        erased: a.erased + b.erased,
     }
 }

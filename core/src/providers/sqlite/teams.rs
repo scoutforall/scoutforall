@@ -9,7 +9,6 @@ use crate::{
             rows::{team_ids, team_row, team_rows, tells_of, write_team},
             sqlite,
             summary::{forget_team, refresh},
-            video::forget_video,
         },
         team_reader::TeamReader,
         team_writer::{PlayerInput, TeamInput, TeamWriter},
@@ -114,7 +113,7 @@ impl TeamWriter for SqliteTeamWriter {
             },
             TeamInput::Existing(team) => team,
         };
-        self.0.write(|tx| write_team(tx, &team))?;
+        self.0.write(|tx| write_team(tx, &team, self.0.now()))?;
         Ok(team)
     }
 
@@ -142,7 +141,7 @@ impl TeamWriter for SqliteTeamWriter {
             Some(existing) => *existing = player.clone(),
             None => saved.players.push(player.clone()),
         }
-        self.0.write(|tx| write_team(tx, &saved))?;
+        self.0.write(|tx| write_team(tx, &saved, self.0.now()))?;
         *team = saved;
         Ok(player)
     }
@@ -164,7 +163,7 @@ impl TeamWriter for SqliteTeamWriter {
                     .collect(),
                 ..team.clone()
             };
-            write_team(tx, &saved)?;
+            write_team(tx, &saved, self.0.now())?;
             Ok(saved)
         })?;
         *team = saved;
@@ -174,7 +173,8 @@ impl TeamWriter for SqliteTeamWriter {
     /// D16: the matches against a name are removed with the team, those
     /// against a team stay to it, the removed team becoming a name (when
     /// it was A, B becomes A). What the removed team scouted of them is
-    /// lost. The persons stay, and so do its memberships.
+    /// lost. The persons stay, and so do its memberships, its logo and the
+    /// videos of its matches.
     async fn remove(&self, team_id: &Uuid) -> Result<(), AppError> {
         self.0.write(|tx| {
             let Some(team) = team_row(tx, *team_id)?.filter(|t| !t.deleted) else {
@@ -185,8 +185,8 @@ impl TeamWriter for SqliteTeamWriter {
                 .try_for_each(|m| {
                     // their rows of the cache go with `forget_team` below
                     tx.execute("UPDATE matches SET deleted = 1 WHERE id = ?1", [Sql(m)])
-                        .map_err(sqlite)?;
-                    forget_video(tx, m)
+                        .map(|_| ())
+                        .map_err(sqlite)
                 })?;
             // A's status doesn't come from B: its row of the cache holds
             match_ids_where(tx, *team_id, AS_B)?
@@ -203,8 +203,6 @@ impl TeamWriter for SqliteTeamWriter {
                 [Sql(*team_id)],
             )
             .map_err(sqlite)?;
-            // its logo goes with it; the photos stay with the persons
-            crate::assets::set_team_logo(tx, self.0.ids(), &team_id.to_string(), None)?;
             // its training goes with it (TODO/021 §2)
             [
                 "training_sessions",
@@ -296,13 +294,15 @@ fn b_lost(tx: &Transaction, m: Uuid, team: &Team) -> Result<(), AppError> {
     )
     .and_then(|_| {
         tx.execute(
-            "DELETE FROM set_lineups WHERE match_id = ?1 AND side = 'b'",
+            "UPDATE set_lineups SET deleted = 1
+             WHERE match_id = ?1 AND side = 'b' AND deleted = 0",
             [Sql(m)],
         )
     })
     .and_then(|_| {
         tx.execute(
-            "DELETE FROM match_roster WHERE match_id = ?1 AND team_id = ?2",
+            "UPDATE match_roster SET deleted = 1
+             WHERE match_id = ?1 AND team_id = ?2 AND deleted = 0",
             params![Sql(m), Sql(team.id)],
         )
     })
@@ -330,13 +330,30 @@ fn a_lost(tx: &Transaction, m: Uuid, team: &Team) -> Result<(), AppError> {
     )
     .and_then(|_| {
         tx.execute(
-            "DELETE FROM set_lineups WHERE match_id = ?1 AND side = 'a'",
+            "UPDATE set_lineups SET deleted = 1
+             WHERE match_id = ?1 AND side = 'a' AND deleted = 0",
             [Sql(m)],
         )
     })
     .and_then(|_| {
         tx.execute(
-            "UPDATE set_lineups SET side = 'a' WHERE match_id = ?1",
+            "INSERT INTO set_lineups (match_id, set_number, side, p1, p2, p3, p4, p5, p6,
+                 libero, fallback_libero, setter)
+             SELECT match_id, set_number, 'a', p1, p2, p3, p4, p5, p6,
+                 libero, fallback_libero, setter
+             FROM set_lineups WHERE match_id = ?1 AND side = 'b' AND deleted = 0
+             ON CONFLICT (match_id, set_number, side) DO UPDATE SET
+                 p1 = excluded.p1, p2 = excluded.p2, p3 = excluded.p3, p4 = excluded.p4,
+                 p5 = excluded.p5, p6 = excluded.p6, libero = excluded.libero,
+                 fallback_libero = excluded.fallback_libero, setter = excluded.setter,
+                 deleted = 0",
+            [Sql(m)],
+        )
+    })
+    .and_then(|_| {
+        tx.execute(
+            "UPDATE set_lineups SET deleted = 1
+             WHERE match_id = ?1 AND side = 'b' AND deleted = 0",
             [Sql(m)],
         )
     })
@@ -354,7 +371,8 @@ fn a_lost(tx: &Transaction, m: Uuid, team: &Team) -> Result<(), AppError> {
     })
     .and_then(|_| {
         tx.execute(
-            "DELETE FROM match_roster WHERE match_id = ?1 AND team_id = ?2",
+            "UPDATE match_roster SET deleted = 1
+             WHERE match_id = ?1 AND team_id = ?2 AND deleted = 0",
             params![Sql(m), Sql(team.id)],
         )
     })

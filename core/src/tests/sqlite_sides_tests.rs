@@ -1666,7 +1666,7 @@ mod tests {
         let id = Uuid::parse_str(&m.id).unwrap();
         p.db.read(|tx| {
             let mut st = tx
-                .prepare("SELECT person_id FROM match_roster WHERE match_id = ?1 AND team_id = (SELECT team_b FROM matches WHERE id = ?1)")
+                .prepare("SELECT person_id FROM match_roster WHERE match_id = ?1 AND deleted = 0 AND team_id = (SELECT team_b FROM matches WHERE id = ?1)")
                 .map_err(sqlite)?;
             let ids = st
                 .query_map(params![Sql(id)], |r| r.get::<_, Sql<Uuid>>(0).map(|s| s.0))

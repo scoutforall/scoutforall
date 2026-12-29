@@ -7,11 +7,14 @@
 //!   the middle.
 //! - The ids of the matches are their UUIDs as text.
 //! - Nothing is removed (D7): a removed team, match, set or event is
-//!   marked deleted and no longer read. The roster of a match and the
-//!   lineups of a set aren't data of their own: they're replaced.
+//!   marked deleted and no longer read. So are a player left out of a
+//!   roster, a lineup no longer there, a file of a video, an image (which
+//!   loses its content). A save writes only the rows that change: never a
+//!   `DELETE`, nor a list removed and written again, but in the tables of
+//!   this device (`match_summary`, `upload_queue`, `match_video_paths`).
 //! - What the lists show of a match is cached (`summary`), updated in the
 //!   transaction of each write.
-//! - The video of a match is of this device (`video`): replaced when saved.
+//! - The video of a removed match stays, not read (`video`).
 //! - A player removed from a team stays in it, deleted, for the matches
 //!   that tell of them (roster, lineup, event): the others are no longer
 //!   read, as the files leave them out.
@@ -42,32 +45,44 @@ pub mod video;
 pub mod whole_archive;
 
 use crate::{
+    clock::UtcNow,
     errors::{AppError, IOError},
     ids::NewId,
 };
+use chrono::{DateTime, Utc};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-/// The database the providers share, with what gives an id to the new rows.
+/// The database the providers share, with what gives an id to the new rows
+/// and the moment they're made.
 #[derive(Clone)]
 pub struct Database {
     connection: Arc<Mutex<Connection>>,
     new_id: NewId,
+    now: UtcNow,
 }
 
 impl Database {
     /// `connection` opened by `db::open`: set up and migrated.
-    pub fn new(connection: Connection, new_id: NewId) -> Self {
+    pub fn new(connection: Connection, new_id: NewId, now: UtcNow) -> Self {
+        #[cfg(test)]
+        crate::tests::synced_rows_tests::forbid_deletes(&connection);
         Self {
             connection: Arc::new(Mutex::new(connection)),
             new_id,
+            now,
         }
     }
 
     /// The id of a new row.
     pub(crate) fn new_id(&self) -> Uuid {
         (self.new_id)()
+    }
+
+    /// The moment a new row is made.
+    pub(crate) fn now(&self) -> DateTime<Utc> {
+        (self.now)()
     }
 
     /// The generator, for the functions that make more than a row.

@@ -777,8 +777,8 @@ impl VideoReview {
         self.state().all.iter().filter_map(|e| e.offset_ms).min()
     }
 
-    /// The files chosen added, the ones already there skipped, all in the
-    /// order of their starts: from their names, in the time zone of the
+    /// The files chosen added, the ones already there skipped, each where its
+    /// start puts it among the others, which stay as they are: from their names, in the time zone of the
     /// phone (`utc_offset_s` east of UTC), otherwise from what each file
     /// says of itself (`video_start`), read on the disk or, for a document
     /// of Android, through `bytes`.
@@ -822,7 +822,7 @@ impl VideoReview {
         let fresh = fresh
             .into_iter()
             .filter(|f| !profile.files.iter().any(|there| there.path == f.path));
-        let files = video::in_order([profile.files.clone(), fresh.collect()].concat());
+        let files = video::with_added(profile.files.clone(), fresh.collect());
         // the durations read again by the player
         st.durations.clear();
         self.save(&mut st, VideoProfile { files, ..profile })

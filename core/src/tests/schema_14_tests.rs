@@ -158,6 +158,11 @@ mod tests {
     #[test]
     fn the_database_takes_no_other_place() {
         let db = Sqlite::new().db;
+        db.read(|tx| {
+            crate::tests::synced_rows_tests::allow_deletes(tx);
+            Ok(())
+        })
+        .unwrap();
         let id = "cccccccc-0000-4000-8000-000000000001";
         assert!(try_sql(
             &db,
@@ -704,7 +709,8 @@ mod tests {
         db.read(|tx| {
             tx.prepare(
                 "SELECT f.id, f.position, coalesce(p.path, '-') FROM match_video_files f
-                 LEFT JOIN match_video_paths p ON p.file_id = f.id ORDER BY f.position",
+                 LEFT JOIN match_video_paths p ON p.file_id = f.id
+                 WHERE f.deleted = 0 ORDER BY f.position",
             )
             .and_then(|mut s| {
                 s.query_map([], |r| {

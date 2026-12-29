@@ -324,7 +324,11 @@ async fn plan(
 ) -> Result<(), String> {
     let connection = db::open(&data.join("scout4all.db")).map_err(fail)?;
     let match_days = match_days(&connection, &team_id).map_err(|e| e.to_string())?;
-    let database = Database::new(connection, std::sync::Arc::new(Uuid::new_v4));
+    let database = Database::new(
+        connection,
+        std::sync::Arc::new(Uuid::new_v4),
+        std::sync::Arc::new(chrono::Utc::now),
+    );
     let team = SqliteTeamReader::new(database.clone())
         .read_single(&team_id)
         .await

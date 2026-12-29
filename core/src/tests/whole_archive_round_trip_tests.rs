@@ -458,6 +458,7 @@ mod tests {
         let db = Database::new(
             crate::db::open(&folder(data.path(), &made).join(layout::DATABASE)).unwrap(),
             sequence(),
+            crate::tests::clock::utc_now(),
         );
         (data, made, db)
     }
@@ -756,6 +757,7 @@ mod tests {
                     let db = Database::new(
                         crate::db::open(&there.join(layout::DATABASE)).unwrap(),
                         sequence(),
+                        crate::tests::clock::utc_now(),
                     );
                     contents(&db, &there).unwrap();
                     let broken = texts(&db, "SELECT \"table\" FROM pragma_foreign_key_check");

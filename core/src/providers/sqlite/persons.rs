@@ -116,8 +116,8 @@ impl SqlitePersons {
                     deleted: false,
                 };
                 tx.execute(
-                    "INSERT INTO persons (id, name) VALUES (?1, ?2)",
-                    rusqlite::params![Sql(person.id), person.name],
+                    "INSERT INTO persons (id, name, created_at) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![Sql(person.id), person.name, Sql(self.0.now())],
                 )
                 .map_err(sqlite)
                 .map(|_| person)

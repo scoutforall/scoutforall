@@ -51,7 +51,11 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap(), sequence())
+        Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        )
     }
 
     fn sqlite(db: &Database) -> Providers {

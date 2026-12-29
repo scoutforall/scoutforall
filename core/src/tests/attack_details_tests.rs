@@ -412,7 +412,11 @@ mod tests {
         ))
         .unwrap();
         drop(old);
-        let db = Database::new(db::open(&path).unwrap(), sequence());
+        let db = Database::new(
+            db::open(&path).unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         let read = read(&db).unwrap();
         let kept: Vec<(EventTypeEnum, String, u16, bool)> = read
             .iter()

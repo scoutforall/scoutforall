@@ -443,18 +443,27 @@ impl TrainingCycles for SqliteTraining {
             let current = read_cycle(tx, level, id)?;
             let window = window_of(level, &input)?;
             let parent_id = input.parent_id.filter(|_| level.parent().is_some());
-            check_cycle(
-                tx,
-                level,
-                &current.team_id,
-                Some(id),
-                &window,
-                parent_id.as_ref(),
-            )?;
-            let outside: Vec<Child> = child_rows(tx, level, "{col} = ?1", id)?
-                .into_iter()
-                .filter(|c| !window.contains(&c.window))
-                .collect();
+            // two devices may have made cycles one on the other: what doesn't
+            // move them can still be saved
+            let moved = current.window != window;
+            match moved || current.parent_id != parent_id {
+                true => check_cycle(
+                    tx,
+                    level,
+                    &current.team_id,
+                    Some(id),
+                    &window,
+                    parent_id.as_ref(),
+                ),
+                false => Ok(()),
+            }?;
+            let outside: Vec<Child> = match moved {
+                true => child_rows(tx, level, "{col} = ?1", id)?
+                    .into_iter()
+                    .filter(|c| !window.contains(&c.window))
+                    .collect(),
+                false => vec![],
+            };
             match (outside.is_empty(), detach_children) {
                 (false, false) => Err(TrainingError::ChildrenOutside(outside).into()),
                 _ => detach(tx, level, &outside),

@@ -91,6 +91,7 @@ mod stats_tests;
 mod storage_tests;
 mod substitution_tests;
 mod summary_tests;
+pub(crate) mod synced_rows_tests;
 mod team_form_tests;
 mod technique_tests;
 mod training_activity_tests;
@@ -127,6 +128,7 @@ pub(crate) fn database() -> Database {
     Database::new(
         crate::db::open_in_memory().expect("a database in memory"),
         ids::sequence(),
+        crate::tests::clock::utc_now(),
     )
 }
 

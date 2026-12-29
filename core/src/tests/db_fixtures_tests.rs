@@ -362,7 +362,11 @@ mod tests {
     async fn every_match_of_a_database_replays_as_its_version_read_it() {
         for (version, _) in VERSIONS {
             let (_dir, file) = copied(version);
-            let db = Database::new(db::open(&file).unwrap(), sequence());
+            let db = Database::new(
+                db::open(&file).unwrap(),
+                sequence(),
+                crate::tests::clock::utc_now(),
+            );
             let expected = expected(version);
             assert_eq!(scores(&db, &expected).await, expected, "{version}");
             let teams: Vec<String> = db
@@ -414,7 +418,11 @@ mod tests {
                 .iter()
                 .filter(|(name, _)| name.as_str() != "whole.zip")
             {
-                let db = Database::new(db::open_in_memory().unwrap(), sequence());
+                let db = Database::new(
+                    db::open_in_memory().unwrap(),
+                    sequence(),
+                    crate::tests::clock::utc_now(),
+                );
                 if let Some(team) = name.strip_prefix("training_") {
                     let of_team = archives
                         .get(&format!("team_{team}"))
@@ -448,7 +456,11 @@ mod tests {
         let language = Language::default();
         for (version, _) in VERSIONS {
             let (_dir, file) = copied(version);
-            let db = Database::new(db::open(&file).unwrap(), sequence());
+            let db = Database::new(
+                db::open(&file).unwrap(),
+                sequence(),
+                crate::tests::clock::utc_now(),
+            );
             let before = db.read(|tx| Ok(dump(tx))).unwrap();
             for (name, bytes) in archives(version)
                 .iter()
@@ -507,6 +519,7 @@ mod tests {
             let db = Database::new(
                 db::open(&folder.join(layout::DATABASE)).unwrap(),
                 sequence(),
+                crate::tests::clock::utc_now(),
             );
             let expected = expected(version);
             assert_eq!(scores(&db, &expected).await, expected, "{version}");

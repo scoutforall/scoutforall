@@ -55,7 +55,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap(), sequence())
+        Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        )
     }
 
     /// The data folder of a version of the legacy fixtures, migrated.
@@ -719,6 +723,7 @@ pub(crate) mod tests {
             added: 0,
             same: n,
             kept_local: 0,
+            erased: 0,
         };
         assert_eq!(
             imported,
@@ -850,17 +855,20 @@ pub(crate) mod tests {
                 Merged {
                     added: 0,
                     same: 0,
-                    kept_local: 1
+                    kept_local: 1,
+                    erased: 0
                 },
                 Merged {
                     added: 0,
                     same: 6,
-                    kept_local: 1
+                    kept_local: 1,
+                    erased: 0
                 },
                 Merged {
                     added: 0,
                     same: 6,
-                    kept_local: 1
+                    kept_local: 1,
+                    erased: 0
                 },
             )
         );
@@ -971,18 +979,6 @@ pub(crate) mod tests {
         assert!(contents(&s.db).await.is_empty());
         let imported = import(&s.db, &team_archive, &en()).unwrap();
         assert_eq!((imported.teams.added, imported.matches), (1, 1));
-        assert_eq!(contents(&s.db).await, all);
-        // a person removed: back with the archive's details
-        let person = s.team.players[0].id;
-        execute(
-            &s.db,
-            &format!(
-                "UPDATE persons SET deleted = 1, name = '', notes = '', birth_date = NULL,
-                     height_cm = NULL WHERE id = '{person}'"
-            ),
-        );
-        let imported = import(&s.db, &team_archive, &en()).unwrap();
-        assert_eq!(imported.persons.added, 1);
         assert_eq!(contents(&s.db).await, all);
         // a player removed from the team here stays removed
         let mut team = s.team.clone();
@@ -1281,6 +1277,7 @@ pub(crate) mod tests {
             added,
             same,
             kept_local,
+            erased: 0,
         };
         let all = Imported {
             matches: 0,

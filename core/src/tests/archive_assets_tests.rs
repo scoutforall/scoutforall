@@ -312,14 +312,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_logo_goes_with_the_removed_team_and_the_photos_stay() {
+    async fn the_logo_and_the_photos_stay_with_the_removed_team() {
         use crate::providers::{sqlite::teams::SqliteTeamWriter, team_writer::TeamWriter};
         let db = with_team(true);
         SqliteTeamWriter::new(db.clone())
             .remove(&uuid(TEAM))
             .await
             .unwrap();
-        assert!(assets::team_logo(&db, TEAM).unwrap().is_none());
+        assert!(assets::team_logo(&db, TEAM).unwrap().is_some());
         assert!(assets::person_photo(&db, PERSON).unwrap().is_some());
         let rows: i64 = db
             .read(|tx| {
@@ -327,6 +327,6 @@ mod tests {
                     .map_err(crate::providers::sqlite::sqlite)
             })
             .unwrap();
-        assert_eq!(rows, 2);
+        assert_eq!(rows, 3);
     }
 }

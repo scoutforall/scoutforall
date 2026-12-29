@@ -440,6 +440,24 @@ pub fn in_order(mut files: Vec<VideoFile>) -> Vec<VideoFile> {
     files
 }
 
+/// `files` with the `added` ones, each before the first that starts later
+/// or without a start, else at the end: the ones there stay in the order
+/// the user gave them.
+pub fn with_added(files: Vec<VideoFile>, added: Vec<VideoFile>) -> Vec<VideoFile> {
+    in_order(added).into_iter().fold(files, |mut files, file| {
+        let at = file
+            .start
+            .and_then(|start| {
+                files
+                    .iter()
+                    .position(|f| f.start.is_none_or(|other| other > start))
+            })
+            .unwrap_or(files.len());
+        files.insert(at, file);
+        files
+    })
+}
+
 /// Where the anchor comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnchorSource {

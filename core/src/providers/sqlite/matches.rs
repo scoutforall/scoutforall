@@ -16,8 +16,8 @@ use crate::{
             competitions::{competition_row, competition_rows, insert_competition},
             not_found,
             rows::{
-                born_here, insert_match, insert_roster_entry, match_ids, match_rows, matches_as_b,
-                matches_both, matches_scouted_as_b, team_row, unique_numbers, write_team,
+                born_here, insert_match, match_ids, match_rows, matches_as_b, matches_both,
+                matches_scouted_as_b, team_row, unique_numbers, write_roster, write_team,
             },
             sets::numbered,
             sqlite,
@@ -25,7 +25,6 @@ use crate::{
             teams::read_team,
             training::check_match,
             venues::find_or_create,
-            video::forget_video,
         },
     },
     shapes::{
@@ -40,7 +39,7 @@ use crate::{
     },
 };
 use async_trait::async_trait;
-use chrono::{DateTime, FixedOffset, NaiveDate};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -631,6 +630,7 @@ fn saved_team_b(
     team: &TeamEntry,
     opponent: &Opponent,
     new_id: &NewId,
+    now: DateTime<Utc>,
 ) -> Result<(TeamRef, Option<Team>), AppError> {
     match opponent {
         Opponent::Name(name) => Ok((TeamRef::Name(name.clone()), None)),
@@ -648,7 +648,7 @@ fn saved_team_b(
                 country: country.or(team.country),
                 players: vec![],
             };
-            write_team(tx, &b)?;
+            write_team(tx, &b, now)?;
             team_row(tx, b.id)?
                 .map(|row| (TeamRef::Team(b.id), Some(row)))
                 .ok_or_else(|| not_found(&format!("team {}", b.id)))
@@ -732,6 +732,7 @@ fn update_match(
     id: Uuid,
     input: MatchInput,
     new_id: &NewId,
+    now: DateTime<Utc>,
 ) -> Result<(), AppError> {
     let MatchInput {
         opponent,
@@ -751,14 +752,17 @@ fn update_match(
     } = input;
     let rows = match_rows(tx, id)?.ok_or_else(|| not_found(&format!("match {id}")))?;
     let team = read_team(tx, &rows.row.team_a)?;
-    let (team_b, _) = saved_team_b(tx, &team, &opponent, new_id)?;
+    let (team_b, _) = saved_team_b(tx, &team, &opponent, new_id, now)?;
     if rows.row.scouting == ScoutingMode::Both && team_b != rows.row.team_b {
         return Err(AppError::IO(IOError::Msg(format!(
             "match {id}: team B of a match scouted on both sides can't change"
         ))));
     }
     let played = rows.sets.iter().any(|s| !s.row.deleted);
-    if !played {
+    // two devices may have put a session on it: the rest can still be saved
+    let moved = rows.row.start.naive_local() != date.naive_local()
+        || team_b.team_id() != rows.row.team_b.team_id();
+    if !played && moved {
         let teams: Vec<Uuid> = [Some(rows.row.team_a), team_b.team_id()]
             .into_iter()
             .flatten()
@@ -815,18 +819,10 @@ fn update_match(
             })
         })
         .collect::<Result<Vec<_>, AppError>>()?;
-    // all written again: two players may swap their numbers
-    tx.execute(
-        "DELETE FROM match_roster WHERE match_id = ?1 AND team_id = ?2",
-        params![Sql(id), Sql(team_a)],
-    )
-    .map_err(sqlite)?;
-    entries
-        .iter()
-        .try_for_each(|entry| insert_roster_entry(tx, entry))?;
+    write_roster(tx, id, team_a, &entries)?;
     // the roster of a team B no more in the match goes with it
     tx.execute(
-        "DELETE FROM match_roster WHERE match_id = ?1 AND team_id NOT IN
+        "UPDATE match_roster SET deleted = 1 WHERE match_id = ?1 AND deleted = 0 AND team_id NOT IN
              (SELECT team_a FROM matches WHERE id = ?1
               UNION SELECT team_b FROM matches WHERE id = ?1 AND team_b IS NOT NULL)",
         params![Sql(id)],
@@ -862,7 +858,7 @@ impl MatchWriter for SqliteMatchWriter {
             sets: vec![],
         };
         self.0.write(|tx| {
-            let (team_b, b) = saved_team_b(tx, team, &input.opponent, self.0.ids())?;
+            let (team_b, b) = saved_team_b(tx, team, &input.opponent, self.0.ids(), self.0.now())?;
             let competition_id =
                 saved_competition(tx, team, input.competition.as_ref(), self.0.ids())?;
             let teams: Vec<Uuid> = [Some(team.id), team_b.team_id()]
@@ -899,7 +895,8 @@ impl MatchWriter for SqliteMatchWriter {
     /// See `update_match`.
     async fn update(&self, m: &MatchEntry, input: MatchInput) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
-        self.0.write(|tx| update_match(tx, id, input, self.0.ids()))
+        self.0
+            .write(|tx| update_match(tx, id, input, self.0.ids(), self.0.now()))
     }
 
     async fn save_roster_of_b(
@@ -951,23 +948,17 @@ impl MatchWriter for SqliteMatchWriter {
                     "match {id}: player {missing} of team B played, it stays on the roster"
                 ))));
             }
-            tx.execute(
-                "DELETE FROM match_roster WHERE match_id = ?1 AND team_id = ?2",
-                params![Sql(id), Sql(b)],
-            )
-            .map_err(sqlite)?;
-            numbers.iter().try_for_each(|n| {
-                insert_roster_entry(
-                    tx,
-                    &RosterEntry {
-                        match_id: id,
-                        team_id: b,
-                        person_id: n.player,
-                        number: n.number,
-                        role: n.role,
-                    },
-                )
-            })?;
+            let entries: Vec<RosterEntry> = numbers
+                .iter()
+                .map(|n| RosterEntry {
+                    match_id: id,
+                    team_id: b,
+                    person_id: n.player,
+                    number: n.number,
+                    role: n.role,
+                })
+                .collect();
+            write_roster(tx, id, b, &entries)?;
             unique_numbers(tx, id)
         })
     }
@@ -1036,7 +1027,8 @@ impl MatchWriter for SqliteMatchWriter {
     }
 
     /// Marked removed, with what it has (D7), by either team: one match
-    /// for both (D2). Its video, of this device, goes with it.
+    /// for both (D2). Its video stays, not read, as long as the match is
+    /// removed.
     async fn remove(&self, team_id: &Uuid, match_id: &str) -> Result<(), AppError> {
         let id = match_uuid(match_id)?;
         self.0.write(|tx| {
@@ -1049,7 +1041,7 @@ impl MatchWriter for SqliteMatchWriter {
                 .map_err(sqlite)?;
             match removed {
                 0 => Ok(()),
-                _ => forget(tx, id).and_then(|()| forget_video(tx, id)),
+                _ => forget(tx, id),
             }
         })
     }

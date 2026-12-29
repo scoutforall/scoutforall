@@ -34,7 +34,11 @@ mod tests {
     /// The database of an installation, with its reader and writer of the
     /// teams.
     fn database() -> (SqliteTeamReader, SqliteTeamWriter) {
-        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let db = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         (SqliteTeamReader::new(db.clone()), SqliteTeamWriter::new(db))
     }
 

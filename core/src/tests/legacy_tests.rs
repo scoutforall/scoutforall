@@ -235,7 +235,11 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap(), sequence())
+        Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        )
     }
 
     /// The teams and the matches written to the database, as the migration
@@ -243,7 +247,7 @@ mod tests {
     fn write(db: &Database, teams: &SharedTeams, matches: &[&MatchRows]) {
         db.write(|tx| {
             for team in &teams.teams {
-                write_team(tx, &team.entry()?)?;
+                write_team(tx, &team.entry()?, crate::tests::clock::now())?;
             }
             for m in matches {
                 insert_match(tx, m)?;

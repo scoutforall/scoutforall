@@ -391,6 +391,31 @@ fn group_overlap(conflicts: Vec<series::SeriesConflict>) -> AppError {
 }
 
 /// Writes the input on the session; not found if removed.
+/// Whether `input` gives the session another time, or takes it back from
+/// cancelled: only then its slot is checked. Two devices may have made
+/// sessions one on the other: their notes can still be saved.
+fn retimed(session: &TrainingSession, input: &SessionInput) -> bool {
+    (session.start, session.duration_min) != (input.start, input.duration_min)
+        || (session.status == SessionStatus::Cancelled && input.status != SessionStatus::Cancelled)
+}
+
+/// `check_microcycle` for a session with another day or another microcycle.
+fn check_moved_in(
+    tx: &Transaction,
+    session: &TrainingSession,
+    input: &SessionInput,
+) -> Result<(), AppError> {
+    match (session.start, session.microcycle_id) == (input.start, input.microcycle_id) {
+        true => Ok(()),
+        false => check_microcycle(
+            tx,
+            &session.team_id,
+            input.microcycle_id.as_ref(),
+            input.start,
+        ),
+    }
+}
+
 fn write_session(
     tx: &Transaction,
     session_id: &Uuid,
@@ -594,20 +619,18 @@ impl TrainingWriter for SqliteTraining {
     ) -> Result<TrainingSession, AppError> {
         self.0.write(|tx| {
             let session = read_session(tx, session_id)?;
-            check_microcycle(
-                tx,
-                &session.team_id,
-                input.microcycle_id.as_ref(),
-                input.start,
-            )?;
-            check_session(
-                tx,
-                &session.team_id,
-                Some(session_id),
-                input.status,
-                input.start,
-                input.duration_min,
-            )?;
+            check_moved_in(tx, &session, &input)?;
+            match retimed(&session, &input) {
+                true => check_session(
+                    tx,
+                    &session.team_id,
+                    Some(session_id),
+                    input.status,
+                    input.start,
+                    input.duration_min,
+                ),
+                false => Ok(()),
+            }?;
             write_session(tx, session_id, &input)
         })
     }
@@ -702,12 +725,7 @@ impl TrainingWriter for SqliteTraining {
     ) -> Result<Vec<TrainingSession>, AppError> {
         self.0.write(|tx| {
             let anchor = read_session(tx, session_id)?;
-            check_microcycle(
-                tx,
-                &anchor.team_id,
-                input.microcycle_id.as_ref(),
-                input.start,
-            )?;
+            check_moved_in(tx, &anchor, &input)?;
             let edit =
                 SeriesEdit::between(&anchor, input.start, input.duration_min, input.venue_id);
             let others: Vec<TrainingSession> = match edit.is_empty() {
@@ -725,8 +743,12 @@ impl TrainingWriter for SqliteTraining {
                 .into_iter()
                 .chain(moved.iter().map(|(start, min, _)| (*start, *min)))
                 .collect();
-            match series::conflicts_of(&windows, busy) {
-                (_, conflicts) if !conflicts.is_empty() => Err(group_overlap(conflicts)),
+            let conflicts = match retimed(&anchor, &input) {
+                true => series::conflicts_of(&windows, busy).1,
+                false => vec![],
+            };
+            match conflicts {
+                conflicts if !conflicts.is_empty() => Err(group_overlap(conflicts)),
                 _ => {
                     let first = write_session(tx, session_id, &input)?;
                     let rest = others
@@ -1053,11 +1075,32 @@ impl TrainingWriter for SqliteTraining {
                     _ => Ok(()),
                 }
             })?;
-            tx.execute(
-                "UPDATE training_attendance SET deleted = 1 WHERE session_id = ?1",
-                [Sql(*session_id)],
-            )
-            .map_err(sqlite)?;
+            let saved: Vec<Uuid> = tx
+                .prepare(
+                    "SELECT person_id FROM training_attendance
+                     WHERE session_id = ?1 AND deleted = 0",
+                )
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([Sql(*session_id)], |r| {
+                            r.get::<_, Sql<Uuid>>(0).map(|id| id.0)
+                        })?
+                        .collect::<Result<_, _>>()
+                })
+                .map_err(sqlite)?;
+            saved
+                .iter()
+                .filter(|person| !seen.contains(person))
+                .try_for_each(|person| {
+                    tx.execute(
+                        "UPDATE training_attendance SET deleted = 1
+                         WHERE session_id = ?1 AND person_id = ?2",
+                        [Sql(*session_id), Sql(*person)],
+                    )
+                    .map(|_| ())
+                    .map_err(sqlite)
+                })?;
+            // only the rows that change
             rows.iter().try_for_each(|row| {
                 tx.execute(
                     "INSERT INTO training_attendance
@@ -1065,7 +1108,9 @@ impl TrainingWriter for SqliteTraining {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
                      ON CONFLICT (session_id, person_id) DO UPDATE SET
                          status = ?3, note = ?4, number = ?5, guest = ?6, makeup = ?7,
-                         deleted = 0",
+                         deleted = 0
+                     WHERE status <> ?3 OR note <> ?4 OR number IS NOT ?5 OR guest <> ?6
+                         OR makeup <> ?7 OR deleted <> 0",
                     params![
                         Sql(*session_id),
                         Sql(row.person_id),

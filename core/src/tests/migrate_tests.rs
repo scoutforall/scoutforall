@@ -92,7 +92,11 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap(), sequence())
+        Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        )
     }
 
     /// Every file under the folder with its content, by path from it.
@@ -671,7 +675,11 @@ mod tests {
         let root = device.data();
         let before = data_files(&root);
         let file = db_file(&root);
-        let db = Database::new(crate::db::open(&file).unwrap(), sequence());
+        let db = Database::new(
+            crate::db::open(&file).unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         // written in the database: its -wal is there too
         count(&db, "SELECT count(*) FROM teams");
         assert!(root.join("scout4all.db-wal").exists());
@@ -1058,6 +1066,7 @@ mod tests {
         let (_, moved) = video_in_database(&db, &team).await;
         let rows_then = rows(&db);
         db.write(|tx| {
+            crate::tests::synced_rows_tests::allow_deletes(tx);
             tx.execute_batch(
                 "DELETE FROM match_video_corrections; DELETE FROM match_video_paths; DELETE FROM match_video_files;
                  DELETE FROM match_videos;",
@@ -1345,6 +1354,7 @@ mod tests {
         let db = database();
         device.migrate(&db).await;
         db.write(|tx| {
+            crate::tests::synced_rows_tests::allow_deletes(tx);
             tx.execute_batch(&format!(
                 "UPDATE matches SET deleted = 1 WHERE legacy_id = '{VIDEO}';
                  DELETE FROM match_video_corrections; DELETE FROM match_video_paths; DELETE FROM match_video_files;
@@ -1382,6 +1392,7 @@ mod tests {
         let db = Database::new(
             crate::db::open(&dir.path().join("scout4all.db")).unwrap(),
             sequence(),
+            crate::tests::clock::utc_now(),
         );
         let backup = Backup {
             day: crate::tests::clock::today(),

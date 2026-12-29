@@ -42,8 +42,20 @@ mod tests {
     }
 
     fn count(db: &Connection) -> i64 {
-        db.query_row("SELECT count(*) FROM assets", [], |row| row.get(0))
-            .unwrap()
+        db.query_row("SELECT count(*) FROM assets WHERE deleted = 0", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
+    /// The images removed: their rows stay, without the content.
+    fn emptied(db: &Connection) -> i64 {
+        db.query_row(
+            "SELECT count(*) FROM assets WHERE deleted = 1 AND data = x''",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -143,7 +155,7 @@ mod tests {
         let second = encoded(60, 60, Rgba([2, 2, 2, 255]), ImageFormat::Png);
         assets::set_team_logo(&db, &sequence(), TEAM, Some(&first)).unwrap();
         assets::set_team_logo(&db, &sequence(), TEAM, Some(&second)).unwrap();
-        assert_eq!(count(&db), 1);
+        assert_eq!((count(&db), emptied(&db)), (1, 1));
         let id: String = db
             .query_row(
                 "SELECT logo_asset_id FROM teams WHERE id = ?1",
@@ -160,7 +172,7 @@ mod tests {
         let bytes = encoded(50, 50, Rgba([1, 1, 1, 255]), ImageFormat::Png);
         assets::set_team_logo(&db, &sequence(), TEAM, Some(&bytes)).unwrap();
         assets::set_team_logo(&db, &sequence(), TEAM, None).unwrap();
-        assert_eq!(count(&db), 0);
+        assert_eq!((count(&db), emptied(&db)), (0, 1));
         let id: Option<String> = db
             .query_row(
                 "SELECT logo_asset_id FROM teams WHERE id = ?1",

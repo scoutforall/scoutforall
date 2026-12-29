@@ -2667,8 +2667,11 @@ PR;3;C;O;Rigore;;;;;";
 
         impl Providers {
             fn new() -> Self {
-                let db =
-                    Database::new(crate::db::open_in_memory().expect("a database"), sequence());
+                let db = Database::new(
+                    crate::db::open_in_memory().expect("a database"),
+                    sequence(),
+                    crate::tests::clock::utc_now(),
+                );
                 Self {
                     team_reader: SqliteTeamReader::new(db.clone()),
                     team_writer: SqliteTeamWriter::new(db.clone()),
@@ -3213,10 +3216,13 @@ PR;3;C;O;Rigore;;;;;";
                 .await
                 .expect("updated");
             assert_eq!(
-                p.text("SELECT DISTINCT team_id FROM match_roster"),
+                p.text("SELECT DISTINCT team_id FROM match_roster WHERE deleted = 0"),
                 Some(team.team.id.to_string())
             );
-            assert_eq!(p.sql("SELECT count(*) FROM match_roster"), 8);
+            assert_eq!(
+                p.sql("SELECT count(*) FROM match_roster WHERE deleted = 0"),
+                8
+            );
         }
 
         /// Team B a team and every set translating on both sides: one
