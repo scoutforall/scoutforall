@@ -292,6 +292,7 @@ mod tests {
             file(&m1, 3, r"\\nas\share\c.mp4"),
         );
         db.write(|tx| {
+            crate::tests::synced_rows_tests::allow_deletes(tx);
             tx.execute_batch(&sql).unwrap();
             Ok(())
         })

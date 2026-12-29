@@ -256,7 +256,7 @@ pub fn load(db: &Connection, id: &str) -> Result<Option<Image>, AppError> {
 /// it must have been cleared first.
 pub fn delete(db: &Connection, id: &str) -> Result<(), AppError> {
     db.execute(
-        "UPDATE assets SET deleted = 1, data = x'' WHERE id = ?1",
+        "UPDATE assets SET deleted = 1, data = x'' WHERE id = ?1 AND deleted = 0",
         [id],
     )
     .map(|_| ())
@@ -330,6 +330,9 @@ fn replace(
         .optional()
         .map_err(|e| AppError::IO(e.into()))?
         .flatten();
+    if new.is_none() && previous.is_none() {
+        return Ok(());
+    }
     let new = new
         .map(|image| insert(db, new_id, kind, &image))
         .transpose()?;

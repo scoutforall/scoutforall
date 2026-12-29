@@ -310,7 +310,7 @@ impl SqliteTeamReader {
 /// only on A's side, what was scouted of B is lost.
 fn b_lost(tx: &Transaction, m: Uuid, team: &Team) -> Result<(), AppError> {
     tx.execute(
-        "UPDATE events SET deleted = 1 WHERE match_id = ?1 AND side = 'b'",
+        "UPDATE events SET deleted = 1 WHERE match_id = ?1 AND side = 'b' AND deleted = 0",
         [Sql(m)],
     )
     .and_then(|_| {

@@ -19,6 +19,7 @@ use crate::{
     errors::{AppError, MatchError},
     localization::Labels,
     match_form::{CompetitionInput, MatchInput, Opponent, RosterNumber},
+    player_form::removed,
     providers::{
         match_reader::{MatchReader, PlayedOn},
         match_writer::MatchWriter,
@@ -897,7 +898,8 @@ pub fn match_plan(
             OpponentPlan::Name(name) => Opponent::Name(name.clone()),
             OpponentPlan::Team(b) => Opponent::Team(b.team.id),
         },
-        numbers: team.match_numbers.clone(),
+        // all of them: the team may have others by the time it's saved
+        numbers: numbers_of(team),
         competition: details.competition,
         stage: details.stage,
         round: details.round,
@@ -1105,7 +1107,20 @@ pub async fn save_import(
         ImportedSides::A(_) => ScoutingMode::A,
     };
     let entry = &plan.entry;
-    let created = match_writer.create(&saved_team, plan.input.clone()).await?;
+    // who was removed from the team since the plan played all the same
+    let gone = team
+        .team
+        .players
+        .iter()
+        .filter(|p| saved_team.find_player(p.id).is_none())
+        .map(removed);
+    let players_then = TeamEntry {
+        players: saved_team.players.iter().cloned().chain(gone).collect(),
+        ..saved_team.clone()
+    };
+    let created = match_writer
+        .create(&players_then, plan.input.clone())
+        .await?;
     let m = match_writer
         .save_source(&created, entry.source, entry.video_clock)
         .await?;

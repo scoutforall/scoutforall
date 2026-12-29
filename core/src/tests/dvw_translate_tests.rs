@@ -3195,6 +3195,99 @@ PR;3;C;O;Rigore;;;;;";
             assert_eq!(p.sql("SELECT count(DISTINCT team_id) FROM match_roster"), 1);
         }
 
+        /// A player of either team changed between the preview and the
+        /// import: the score sheet is the file's, the team as it is now.
+        #[tokio::test]
+        async fn the_numbers_of_the_file_whatever_the_team_has_now() {
+            use crate::{
+                dvw::import::OpponentChoice,
+                providers::team_writer::{PlayerInput, TeamWriter},
+                shapes::{player::PlayerEntry, team::TeamEntry},
+            };
+            #[derive(Debug, Clone, Copy, PartialEq)]
+            enum Change {
+                Unused,
+                OfAnother,
+                Removed,
+            }
+            let text = three_sets_won().text();
+            for of_b in [false, true] {
+                for change in [Change::Unused, Change::OfAnother, Change::Removed] {
+                    let p = Providers::new();
+                    let named = |name: &str, side: Side| {
+                        let dvw = parse(text.as_bytes()).expect("a file");
+                        let first = &dvw.players(side)[0];
+                        TeamEntry {
+                            name: name.to_string(),
+                            year: 2014,
+                            id: new_id(),
+                            players: vec![PlayerEntry {
+                                name: format!("{} {}", first.name, first.surname),
+                                number: first.number,
+                                ..PlayerEntry::new(new_id())
+                            }],
+                            ..Default::default()
+                        }
+                    };
+                    let (a, b) = (named("Home", Side::Home), named("Visiting", Side::Visiting));
+                    for team in [&a, &b] {
+                        crate::tests::PutTeam::put(&p.team_writer, team.clone())
+                            .await
+                            .expect("the team");
+                    }
+                    let (team, opponent, plan) = planned_against(
+                        &text,
+                        Side::Home,
+                        TeamChoice::Existing(&a),
+                        OpponentChoice::Existing(&b),
+                    );
+                    let mut changed = if of_b { b.clone() } else { a.clone() };
+                    let player = changed.players[0].clone();
+                    let side = if of_b { Side::Visiting } else { Side::Home };
+                    let another = parse(text.as_bytes()).expect("a file").players(side)[1].number;
+                    let number = match change {
+                        Change::OfAnother => another,
+                        _ => 88,
+                    };
+                    match change {
+                        Change::Unused | Change::OfAnother => p
+                            .team_writer
+                            .save_player(
+                                PlayerInput::Existing(PlayerEntry {
+                                    number,
+                                    ..player.clone()
+                                }),
+                                &mut changed,
+                            )
+                            .await
+                            .map(|_| ()),
+                        Change::Removed => {
+                            p.team_writer.remove_player(player.id, &mut changed).await
+                        }
+                    }
+                    .expect("the change");
+                    let saved = p
+                        .save_with(&team, &opponent, &plan)
+                        .await
+                        .unwrap_or_else(|e| panic!("{of_b} {change:?}: {e}"));
+                    assert_eq!(
+                        p.sql(&format!(
+                            "SELECT number FROM match_roster WHERE match_id = '{}' AND person_id = '{}'",
+                            saved.id, player.id
+                        )),
+                        i64::from(player.number),
+                        "{of_b} {change:?}"
+                    );
+                    let now = p.team(&changed.id).await;
+                    let player = now.find_player(player.id).expect("told by the match");
+                    assert_eq!(player.deleted, change == Change::Removed);
+                    if !player.deleted {
+                        assert_eq!(player.number, number);
+                    }
+                }
+            }
+        }
+
         /// Team B changed by the form to a name, the match scouted only on
         /// A's side: its roster of the match goes with it, the one of A
         /// stays.

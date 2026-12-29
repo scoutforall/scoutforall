@@ -533,6 +533,55 @@ mod tests {
         assert_eq!(written(&p.db), ["UPDATE match_roster"; 2]);
     }
 
+    /// Removed twice, whether the second time is refused or not: nothing
+    /// more is written.
+    #[tokio::test]
+    async fn what_is_removed_already_is_not_written() {
+        let (p, mut a, m) = with_match().await;
+        set_one(&p, &a, &m, 2).await;
+        let training = SqliteTraining::new(p.db.clone());
+        let venues = SqliteVenues::new(p.db.clone());
+        let persons = SqlitePersons::new(p.db.clone());
+        let session = training
+            .create_session(&a.id, session_at(23, 18))
+            .await
+            .unwrap();
+        let venue = venues.create(VenueInput::named("Gym").unwrap()).unwrap();
+        let (erased, member) = (a.players[1].id, a.players[2].id);
+        assets::store_person_photo(&p.db, &erased.to_string(), Some(&png())).unwrap();
+        assets::store_team_logo(&p.db, &a.id.to_string(), Some(&png())).unwrap();
+        let tables = p.db.read(|tx| Ok(super::synced(tx))).unwrap();
+        watch(
+            &p.db,
+            &tables.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let team = a.id;
+        for again in [false, true] {
+            let mut seen = vec![];
+            let mut step = |what: &str| seen.push((what.to_string(), written(&p.db)));
+            let _ = persons.remove(&erased);
+            step("person");
+            assets::store_team_logo(&p.db, &team.to_string(), None).unwrap();
+            step("logo");
+            let _ = p.team_writer.remove_player(member, &mut a).await;
+            step("player");
+            let _ = venues.remove(&venue.id);
+            step("venue");
+            let _ = training.remove_session(&session.id).await;
+            step("session");
+            let _ = p.set_writer.remove(&m, 1).await;
+            step("set");
+            let _ = p.match_writer.remove(&team, &m.id).await;
+            step("match");
+            let _ = p.team_writer.remove(&team).await;
+            step("team");
+            for (what, rows) in seen {
+                assert_eq!(rows.is_empty(), again, "{what} (again: {again}): {rows:?}");
+            }
+        }
+        assert!(persons.remove(&new_id()).is_err());
+    }
+
     // the lineups
 
     #[tokio::test]
