@@ -195,21 +195,26 @@ abstract class CargoNdk : CargoTask() {
     }
 }
 
+/** The core built for this machine, in `target/debug`. */
+val hostLibrary: String = System.getProperty("os.name").lowercase().let { os ->
+    when {
+        os.contains("mac") -> "libscout4all_mobile.dylib"
+        os.contains("windows") -> "scout4all_mobile.dll"
+        else -> "libscout4all_mobile.so"
+    }
+}
+
 /** The Kotlin bindings of the core. */
 abstract class UniffiBindgen : CargoTask() {
+    @get:Internal abstract val library: Property<String>
+
     @TaskAction
     fun generate() {
-        val os = System.getProperty("os.name").lowercase()
-        val library = when {
-            os.contains("mac") -> "libscout4all_mobile.dylib"
-            os.contains("windows") -> "scout4all_mobile.dll"
-            else -> "libscout4all_mobile.so"
-        }
         val out = outputDir.get().asFile
         out.deleteRecursively()
         cargo("build", "-p", "scout4all-mobile", "--features", "bindgen")
         cargo("run", "-p", "scout4all-mobile", "--features", "bindgen", "--bin", "uniffi-bindgen",
-            "--", "generate", "--library", "target/debug/$library",
+            "--", "generate", "--library", "target/debug/${library.get()}",
             "--language", "kotlin", "--out-dir", out.path, "--no-format")
     }
 }
@@ -233,6 +238,7 @@ val cargoNdk = tasks.register<CargoNdk>("cargoNdk") {
 
 val uniffiBindgen = tasks.register<UniffiBindgen>("uniffiBindgen") {
     workspace.set(workspaceDir)
+    library.set(hostLibrary)
     outputDir.set(layout.buildDirectory.dir("generated/uniffi/kotlin"))
 }
 
@@ -278,6 +284,10 @@ if (uploadKey.isNotEmpty() && uploadKey.size < 4) {
 // The tests call the core built for this machine, by uniffiBindgen.
 tasks.withType<Test>().configureEach {
     dependsOn(uniffiBindgen)
+    // a change of the core alone, with the same bindings, runs them again
+    inputs.file(workspaceDir.file("target/debug/$hostLibrary"))
+        .withPropertyName("core")
+        .withPathSensitivity(PathSensitivity.NONE)
     systemProperty("jna.library.path", workspaceDir.dir("target/debug").asFile.path)
     // the core has a server that takes the statistics, at an address where
     // nothing listens, whatever the environment it was built in: the
