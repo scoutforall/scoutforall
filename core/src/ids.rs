@@ -14,6 +14,21 @@ use {
 /// The id of something new, by the generator of the app.
 pub type NewId = Arc<dyn Fn() -> Uuid + Send + Sync>;
 
+/// The ids of the files of the videos (`video_file`) are made in this
+/// namespace: never to be changed, or the same archive gives others.
+const VIDEO_FILES: Uuid = uuid::uuid!("5b0c7a52-6a0e-4c0f-9d0b-3f1f5a1f0e14");
+
+/// The id of the file of video that was at `position` (the integer of
+/// before schema 14) in the match: always the same, so that an archive
+/// imported twice, or on two devices, gives the same files. The id of the
+/// match as it's written: one that isn't a UUID still migrates.
+pub fn video_file(match_id: &str, position: i64) -> Uuid {
+    Uuid::new_v5(
+        &VIDEO_FILES,
+        format!("{}/{position}", match_id.to_lowercase()).as_bytes(),
+    )
+}
+
 /// The generator of the tests: the ids one after another, `00000001-…`,
 /// `00000002-…`. One count for the whole process, whoever asks: two apps
 /// open in the same test never give the same id to two things, which an

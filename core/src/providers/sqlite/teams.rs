@@ -345,7 +345,8 @@ fn a_lost(tx: &Transaction, m: Uuid, team: &Team) -> Result<(), AppError> {
             "UPDATE sets SET serving = CASE serving WHEN 'a' THEN 'b' ELSE 'a' END,
                  deleted = CASE WHEN EXISTS (SELECT 1 FROM set_lineups l
                                              WHERE l.match_id = sets.match_id
-                                             AND l.set_number = sets.number)
+                                             AND l.set_number = sets.number
+                                             AND l.deleted = 0)
                            THEN deleted ELSE 1 END
              WHERE match_id = ?1",
             [Sql(m)],

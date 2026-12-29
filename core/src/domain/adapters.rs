@@ -61,20 +61,14 @@ impl TeamRows {
         let members = team
             .players
             .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                u16::try_from(i)
-                    .map(|position| Membership {
-                        team_id: team.id,
-                        person_id: p.id,
-                        position,
-                        number: p.number,
-                        role: p.role,
-                        deleted: p.deleted,
-                    })
-                    .map_err(|_| not_consistent(format!("player {i} of team {}", team.id)))
+            .map(|p| Membership {
+                team_id: team.id,
+                person_id: p.id,
+                number: p.number,
+                role: p.role,
+                deleted: p.deleted,
             })
-            .collect::<Result<_, _>>()?;
+            .collect();
         Ok(TeamRows {
             row: Team {
                 id: team.id,
@@ -108,10 +102,9 @@ impl TeamRows {
     }
 
     pub fn entry(&self) -> Result<TeamEntry, AppError> {
-        let mut members: Vec<&Membership> = self.members.iter().collect();
-        members.sort_by_key(|m| m.position);
-        let players = members
-            .into_iter()
+        let players = self
+            .members
+            .iter()
             .map(|m| self.player(m))
             .collect::<Result<_, _>>()?;
         Ok(TeamEntry {
@@ -764,6 +757,23 @@ pub struct VideoRows {
 }
 
 impl VideoRows {
+    /// Whether they tell the same video, but the ids of its files: those of
+    /// a profile not saved have none.
+    pub fn same_video(&self, other: &VideoRows) -> bool {
+        let files = |rows: &VideoRows| -> Vec<MatchVideoFile> {
+            rows.files
+                .iter()
+                .map(|f| MatchVideoFile {
+                    id: None,
+                    ..f.clone()
+                })
+                .collect()
+        };
+        self.row == other.row
+            && self.corrections == other.corrections
+            && files(self) == files(other)
+    }
+
     /// The profile of match `match_id`, its events those of `events`.
     /// Every event it refers to must be one of them. A correction of 0
     /// isn't one (the event where the anchor puts it); of two for the same
@@ -795,21 +805,16 @@ impl VideoRows {
         let files = profile
             .files
             .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                u16::try_from(i)
-                    .map(|position| MatchVideoFile {
-                        match_id,
-                        position,
-                        path: f.path.clone(),
-                        name: f.name.clone(),
-                        start: f.start,
-                        size: f.size,
-                        sha256: f.sha256.clone(),
-                    })
-                    .map_err(|_| not_consistent(format!("video file {i} of match {match_id}")))
+            .map(|f| MatchVideoFile {
+                id: f.id,
+                match_id,
+                path: f.path.clone(),
+                name: f.name.clone(),
+                start: f.start,
+                size: f.size,
+                sha256: f.sha256.clone(),
             })
-            .collect::<Result<_, _>>()?;
+            .collect();
         let mut corrections: BTreeMap<Uuid, VideoCorrection> = BTreeMap::new();
         for c in &profile.corrections {
             let event_id = id_of(c.event)?;
@@ -831,8 +836,6 @@ impl VideoRows {
     /// The profile from A's side, its events those of `events`: the
     /// corrections in the order of their events.
     pub fn profile(&self, events: &EventRefs) -> VideoProfile {
-        let mut files: Vec<&MatchVideoFile> = self.files.iter().collect();
-        files.sort_by_key(|f| f.position);
         let mut corrections: Vec<Correction> = self
             .corrections
             .iter()
@@ -846,9 +849,11 @@ impl VideoRows {
         corrections.sort_by_key(|c| (c.event.set_number, c.event.index));
         VideoProfile {
             version: VIDEO_PROFILE_VERSION,
-            files: files
-                .into_iter()
+            files: self
+                .files
+                .iter()
                 .map(|f| VideoFile {
+                    id: f.id,
                     path: f.path.clone(),
                     name: f.name.clone(),
                     start: f.start,

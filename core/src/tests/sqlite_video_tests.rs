@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod tests {
     use crate::tests::ids::{new_id, sequence};
+    use crate::tests::video_sql::without_ids;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::adapters::{EventRefs, SetRows, VideoRows},
@@ -190,6 +191,7 @@ mod tests {
         VideoProfile {
             files: vec![
                 VideoFile {
+                    id: None,
                     name: None,
                     path: "videos/20251108 182500.mp4".into(),
                     start: Some(time("2025-11-08T18:25:00.123456789+01:00")),
@@ -197,6 +199,7 @@ mod tests {
                     sha256: Some(DIGEST.into()),
                 },
                 VideoFile {
+                    id: None,
                     name: Some("parte 2 del pomeriggio.mp4".into()),
                     path: "/Volumes/camera/parte 2.mp4".into(),
                     start: None,
@@ -212,7 +215,7 @@ mod tests {
     }
 
     async fn read(p: &Providers, team: &TeamEntry, m: &MatchEntry) -> StoredProfile {
-        p.videos.read(&team.id, &m.id).await.unwrap()
+        without_ids(p.videos.read(&team.id, &m.id).await.unwrap())
     }
 
     fn count(db: &Database, sql: &str) -> i64 {
@@ -326,7 +329,7 @@ mod tests {
             .read(|tx| {
                 Ok(tx
                     .query_row(
-                        "SELECT start FROM match_video_files WHERE position = 0",
+                        "SELECT start FROM match_video_files ORDER BY position LIMIT 1",
                         [],
                         |r| r.get(0),
                     )
@@ -340,7 +343,8 @@ mod tests {
         db.read(|tx| {
             Ok(tx
                 .query_row(
-                    "SELECT size, sha256 FROM match_video_files WHERE path = ?1 LIMIT 1",
+                    "SELECT size, sha256 FROM match_video_files f JOIN match_video_paths p
+                     ON p.file_id = f.id WHERE p.path = ?1 LIMIT 1",
                     [path],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -385,7 +389,8 @@ mod tests {
         p.videos.write(&team.id, &m.id, &old).await.unwrap();
         db.write(|tx| {
             tx.execute(
-                "UPDATE match_video_files SET size = 7, sha256 = ?1 WHERE path = 'a.mp4'",
+                "UPDATE match_video_files SET size = 7, sha256 = ?1
+                 WHERE id = (SELECT file_id FROM match_video_paths WHERE path = 'a.mp4')",
                 [DIGEST],
             )
             .unwrap();
@@ -845,7 +850,7 @@ mod tests {
         p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
         db.write(|tx| {
             tx.execute_batch(
-                "CREATE TRIGGER refuse BEFORE UPDATE ON match_video_files
+                "CREATE TRIGGER refuse BEFORE UPDATE ON match_video_paths
                      WHEN NEW.path = '/refused.mp4'
                      BEGIN SELECT RAISE(ABORT, 'refused'); END;",
             )
@@ -867,8 +872,8 @@ mod tests {
     }
 
     /// The adapter alone, on rows not read from the database: the events
-    /// of a removed set aren't there, the files in the order of their
-    /// places whatever the order of the rows.
+    /// of a removed set aren't there, the files in the order of
+    /// the rows.
     #[tokio::test]
     async fn the_adapter_on_rows_as_given() {
         let p = sqlite(&database());
@@ -880,7 +885,8 @@ mod tests {
         assert_eq!(rows.profile(&events), profile());
 
         rows.files.reverse();
-        assert_eq!(rows.profile(&events), profile());
+        let reversed: Vec<VideoFile> = profile().files.into_iter().rev().collect();
+        assert_eq!(rows.profile(&events).files, reversed);
 
         let mut removed = set;
         removed.row.deleted = true;

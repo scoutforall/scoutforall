@@ -30,12 +30,13 @@ fn some_id(row: &Row, i: usize) -> rusqlite::Result<Option<Uuid>> {
 fn tells_of_sql(person: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM match_roster r JOIN matches m ON m.id = r.match_id
-                 WHERE r.team_id = ?1 AND r.person_id = {person} AND m.deleted = 0)
+                 WHERE r.team_id = ?1 AND r.person_id = {person} AND r.deleted = 0
+                 AND m.deleted = 0)
          OR EXISTS (SELECT 1 FROM set_lineups l
                     JOIN matches m ON m.id = l.match_id
                     JOIN sets s ON s.match_id = l.match_id AND s.number = l.set_number
                     WHERE ((m.team_a = ?1 AND l.side = 'a') OR (m.team_b = ?1 AND l.side = 'b'))
-                    AND m.deleted = 0 AND s.deleted = 0
+                    AND l.deleted = 0 AND m.deleted = 0 AND s.deleted = 0
                     AND {person} IN (l.p1, l.p2, l.p3, l.p4, l.p5, l.p6, l.libero,
                                      l.fallback_libero, l.setter))
          OR EXISTS (SELECT 1 FROM events e JOIN matches m ON m.id = e.match_id
@@ -88,7 +89,7 @@ pub(crate) fn team_ids(tx: &Transaction) -> Result<Vec<String>, AppError> {
         .map_err(sqlite)
 }
 
-/// The team not removed, with its members in their order: the removed
+/// The team not removed, with its members by number: the removed
 /// ones only when a match tells of them.
 pub(crate) fn team_rows(tx: &Transaction, team: Uuid) -> Result<Option<TeamRows>, AppError> {
     team_rows_where(
@@ -98,7 +99,7 @@ pub(crate) fn team_rows(tx: &Transaction, team: Uuid) -> Result<Option<TeamRows>
     )
 }
 
-/// The team not removed, with all its members in their order, also the
+/// The team not removed, with all its members by number, also the
 /// removed ones no match here tells of (one in an archive may).
 pub(crate) fn whole_team_rows(tx: &Transaction, team: Uuid) -> Result<Option<TeamRows>, AppError> {
     team_rows_where(tx, team, "1")
@@ -114,13 +115,13 @@ fn team_rows_where(
         return Ok(None);
     };
     let sql = format!(
-        "SELECT tm.person_id, tm.position, tm.number, tm.role, tm.deleted,
+        "SELECT tm.person_id, tm.number, tm.role, tm.deleted,
                 p.name, p.birth_date, p.height_cm, p.notes, p.deleted,
                 p.nationality, p.dominant_hand, p.federation_id,
                 p.email, p.phone, p.birth_place
          FROM team_members tm JOIN persons p ON p.id = tm.person_id
          WHERE tm.team_id = ?1 AND ({members})
-         ORDER BY tm.position"
+         ORDER BY tm.number, tm.deleted, tm.person_id"
     );
     let members: Vec<(Person, Membership)> = tx
         .prepare(&sql)
@@ -131,25 +132,24 @@ fn team_rows_where(
                     Ok((
                         Person {
                             id: person_id,
-                            name: r.get(5)?,
-                            birth_date: r.get::<_, Option<Sql<NaiveDate>>>(6)?.map(|d| d.0),
-                            height_cm: r.get(7)?,
-                            notes: r.get(8)?,
-                            deleted: r.get(9)?,
-                            nationality: r.get(10)?,
-                            dominant_hand: r.get(11)?,
-                            federation_id: r.get(12)?,
-                            email: r.get(13)?,
-                            phone: r.get(14)?,
-                            birth_place: r.get(15)?,
+                            name: r.get(4)?,
+                            birth_date: r.get::<_, Option<Sql<NaiveDate>>>(5)?.map(|d| d.0),
+                            height_cm: r.get(6)?,
+                            notes: r.get(7)?,
+                            deleted: r.get(8)?,
+                            nationality: r.get(9)?,
+                            dominant_hand: r.get(10)?,
+                            federation_id: r.get(11)?,
+                            email: r.get(12)?,
+                            phone: r.get(13)?,
+                            birth_place: r.get(14)?,
                         },
                         Membership {
                             team_id: team,
                             person_id,
-                            position: r.get(1)?,
-                            number: r.get(2)?,
-                            role: r.get(3)?,
-                            deleted: r.get(4)?,
+                            number: r.get(1)?,
+                            role: r.get(2)?,
+                            deleted: r.get(3)?,
                         },
                     ))
                 })?
@@ -165,8 +165,7 @@ fn team_rows_where(
 }
 
 /// The team as `team` has it: its row, its players (persons and
-/// memberships). A new member goes after the last one, a member keeps its
-/// place; the members missing from `team` are removed. A removed player's
+/// memberships); the members missing from `team` are removed. A removed player's
 /// personal details aren't the team's to change: the person keeps them.
 pub(crate) fn write_team(tx: &Transaction, team: &TeamEntry) -> Result<(), AppError> {
     tx.execute(
@@ -229,10 +228,8 @@ pub(crate) fn write_team(tx: &Transaction, team: &TeamEntry) -> Result<(), AppEr
         tx.execute(sql, person).map_err(sqlite)?;
         // a person removed from the registry (D16) is in no team
         tx.execute(
-            "INSERT INTO team_members (team_id, person_id, position, number, role, deleted)
-             VALUES (?1, ?2,
-                     (SELECT coalesce(max(position) + 1, 0) FROM team_members WHERE team_id = ?1),
-                     ?3, ?4, ?5 OR (SELECT deleted FROM persons WHERE id = ?2))
+            "INSERT INTO team_members (team_id, person_id, number, role, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5 OR (SELECT deleted FROM persons WHERE id = ?2))
              ON CONFLICT (team_id, person_id) DO UPDATE SET number = excluded.number,
                  role = excluded.role, deleted = excluded.deleted",
             params![
@@ -382,8 +379,8 @@ pub(crate) fn match_rows(tx: &Transaction, match_id: Uuid) -> Result<Option<Matc
     };
     let roster = tx
         .prepare(
-            "SELECT team_id, person_id, number, role FROM match_roster WHERE match_id = ?1
-             ORDER BY team_id, number",
+            "SELECT team_id, person_id, number, role FROM match_roster
+             WHERE match_id = ?1 AND deleted = 0 ORDER BY team_id, number, person_id",
         )
         .and_then(|mut statement| {
             statement
@@ -440,7 +437,7 @@ pub(crate) fn set_rows(tx: &Transaction, match_id: Uuid) -> Result<Vec<SetRows>,
 fn lineups(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<Vec<SetLineup>, AppError> {
     tx.prepare(
         "SELECT side, p1, p2, p3, p4, p5, p6, libero, fallback_libero, setter
-         FROM set_lineups WHERE match_id = ?1 AND set_number = ?2 ORDER BY side",
+         FROM set_lineups WHERE match_id = ?1 AND set_number = ?2 AND deleted = 0 ORDER BY side",
     )
     .and_then(|mut statement| {
         statement
@@ -569,12 +566,45 @@ pub(crate) fn insert_match(tx: &Transaction, rows: &MatchRows) -> Result<(), App
     rows.roster
         .iter()
         .try_for_each(|entry| insert_roster_entry(tx, entry))?;
+    unique_numbers(tx, m.id)?;
     rows.sets.iter().try_for_each(|set| {
         write_set(tx, set)?;
         set.events
             .iter()
             .try_for_each(|event| insert_event(tx, event))
     })
+}
+
+/// An error when two players of a team, not removed from the roster of the
+/// match, have the same number: to check once the roster is written whole
+/// (two players may swap theirs).
+pub(crate) fn unique_numbers(tx: &Transaction, match_id: Uuid) -> Result<(), AppError> {
+    let twice: Option<u8> = tx
+        .query_row(
+            "SELECT number FROM match_roster WHERE match_id = ?1 AND deleted = 0
+             GROUP BY team_id, number HAVING count(*) > 1 ORDER BY number LIMIT 1",
+            [Sql(match_id)],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sqlite)?;
+    match twice {
+        None => Ok(()),
+        Some(number) => Err(AppError::IO(IOError::Msg(format!(
+            "match {match_id}: number {number} twice in the roster of a team"
+        )))),
+    }
+}
+
+/// The match is of this device: scouted, or imported from DataVolley, here
+/// (`matches_born_here`).
+pub(crate) fn born_here(tx: &Transaction, match_id: Uuid) -> Result<(), AppError> {
+    tx.execute(
+        "INSERT INTO matches_born_here (match_id) VALUES (?1) ON CONFLICT DO NOTHING",
+        [Sql(match_id)],
+    )
+    .map(|_| ())
+    .map_err(sqlite)
 }
 
 pub(crate) fn insert_roster_entry(tx: &Transaction, entry: &RosterEntry) -> Result<(), AppError> {

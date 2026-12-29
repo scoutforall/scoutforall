@@ -180,6 +180,10 @@ impl VideoProfile {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct VideoFile {
+    /// Which file of the video it is, whatever its path: where it is may
+    /// change, and is of this device. Of the database only.
+    #[serde(skip)]
+    pub id: Option<Uuid>,
     /// Relative to the folder of the data when in it (`stored_path`), so
     /// that the folder can be moved; absolute otherwise.
     pub path: String,
@@ -629,9 +633,11 @@ fn percent_decoded(text: &str) -> String {
 
 /// Whether the file of the saved path is of the archive of `archive_folder`:
 /// under it, the folders of the other archives left out (the default one is
-/// the folder they are in).
+/// the folder they are in). Not without a path: the file isn't on this
+/// device.
 pub fn in_archive(archive_folder: &Path, stored: &str) -> bool {
-    !is_document(stored)
+    !stored.is_empty()
+        && !is_document(stored)
         && under(archive_folder, &resolved_path(archive_folder, stored)).is_some_and(|rest| {
             !rest.starts_with(layout::ARCHIVES)
                 && rest.components().all(|c| matches!(c, Component::Normal(_)))

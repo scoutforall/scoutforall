@@ -253,6 +253,7 @@ pub fn attach(
     let sidecar = read_sidecar(base).ok_or(UNKNOWN_MATCH)?;
     let (the_match, profile) = profile_of(core, &sidecar)?;
     let file = VideoFile {
+        id: Some(core.new_id()()),
         name: None,
         path: video::stored_path(core.archive_folder(), mp4),
         start: Some(started.fixed_offset()),

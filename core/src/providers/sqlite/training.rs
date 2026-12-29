@@ -6,6 +6,7 @@ use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
     errors::{AppError, IOError, TrainingError},
+    places::{place, places_after},
     providers::{
         sqlite::{Database, not_found, sqlite, training_cycles::check_microcycle},
         training_reader::TrainingReader,
@@ -105,7 +106,7 @@ fn attendance_from_row(row: &Row) -> rusqlite::Result<AttendanceRow> {
     })
 }
 
-/// The active players of the team, in the order of the team, all present;
+/// The active players of the team, by number, all present;
 /// with `unlisted` only those the saved attendance of the session lacks.
 fn roster_rows(
     tx: &Transaction,
@@ -120,7 +121,7 @@ fn roster_rows(
            AND (?3 = 0 OR NOT EXISTS (
                 SELECT 1 FROM training_attendance a
                 WHERE a.session_id = ?2 AND a.person_id = p.id AND a.deleted = 0))
-         ORDER BY tm.position",
+         ORDER BY tm.number, p.name COLLATE NOCASE, p.id",
     )
     .map_err(sqlite)?
     .query_map(
@@ -131,9 +132,6 @@ fn roster_rows(
     .collect::<Result<_, _>>()
     .map_err(sqlite)
 }
-
-/// The last place an activity can take: one is kept free to swap two.
-const LAST_POSITION: u16 = 65534;
 
 /// The session not removed, or an error.
 fn write_status(
@@ -260,7 +258,7 @@ pub(crate) fn check_match(
 }
 
 /// Copies all the activities of a session (name, description, planned
-/// duration) into another, from position 0, as planned: the completed and
+/// duration) into another, in their order, as planned: the completed and
 /// the skipped too (decided 2026-11-23); never actual durations or notes.
 pub(crate) fn copy_activities(
     tx: &Transaction,
@@ -268,41 +266,37 @@ pub(crate) fn copy_activities(
     to: &Uuid,
     new_id: &NewId,
 ) -> Result<(), AppError> {
-    tx.prepare(
-        "SELECT name, description, planned_min FROM training_activities
+    let copied = tx
+        .prepare(
+            "SELECT name, description, planned_min FROM training_activities
          WHERE session_id = ?1 AND deleted = 0
-         ORDER BY position",
-    )
-    .map_err(sqlite)?
-    .query_map([Sql(*from)], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<u16>>(2)?,
-        ))
-    })
-    .map_err(sqlite)?
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(sqlite)?
-    .into_iter()
-    .zip(0u16..)
-    .try_for_each(|((name, description, planned), position)| {
-        tx.execute(
-            "INSERT INTO training_activities (id, session_id, position, name,
+         ORDER BY position, id",
+        )
+        .map_err(sqlite)?
+        .query_map([Sql(*from)], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<u16>>(2)?,
+            ))
+        })
+        .map_err(sqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sqlite)?;
+    let ids: Vec<Uuid> = copied.iter().map(|_| new_id()).collect();
+    copied
+        .into_iter()
+        .zip(ids.iter().zip(places_after(None, &ids)))
+        .try_for_each(|((name, description, planned), (id, position))| {
+            tx.execute(
+                "INSERT INTO training_activities (id, session_id, position, name,
                  description, planned_min)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                Sql(new_id()),
-                Sql(*to),
-                position,
-                name,
-                description,
-                planned
-            ],
-        )
-        .map(|_| ())
-        .map_err(sqlite)
-    })
+                params![Sql(*id), Sql(*to), position, name, description, planned],
+            )
+            .map(|_| ())
+            .map_err(sqlite)
+        })
 }
 
 /// Writes a new session and reads it back.
@@ -455,7 +449,7 @@ impl TrainingReader for SqliteTraining {
                 "SELECT {ACTIVITY_COLUMNS} FROM training_activities
                  WHERE session_id = ?1 AND deleted = 0
                    AND session_id IN (SELECT id FROM training_sessions WHERE deleted = 0)
-                 ORDER BY position"
+                 ORDER BY position, id"
             ))
             .map_err(sqlite)?
             .query_map([Sql(*session_id)], activity_from_row)
@@ -485,17 +479,13 @@ impl TrainingReader for SqliteTraining {
                         "SELECT a.person_id, p.name, a.number, a.status, a.note, a.guest, a.makeup
                          FROM training_attendance a
                          JOIN persons p ON p.id = a.person_id
-                         LEFT JOIN team_members tm
-                           ON tm.team_id = ?2 AND tm.person_id = a.person_id
                          WHERE a.session_id = ?1 AND a.deleted = 0
-                         ORDER BY a.guest, COALESCE(tm.position, 65536),
+                         ORDER BY a.guest,
+                                  CASE a.guest WHEN 0 THEN COALESCE(a.number, 256) END,
                                   p.name COLLATE NOCASE, a.person_id",
                     )
                     .map_err(sqlite)?
-                    .query_map(
-                        params![Sql(*session_id), Sql(session.team_id)],
-                        attendance_from_row,
-                    )
+                    .query_map([Sql(*session_id)], attendance_from_row)
                     .map_err(sqlite)?
                     .collect::<Result<_, _>>()
                     .map_err(sqlite)
@@ -907,18 +897,15 @@ impl TrainingWriter for SqliteTraining {
         self.0.write(|tx| {
             read_session(tx, session_id)?;
             // a removed activity keeps its place: after the last one ever
-            let next: Option<u32> = tx
+            let last: Option<String> = tx
                 .query_row(
-                    "SELECT MAX(position) + 1 FROM training_activities WHERE session_id = ?1",
+                    "SELECT MAX(position) FROM training_activities WHERE session_id = ?1",
                     [Sql(*session_id)],
                     |row| row.get(0),
                 )
                 .map_err(sqlite)?;
-            let position = u16::try_from(next.unwrap_or(0))
-                .ok()
-                .filter(|p| *p <= LAST_POSITION)
-                .ok_or_else(|| AppError::IO(IOError::Msg("too many activities".into())))?;
             let id = self.0.new_id();
+            let position = place(last.as_deref(), None, &id);
             tx.execute(
                 "INSERT INTO training_activities (id, session_id, position, name, description,
                      planned_min, actual_min, notes, status)
@@ -981,42 +968,46 @@ impl TrainingWriter for SqliteTraining {
     async fn move_activity(&self, activity_id: &Uuid, to: Move) -> Result<(), AppError> {
         self.0.write(|tx| {
             let activity = read_activity(tx, activity_id)?;
-            let (compare, order) = match to {
-                Move::Up => ("<", "DESC"),
-                Move::Down => (">", "ASC"),
-            };
-            let neighbour: Option<(Sql<Uuid>, u16)> = tx
-                .query_row(
-                    &format!(
-                        "SELECT id, position FROM training_activities
-                         WHERE session_id = ?1 AND deleted = 0 AND position {compare} ?2
-                         ORDER BY position {order} LIMIT 1"
-                    ),
-                    params![Sql(activity.session_id), activity.position],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+            let listed: Vec<(Sql<Uuid>, String)> = tx
+                .prepare(
+                    "SELECT id, position FROM training_activities
+                     WHERE session_id = ?1 AND deleted = 0 ORDER BY position, id",
                 )
-                .map(Some)
-                .or_else(|e| match e {
-                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                    e => Err(sqlite(e)),
-                })?;
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([Sql(activity.session_id)], |row| {
+                            Ok((row.get(0)?, row.get(1)?))
+                        })?
+                        .collect::<Result<_, _>>()
+                })
+                .map_err(sqlite)?;
+            let at = |i: Option<usize>| {
+                i.and_then(|i| listed.get(i))
+                    .map(|(_, position)| position.as_str())
+            };
+            let here = listed.iter().position(|(id, _)| id.0 == activity.id);
+            // the two it goes between: only its own place changes
+            let (before, after) = match to {
+                Move::Up => (
+                    at(here.and_then(|i| i.checked_sub(2))),
+                    at(here.and_then(|i| i.checked_sub(1))),
+                ),
+                Move::Down => (at(here.map(|i| i + 1)), at(here.map(|i| i + 2))),
+            };
+            // at the end already: no neighbour on that side
+            let neighbour = match to {
+                Move::Up => after,
+                Move::Down => before,
+            };
             match neighbour {
-                // the places are unique: the spare one holds the first meanwhile
-                Some((other, place)) => [
-                    (Sql(activity.id), 65535),
-                    (other, activity.position),
-                    (Sql(activity.id), place),
-                ]
-                .into_iter()
-                .try_for_each(|(id, position)| {
-                    tx.execute(
+                None => Ok(()),
+                Some(_) => tx
+                    .execute(
                         "UPDATE training_activities SET position = ?2 WHERE id = ?1",
-                        params![id, position],
+                        params![Sql(activity.id), place(before, after, &activity.id)],
                     )
                     .map(|_| ())
-                    .map_err(sqlite)
-                }),
-                None => Ok(()),
+                    .map_err(sqlite),
             }
         })
     }

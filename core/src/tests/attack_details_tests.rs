@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod tests {
     use crate::tests::ids::{new_id, sequence};
+    use crate::tests::video_sql::before_v14;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         db,
@@ -618,6 +619,9 @@ mod tests {
                     assert!(event.remove(column).is_some(), "{column}");
                 }
             }
+            files
+                .iter_mut()
+                .for_each(|(name, json)| before_v14(name, json));
         });
         let there = database();
         import(&there, &old, &en()).unwrap();

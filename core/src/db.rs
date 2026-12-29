@@ -10,8 +10,11 @@
 //! The migrations are only ever appended: one already released never
 //! changes, the next change of the schema is a new migration.
 
-use crate::errors::{AppError, IOError};
-use rusqlite::{Connection, TransactionBehavior};
+use crate::{
+    errors::{AppError, IOError},
+    ids,
+};
+use rusqlite::{Connection, TransactionBehavior, functions::FunctionFlags};
 use std::{path::Path, time::Duration};
 
 /// The changes of the schema, in order: the `n`-th gives version `n`.
@@ -42,6 +45,8 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0012_attack_details.sql"),
     // v13: the sanctions (rule 21)
     include_str!("migrations/0013_sanctions.sql"),
+    // v14: TODO/000, the tables ready to be synced
+    include_str!("migrations/0014_sync_ready.sql"),
 ];
 
 /// The version of the schema this app writes.
@@ -116,6 +121,7 @@ pub fn user_version(db: &Connection) -> Result<i64, AppError> {
 pub fn migrate(db: &mut Connection, migrations: &[&str]) -> Result<Vec<i64>, AppError> {
     let known = version_of(migrations);
     let found = user_version(db)?;
+    functions(db)?;
     match found {
         found if found > known => Err(AppError::IO(IOError::DatabaseNewer { found, known })),
         found if found < 0 => Err(AppError::IO(IOError::Msg(format!(
@@ -128,6 +134,21 @@ pub fn migrate(db: &mut Connection, migrations: &[&str]) -> Result<Vec<i64>, App
             .map(|(sql, version)| apply(db, sql, version).map(|()| version))
             .collect(),
     }
+}
+
+/// The functions the migrations ask the code for, on whatever connection
+/// migrates (a file, the archive of an import in memory).
+fn functions(db: &Connection) -> Result<(), AppError> {
+    db.create_scalar_function(
+        "video_file_id",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |args| {
+            let match_id: String = args.get(0)?;
+            Ok(ids::video_file(&match_id, args.get(1)?).to_string())
+        },
+    )
+    .map_err(sqlite)
 }
 
 /// One migration and its version, together or neither. `IMMEDIATE`: the

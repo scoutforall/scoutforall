@@ -1617,32 +1617,36 @@ mod tests {
         assert_eq!(ids(&p).len(), touches.len());
     }
 
-    /// Scouting only A from now on: B has no side, its touches go, A
-    /// saved again with its own stream.
+    /// Scouting only A isn't possible once B has a lineup or touches:
+    /// refused, everything as it was; it is before, and again on A.
     #[tokio::test]
-    async fn scouting_only_a_drops_side_b() {
+    async fn scouting_only_a_is_refused_when_b_is_scouted() {
         let p = Sqlite::new();
         let (a, b, m, start_a, start_b) = on_both_sides(&p).await;
+        for scouting in [ScoutingMode::A, ScoutingMode::A, ScoutingMode::Both] {
+            p.match_writer.save_scouting(&m, scouting).await.unwrap();
+        }
         p.set_writer
             .update_sides(&m, &start_a, Some(&start_b), &rallies(&a, &b))
             .await
             .unwrap();
-        p.match_writer
-            .save_scouting(&m, ScoutingMode::A)
-            .await
-            .unwrap();
-        assert_eq!(ids(&p).len(), 1);
-        let alone = [touch(Side::A, S, a.players[0].id, Perfect)];
-        p.set_writer
-            .update_sides(&m, &start_a, None, &alone)
-            .await
-            .unwrap();
+        let before = ids(&p);
+        assert!(
+            p.match_writer
+                .save_scouting(&m, ScoutingMode::A)
+                .await
+                .is_err()
+        );
+        assert_eq!(ids(&p), before);
         let sides = reader(&p).read_sides(&m).unwrap();
-        let scores: Vec<_> = sides
-            .iter()
-            .map(|s| ((s.a.score_us, s.a.score_them), s.b.is_none()))
-            .collect();
-        assert_eq!(scores, vec![((1, 0), true)]);
+        assert!(sides.iter().all(|s| s.b.is_some()), "{}", sides.len());
+        let scouting: String =
+            p.db.read(|tx| {
+                tx.query_row("SELECT scouting FROM matches", [], |r| r.get(0))
+                    .map_err(sqlite)
+            })
+            .unwrap();
+        assert_eq!(scouting, "both");
     }
 
     fn numbers(t: &TeamEntry, except: &[usize]) -> Vec<crate::match_form::RosterNumber> {

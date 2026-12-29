@@ -6,6 +6,7 @@
 #[cfg(test)]
 mod tests {
     use crate::db::{self, MIGRATIONS};
+    use crate::tests::video_sql::place;
     use rusqlite::Connection;
 
     const TEAM_A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -40,7 +41,7 @@ mod tests {
              INSERT INTO training_sessions (id, team_id, microcycle_id, start_local, duration_min)
                  VALUES ('{SESSION}', '{TEAM_A}', '{MICRO}', '2026-11-03T20:30', 90);
              INSERT INTO training_activities (id, session_id, position, name)
-                 VALUES ('{ACTIVITY}', '{SESSION}', 0, 'serve');
+                 VALUES ('{ACTIVITY}', '{SESSION}', '80000000000000000000', 'serve');
              INSERT INTO training_attendance (session_id, person_id, status)
                  VALUES ('{SESSION}', '{PERSON}', 'present');"
         ))
@@ -173,25 +174,28 @@ mod tests {
     #[test]
     fn an_activity_has_a_name_and_a_place_in_its_session() {
         let db = database();
-        let insert = |id: &str, pos: i64, name: &str| {
+        let insert = |id: &str, pos: &str, name: &str| {
             format!(
                 "INSERT INTO training_activities (id, session_id, position, name)
-                 VALUES ('{id}', '{SESSION}', {pos}, '{name}')"
+                 VALUES ('{id}', '{SESSION}', '{pos}', '{name}')"
             )
         };
-        fails(&db, &insert("55555555-0000-4000-8000-0000000000a1", 1, ""));
-        fails(
-            &db,
-            &insert("55555555-0000-4000-8000-0000000000a1", 0, "again"),
-        );
-        fails(
-            &db,
-            &insert("55555555-0000-4000-8000-0000000000a1", -1, "x"),
-        );
-        passes(
-            &db,
-            &insert("55555555-0000-4000-8000-0000000000a1", 1, "block"),
-        );
+        let new = "55555555-0000-4000-8000-0000000000a1";
+        fails(&db, &insert(new, &place(1), ""));
+        // neither migrated nor made by `places`
+        for wrong in [
+            "".to_string(),
+            "1".to_string(),
+            "-1".to_string(),
+            "8".to_string(),
+            place(1).replace('8', "9"),
+            place(1).replace("01", "0a"),
+            format!("8{}0", "a".repeat(33)),
+            format!("8{}8", "A".repeat(32)),
+        ] {
+            fails(&db, &insert(new, &wrong, "x"));
+        }
+        passes(&db, &insert(new, &place(1), "block"));
         fails(
             &db,
             &format!("UPDATE training_activities SET planned_min = 0 WHERE id = '{ACTIVITY}'"),

@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod tests {
     use crate::tests::ids::{new_id, sequence};
+    use crate::tests::video_sql::file_with;
     use crate::{
         assets::{self, AssetKind},
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -57,7 +58,7 @@ mod tests {
 
     /// Not in the file: the cache of the lists and the upload queue of
     /// this device.
-    const LEFT: [&str; 2] = ["match_summary", "upload_queue"];
+    const LEFT: [&str; 3] = ["match_summary", "matches_born_here", "upload_queue"];
 
     fn english() -> Language {
         Language::new(LanguageEnum::En)
@@ -274,14 +275,38 @@ mod tests {
         let (guest, alone, venue, competition) = (u(1), u(2), u(3), u(4));
         let (program, meso, micro, session, activity, series) =
             (u(5), u(6), u(7), u(8), u(9), u(10));
+        let sha = format!("'{digest}'");
+        let files: String = [
+            file_with(
+                &m1,
+                0,
+                ".videos/in.mp4",
+                ["'in.mp4'", "'2026-11-26T11:59:00Z'", "1234", &sha],
+            ),
+            file_with(&m1, 1, &inside, ["'rec.mp4'", "NULL", "NULL", "NULL"]),
+            file_with(&m1, 2, "/elsewhere/out.mp4", ["NULL", "NULL", "99", "NULL"]),
+            file_with(&m1, 3, &cam1, ["'GOPR0001.mp4'", "NULL", "NULL", "NULL"]),
+            file_with(&m1, 4, &cam2, ["'GOPR0001.mp4'", "NULL", "NULL", "NULL"]),
+            file_with(
+                &m2,
+                0,
+                "content://films/42",
+                ["'phone.mp4'", "NULL", "NULL", "NULL"],
+            ),
+            file_with(&m2, 1, ".videos/in.mp4", ["'in.mp4'", "NULL", "1234", &sha]),
+        ]
+        .concat();
         execute(
             &p.db,
             &format!(
                 "UPDATE persons SET birth_date = '2001-02-03', height_cm = 190, notes = 'n',
                      nationality = 'IT', dominant_hand = 'left', federation_id = 'F1',
-                     email = 'a@b.c', phone = '123', birth_place = 'Cortona'
+                     email = 'a@b.c', phone = '123', birth_place = 'Cortona',
+                     created_at = '2026-09-01T10:00:00Z'
                  WHERE id = '{player}';
                  INSERT INTO persons (id, name) VALUES ('{guest}', 'Guest'), ('{alone}', 'Alone');
+                 UPDATE team_members SET created_at = '2026-09-02T10:00:00Z'
+                 WHERE person_id = '{player}';
                  UPDATE teams SET classification = 'regional', gender = 'men', country = 'IT'
                  WHERE id = '{team}';
                  INSERT INTO venues (id, name, address, map_url, latitude, longitude, notes, pinned)
@@ -296,15 +321,8 @@ mod tests {
                  INSERT INTO match_videos (match_id, anchor_at, anchor_offset_ms, anchor_event)
                      VALUES ('{m1}', '2026-11-26T12:00:00Z', 1500, '{first}'),
                             ('{m2}', NULL, NULL, NULL);
-                 INSERT INTO match_video_files (match_id, position, path, start, name, size, sha256) VALUES
-                     ('{m1}', 0, '.videos/in.mp4', '2026-11-26T11:59:00Z', 'in.mp4', 1234, '{digest}'),
-                     ('{m1}', 1, '{inside}', NULL, 'rec.mp4', NULL, NULL),
-                     ('{m1}', 2, '/elsewhere/out.mp4', NULL, NULL, 99, NULL),
-                     ('{m1}', 3, '{cam1}', NULL, 'GOPR0001.mp4', NULL, NULL),
-                     ('{m1}', 4, '{cam2}', NULL, 'GOPR0001.mp4', NULL, NULL),
-                     ('{m2}', 0, 'content://films/42', NULL, 'phone.mp4', NULL, NULL),
-                     ('{m2}', 1, '.videos/in.mp4', NULL, 'in.mp4', 1234, '{digest}');
-                 INSERT INTO match_video_corrections VALUES
+                 {files}
+                 INSERT INTO match_video_corrections (match_id, event_id, by_ms) VALUES
                      ('{m1}', '{first}', -300), ('{m1}', '{second}', 200);
                  INSERT INTO training_programs (id, team_id, title, start_date, end_date, notes)
                      VALUES ('{program}', '{team}', 'season', '2026-09-01', '2026-12-31', 'n');
@@ -319,7 +337,7 @@ mod tests {
                              95, '{venue}', 't', 'o', 'n', 'f', 'completed');
                  INSERT INTO training_activities (id, session_id, position, name, description,
                          planned_min, actual_min, notes, status)
-                     VALUES ('{activity}', '{session}', 0, 'serve', 'd', 20, 25, 'n', 'completed');
+                     VALUES ('{activity}', '{session}', '80000000000000000000', 'serve', 'd', 20, 25, 'n', 'completed');
                  INSERT INTO training_attendance
                          (session_id, person_id, status, note, number, guest, makeup)
                      VALUES ('{session}', '{player}', 'late', 'bus', 1, 0, 1),
@@ -447,7 +465,10 @@ mod tests {
     /// The archive with the column of the first file of video set to `value`.
     fn with_identity(archive: &[u8], column: &str, value: Json) -> Vec<u8> {
         let mut files: BTreeMap<String, Vec<u8>> = unzip(archive).unwrap().into_iter().collect();
-        let name = "match_video_files.json";
+        let name = match column {
+            "path" => "match_video_paths.json",
+            _ => "match_video_files.json",
+        };
         let mut rows: Vec<Map<String, Json>> = serde_json::from_slice(&files[name]).unwrap();
         rows[0].insert(column.into(), value);
         files.insert(name.into(), serde_json::to_vec(&rows).unwrap());
@@ -547,14 +568,16 @@ mod tests {
             .for_each(|(name, table)| {
                 // the paths of the videos are told apart below
                 let comparable = |t: &Table| match name.as_str() {
-                    "match_video_files" => t.clone().without("path").without("size"),
+                    "match_video_files" => t.clone().without("size"),
+                    "match_video_paths" => t.clone().without("path"),
                     _ => t.clone(),
                 };
                 assert_eq!(comparable(&after[name]), comparable(table), "{name}");
             });
         let paths = texts(
             &db,
-            "SELECT path FROM match_video_files f JOIN matches m ON m.id = f.match_id
+            "SELECT path FROM match_video_files f
+             JOIN match_video_paths p ON p.file_id = f.id JOIN matches m ON m.id = f.match_id
              ORDER BY f.match_id = (SELECT match_id FROM match_videos WHERE anchor_at IS NULL),
                  f.position",
         );

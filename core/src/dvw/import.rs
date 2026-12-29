@@ -40,7 +40,7 @@ use crate::{
     team_form::TeamFormError,
 };
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveTime, Utc};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
@@ -55,6 +55,10 @@ pub enum TeamIssue {
     /// and country, in this order.
     #[error("the new team: {0:?}")]
     Incomplete(TeamFormError),
+    /// Two players of the team have the same number in the file: nobody can
+    /// tell which one of them a touch is of.
+    #[error("{team}: number {number} twice")]
+    NumberTwice { team: String, number: u8 },
     /// Team B chosen is team A.
     #[error("team B is team A")]
     OpponentIsTeamA,
@@ -353,13 +357,15 @@ pub fn similarity<'a>(
 /// The team with the players of the side: those of the team by number and
 /// surname, or by the whole name with another number (the number is then
 /// the one of the match, D9), the others added. A player of the team with
-/// the number and another surname stops the import.
+/// the number and another surname stops the import, and so does a number
+/// twice in either team of the file.
 pub fn team_plan(
     file: &DvwFile,
     side: Side,
     choice: TeamChoice,
     new_id: &NewId,
 ) -> Result<TeamPlan, TeamIssue> {
+    unique_numbers(file)?;
     let (team, new_team) = match choice {
         TeamChoice::Existing(team) => (team.clone(), false),
         TeamChoice::New {
@@ -430,6 +436,7 @@ pub fn opponent_plan(
     choice: OpponentChoice,
     new_id: &NewId,
 ) -> Result<OpponentPlan, TeamIssue> {
+    unique_numbers(file)?;
     let other = side.other();
     match choice {
         OpponentChoice::Name => Ok(OpponentPlan::Name(team_name(file, other))),
@@ -451,6 +458,23 @@ pub fn opponent_plan(
     }
 }
 
+/// No team of the file has a number twice: whichever is chosen as team B,
+/// or only its name.
+fn unique_numbers(file: &DvwFile) -> Result<(), TeamIssue> {
+    [Side::Home, Side::Visiting]
+        .into_iter()
+        .try_for_each(|side| {
+            let mut seen = HashSet::new();
+            match file.players(side).iter().find(|p| !seen.insert(p.number)) {
+                None => Ok(()),
+                Some(p) => Err(TeamIssue::NumberTwice {
+                    team: team_name(file, side),
+                    number: p.number,
+                }),
+            }
+        })
+}
+
 fn with_players(
     file: &DvwFile,
     side: Side,
@@ -468,12 +492,12 @@ fn with_players(
         let taken: Vec<Uuid> = numbers.values().copied().collect();
         let free = |t: &&PlayerEntry| !taken.contains(&t.id);
         let id = match (
-            active_with_number(&team, p),
+            active_with_number(&team, p).filter(free),
             team.players
                 .iter()
                 .filter(free)
                 .find(|t| !t.deleted && same_name(t, p)),
-            removed_with_number(&team, p),
+            removed_with_number(&team, p).filter(free),
             team.players
                 .iter()
                 .filter(free)
@@ -1097,6 +1121,10 @@ impl TeamIssue {
     pub fn describe(&self, labels: &Labels) -> String {
         match self {
             TeamIssue::NoYear => labels.dvw_no_year.to_string(),
+            TeamIssue::NumberTwice { team, number } => labels
+                .dvw_number_twice
+                .replace("{team}", team)
+                .replace("{number}", &number.to_string()),
             TeamIssue::OpponentIsTeamA => labels.opponent_is_team_a.to_string(),
             TeamIssue::Incomplete(e) => e.message(labels),
         }

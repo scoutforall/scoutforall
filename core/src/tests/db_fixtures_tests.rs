@@ -6,7 +6,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::ids::sequence;
+    use crate::tests::{ids::sequence, video_sql::place};
     use crate::{
         db,
         localization::Language,
@@ -34,7 +34,7 @@ mod tests {
 
     /// The released versions where the schema or the data saved changed,
     /// and the schema each one writes.
-    const VERSIONS: [(&str, i64); 7] = [
+    const VERSIONS: [(&str, i64); 9] = [
         ("v1.0.0", 1),
         ("v1.1.0", 4),
         ("v1.2.0", 6),
@@ -42,6 +42,8 @@ mod tests {
         ("v1.4.1", 9),
         ("v1.5.0", 9),
         ("v1.6.1", 11),
+        ("v1.12.0", 12),
+        ("v1.13.0", 13),
     ];
 
     fn fixtures(version: &str) -> PathBuf {
@@ -161,9 +163,58 @@ mod tests {
             .collect()
     }
 
+    /// The rows of before as schema 14 has them: no place for the members,
+    /// the places of the activities and of the files as texts in the same
+    /// order, the paths of the files apart.
+    fn as_of_14(before: Dump) -> Dump {
+        let places = |value: &Value| match value {
+            Value::Integer(n) => Value::Text(place(*n)),
+            other => other.clone(),
+        };
+        before
+            .into_iter()
+            .map(|(table, (columns, rows))| {
+                let gone = match table.as_str() {
+                    "team_members" => "position",
+                    "match_video_files" => "path",
+                    _ => "",
+                };
+                let texts = matches!(table.as_str(), "training_activities" | "match_video_files");
+                let mut rows: Vec<Vec<Value>> = rows
+                    .into_iter()
+                    .map(|row| {
+                        columns
+                            .iter()
+                            .zip(row)
+                            .filter(|(column, _)| *column != gone)
+                            .map(|(column, value)| match texts && column == "position" {
+                                true => places(&value),
+                                false => value,
+                            })
+                            .collect()
+                    })
+                    .collect();
+                rows.sort_by_cached_key(|row| format!("{row:?}"));
+                let columns = columns.into_iter().filter(|c| c != gone).collect();
+                (table, (columns, rows))
+            })
+            .collect()
+    }
+
+    /// The files of the videos by match, in their order: path and name.
+    fn paths(db: &Connection, sql: &str) -> Vec<(String, String)> {
+        db.prepare(sql)
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
     /// The database of every version opens in this one: migrated in place,
-    /// every row of before still there with the same values, the columns
-    /// added empty, the schema the same as a new database's.
+    /// every row of before still there with the same values (`as_of_14`),
+    /// the columns added empty, the ids of the files the same as those of
+    /// its whole archive imported, every match of this device, the schema the same as a new database's.
     #[test]
     fn every_database_migrates_keeping_its_rows() {
         let mut new_one = Connection::open_in_memory().unwrap();
@@ -171,11 +222,16 @@ mod tests {
         let fresh_shape = shape(&new_one);
         for (version, schema) in VERSIONS {
             let (_dir, file) = copied(version);
+            let films;
             let before = {
                 let old =
                     Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
                 assert_eq!(db::user_version(&old).unwrap(), schema, "{version}");
-                dump(&old)
+                films = paths(
+                    &old,
+                    "SELECT match_id, path FROM match_video_files ORDER BY match_id, position",
+                );
+                as_of_14(dump(&old))
             };
             assert!(
                 before
@@ -198,13 +254,14 @@ mod tests {
                     columns.iter().all(|c| now_columns.contains(c)),
                     "{version}: a column of {table} gone"
                 );
-                assert_eq!(
-                    &self::rows(&migrated, table, columns),
-                    rows,
-                    "{version}: the rows of {table}"
-                );
+                let mut now = self::rows(&migrated, table, columns);
+                now.sort_by_cached_key(|row| format!("{row:?}"));
+                assert_eq!(&now, rows, "{version}: the rows of {table}");
                 // the columns added are empty on the rows of before
-                for added in now_columns.iter().filter(|c| !columns.contains(c)) {
+                for added in now_columns
+                    .iter()
+                    .filter(|c| !columns.contains(c) && c.as_str() != "id")
+                {
                     let filled: i64 = migrated
                         .query_row(
                             &format!("SELECT count(*) FROM {table} WHERE {added} IS NOT NULL"),
@@ -226,6 +283,25 @@ mod tests {
                     }
                 }
             }
+            assert_eq!(
+                paths(
+                    &migrated,
+                    "SELECT f.match_id, p.path FROM match_video_files f
+                     JOIN match_video_paths p ON p.file_id = f.id
+                     ORDER BY f.match_id, f.position"
+                ),
+                films,
+                "{version}: the files of the videos"
+            );
+            let not_here: i64 = migrated
+                .query_row(
+                    "SELECT count(*) FROM matches WHERE id NOT IN
+                         (SELECT match_id FROM matches_born_here)",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(not_here, 0, "{version}: matches not of this device");
             assert_eq!(shape(&migrated), fresh_shape, "{version}: the schema");
             let check: String = migrated
                 .query_row("PRAGMA integrity_check", [], |row| row.get(0))
@@ -434,6 +510,22 @@ mod tests {
             );
             let expected = expected(version);
             assert_eq!(scores(&db, &expected).await, expected, "{version}");
+            // no match of a file is of this device; its files of video have
+            // the ids of the database they came from
+            let (_dir, file) = copied(version);
+            let source = db::open(&file).unwrap();
+            let ids = "SELECT id, match_id FROM match_video_files ORDER BY id";
+            let (born, files) = db
+                .read(|tx| {
+                    let born: i64 = tx
+                        .query_row("SELECT count(*) FROM matches_born_here", [], |r| r.get(0))
+                        .unwrap();
+                    Ok((born, paths(tx, ids)))
+                })
+                .unwrap();
+            assert_eq!(born, 0, "{version}");
+            assert!(!files.is_empty(), "{version}");
+            assert_eq!(files, paths(&source, ids), "{version}");
         }
     }
 }

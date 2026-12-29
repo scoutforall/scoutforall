@@ -8,6 +8,7 @@
 mod tests {
     use crate::shapes::r#match::MatchSummary;
     use crate::tests::ids::{new_id, sequence};
+    use crate::tests::video_sql::without_ids;
     use crate::{
         analytics::queue::{PendingUpload, UploadQueue},
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -257,6 +258,7 @@ mod tests {
     fn video() -> VideoProfile {
         VideoProfile {
             files: vec![VideoFile {
+                id: None,
                 name: None,
                 path: "videos/match.mp4".into(),
                 start: None,
@@ -465,7 +467,7 @@ mod tests {
         let left = p.matches.read_all(&other).await.unwrap();
         assert_eq!(ids(&left), vec![theirs.id.clone()]);
         assert_eq!(
-            p.videos.read(&other.id, &theirs.id).await.unwrap(),
+            without_ids(p.videos.read(&other.id, &theirs.id).await.unwrap()),
             StoredProfile::Profile(video())
         );
         // removed again, or a team that isn't there: nothing happens
@@ -679,7 +681,7 @@ mod tests {
         assert_eq!(video_rows(&p.db), (1, 1, 1));
         // the correction was of an event of A: no longer read
         assert_eq!(
-            p.videos.read(&b.id, &m.id).await.unwrap(),
+            without_ids(p.videos.read(&b.id, &m.id).await.unwrap()),
             StoredProfile::Profile(VideoProfile {
                 corrections: vec![],
                 ..video()

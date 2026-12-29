@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod tests {
     use crate::db;
+    use crate::tests::video_sql::file;
     use rusqlite::{Connection, params};
 
     const TEAM_A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -64,9 +65,9 @@ mod tests {
                 )
                 .unwrap();
                 db.execute(
-                    "INSERT INTO team_members (team_id, person_id, position, number, role)
-                     VALUES (?1, ?2, ?3, ?4, 'outside_hitter')",
-                    params![team, person(n), n - first, n],
+                    "INSERT INTO team_members (team_id, person_id, number, role)
+                     VALUES (?1, ?2, ?3, 'outside_hitter')",
+                    params![team, person(n), n],
                 )
                 .unwrap();
                 db.execute(
@@ -144,9 +145,12 @@ mod tests {
     #[test]
     fn a_new_database_has_the_tables_of_this_version() {
         let db = db::open_in_memory().unwrap();
-        assert_eq!(db::schema_version(), 13);
+        assert_eq!(db::schema_version(), 14);
         let expected: &[(&str, &[&str])] = &[
-            ("assets", &["id", "kind", "mime", "width", "height", "data"]),
+            (
+                "assets",
+                &["id", "kind", "mime", "width", "height", "data", "deleted"],
+            ),
             (
                 "competitions",
                 &[
@@ -176,7 +180,14 @@ mod tests {
             ),
             (
                 "match_roster",
-                &["match_id", "team_id", "person_id", "number", "role"],
+                &[
+                    "match_id",
+                    "team_id",
+                    "person_id",
+                    "number",
+                    "role",
+                    "deleted",
+                ],
             ),
             (
                 "match_summary",
@@ -193,17 +204,24 @@ mod tests {
             ),
             (
                 "match_video_corrections",
-                &["match_id", "event_id", "by_ms"],
+                &["match_id", "event_id", "by_ms", "deleted"],
             ),
             (
                 "match_video_files",
                 &[
-                    "match_id", "position", "path", "start", "name", "size", "sha256",
+                    "id", "match_id", "position", "name", "start", "size", "sha256", "deleted",
                 ],
             ),
+            ("match_video_paths", &["file_id", "path"]),
             (
                 "match_videos",
-                &["match_id", "anchor_at", "anchor_offset_ms", "anchor_event"],
+                &[
+                    "match_id",
+                    "anchor_at",
+                    "anchor_offset_ms",
+                    "anchor_event",
+                    "deleted",
+                ],
             ),
             (
                 "matches",
@@ -230,6 +248,7 @@ mod tests {
                     "venue_id",
                 ],
             ),
+            ("matches_born_here", &["match_id"]),
             (
                 "mesocycles",
                 &[
@@ -274,6 +293,7 @@ mod tests {
                     "email",
                     "phone",
                     "birth_place",
+                    "created_at",
                 ],
             ),
             (
@@ -291,6 +311,7 @@ mod tests {
                     "libero",
                     "fallback_libero",
                     "setter",
+                    "deleted",
                 ],
             ),
             (
@@ -309,9 +330,9 @@ mod tests {
                 &[
                     "team_id",
                     "person_id",
-                    "position",
                     "number",
                     "role",
+                    "created_at",
                     "deleted",
                 ],
             ),
@@ -532,7 +553,9 @@ mod tests {
             "team_members",
             "competitions",
             "matches",
+            "match_roster",
             "sets",
+            "set_lineups",
             "events",
         ]
         .iter()
@@ -872,8 +895,8 @@ mod tests {
         passes(
             &db,
             &format!(
-                "INSERT INTO team_members (team_id, person_id, position, number)
-                 VALUES ('{TEAM_C}', '{}', 0, 7)",
+                "INSERT INTO team_members (team_id, person_id, number)
+                 VALUES ('{TEAM_C}', '{}', 7)",
                 person(1)
             ),
         );
@@ -881,64 +904,29 @@ mod tests {
         fails(
             &db,
             &format!(
-                "INSERT INTO team_members (team_id, person_id, position, number)
-                 VALUES ('{TEAM_A}', '{}', 77, 77)",
+                "INSERT INTO team_members (team_id, person_id, number)
+                 VALUES ('{TEAM_A}', '{}', 77)",
                 person(1)
             ),
         );
         fails(
             &db,
             &format!(
-                "INSERT INTO team_members (team_id, person_id, position, number)
-                 VALUES ('{TEAM_A}', '{}', 77, 1)",
+                "INSERT INTO team_members (team_id, person_id, number)
+                 VALUES ('{TEAM_A}', '{}', 1)",
                 person(99)
             ),
         );
         fails(
             &db,
             &format!(
-                "INSERT INTO team_members (team_id, person_id, position, number)
-                 VALUES ('{MATCH}', '{}', 77, 1)",
+                "INSERT INTO team_members (team_id, person_id, number)
+                 VALUES ('{MATCH}', '{}', 1)",
                 person(1)
             ),
         );
         fails(&db, "UPDATE team_members SET number = 256");
         fails(&db, "UPDATE team_members SET number = -1");
-    }
-
-    /// The players of a team are in the order of their places, one person
-    /// per place.
-    #[test]
-    fn a_member_has_a_place_of_its_own_in_the_team() {
-        let db = database();
-        passes(
-            &db,
-            &format!(
-                "INSERT INTO persons (id, name) VALUES ('{}', 'new')",
-                person(99)
-            ),
-        );
-        let new = |position: i64| {
-            format!(
-                "INSERT INTO team_members (team_id, person_id, position, number)
-                 VALUES ('{TEAM_A}', '{}', {position}, 99)",
-                person(99)
-            )
-        };
-        // the place of another player of the team: no
-        fails(&db, &new(0));
-        fails(&db, &new(-1));
-        fails(&db, &new(65536));
-        // the same place in another team: fine
-        passes(
-            &db,
-            &format!(
-                "INSERT INTO team_members (team_id, person_id, position, number)
-                 VALUES ('{TEAM_C}', '{}', 0, 1)",
-                person(1)
-            ),
-        );
-        passes(&db, &new(65535));
     }
 
     /// D3.
@@ -1027,11 +1015,12 @@ mod tests {
         passes(&db, &other("11111111-0000-4000-8000-000000000000", TEAM_B));
     }
 
-    /// D9.
+    /// D9: that it's unique among the players not removed is for the code
+    /// (`rows::unique_numbers`), so that two may swap theirs.
     #[test]
-    fn the_number_is_unique_in_the_roster_of_a_team() {
+    fn the_number_in_a_roster_is_of_the_match() {
         let db = database();
-        fails(
+        passes(
             &db,
             &format!(
                 "UPDATE match_roster SET number = 2 WHERE person_id = '{}'",
@@ -1164,11 +1153,11 @@ mod tests {
         fails(
             &db,
             "INSERT INTO set_lineups SELECT match_id, 2, side, p1, p2, p3, p4, p5, p6, libero,
-                 fallback_libero, setter FROM set_lineups WHERE side = 'a'",
+                 fallback_libero, setter, deleted FROM set_lineups WHERE side = 'a'",
         );
         // the side twice
         fails(&db, "INSERT INTO set_lineups SELECT match_id, set_number, side, p1, p2, p3, p4, p5, p6, libero,
-                        fallback_libero, setter FROM set_lineups WHERE side = 'a'");
+                        fallback_libero, setter, deleted FROM set_lineups WHERE side = 'a'");
     }
 
     /// B's lineup only when both sides are scouted.
@@ -1230,27 +1219,26 @@ mod tests {
         passes(&db, &format!(
             "INSERT INTO match_videos (match_id, anchor_at, anchor_offset_ms, anchor_event)
                  VALUES ('{MATCH}', '2026-11-12T17:01:00Z', 312000, '{EVENT}');
-             INSERT INTO match_video_files (match_id, position, path, start) VALUES ('{MATCH}', 0, 'videos/a.mp4', '2026-11-12T18:25:00+01:00'),
-                 ('{MATCH}', 1, '/Volumes/camera/b.mp4', NULL);
-             INSERT INTO match_video_corrections VALUES ('{MATCH}', '{EVENT}', -1500);"
+             {}{}
+             INSERT INTO match_video_corrections (match_id, event_id, by_ms) VALUES ('{MATCH}', '{EVENT}', -1500);",
+            file(MATCH, 0, "videos/a.mp4"),
+            file(MATCH, 1, "/Volumes/camera/b.mp4"),
         ));
+        // the same file twice, a file of no video, one without an id
+        fails(&db, &file(MATCH, 1, "c.mp4"));
+        fails(&db, &file(TEAM_A, 2, "c.mp4"));
+        fails(&db, "UPDATE match_video_files SET id = 'x'");
+        fails(&db, "UPDATE match_video_files SET position = '1'");
+        // where it is: once, somewhere, and not of a file that isn't there
+        fails(&db, "UPDATE match_video_paths SET path = ''");
         fails(
             &db,
-            &format!(
-                "INSERT INTO match_video_files (match_id, position, path, start) VALUES ('{MATCH}', 1, 'c.mp4', NULL)"
-            ),
+            &format!("INSERT INTO match_video_paths VALUES ('{MATCH}', 'c.mp4')"),
         );
-        fails(
+        // a file this device doesn't have
+        passes(
             &db,
-            &format!(
-                "INSERT INTO match_video_files (match_id, position, path, start) VALUES ('{MATCH}', -1, 'c.mp4', NULL)"
-            ),
-        );
-        fails(
-            &db,
-            &format!(
-                "INSERT INTO match_video_files (match_id, position, path, start) VALUES ('{TEAM_A}', 2, 'c.mp4', NULL)"
-            ),
+            "DELETE FROM match_video_paths WHERE path = 'videos/a.mp4'",
         );
         fails(&db, "UPDATE match_video_corrections SET by_ms = 0");
         // the anchor half given
@@ -1286,7 +1274,9 @@ mod tests {
         );
         fails(
             &db,
-            &format!("INSERT INTO match_video_corrections VALUES ('{MATCH}', '{other_event}', 10)"),
+            &format!(
+                "INSERT INTO match_video_corrections (match_id, event_id, by_ms) VALUES ('{MATCH}', '{other_event}', 10)"
+            ),
         );
         fails(
             &db,
@@ -1296,16 +1286,20 @@ mod tests {
         );
         fails(
             &db,
-            &format!("INSERT INTO match_videos VALUES ('{other}', 't', 0, '{EVENT}')"),
+            &format!(
+                "INSERT INTO match_videos (match_id, anchor_at, anchor_offset_ms, anchor_event) VALUES ('{other}', 't', 0, '{EVENT}')"
+            ),
         );
         passes(
             &db,
-            &format!("INSERT INTO match_videos VALUES ('{other}', 't', 0, '{other_event}')"),
+            &format!(
+                "INSERT INTO match_videos (match_id, anchor_at, anchor_offset_ms, anchor_event) VALUES ('{other}', 't', 0, '{other_event}')"
+            ),
         );
         fails(
             &db,
             &format!(
-                "INSERT INTO match_video_corrections VALUES ('{MATCH}', '{}', 10)",
+                "INSERT INTO match_video_corrections (match_id, event_id, by_ms) VALUES ('{MATCH}', '{}', 10)",
                 person(1)
             ),
         );

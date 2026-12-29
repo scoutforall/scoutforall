@@ -102,13 +102,12 @@ impl ActivityStatus {
 }
 
 /// An activity of a session, as saved: the session lists them by
-/// `position`, the first at 0 (a removed one keeps its place, so the
-/// positions may have gaps).
+/// `position`, a place of `places`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Activity {
     pub id: Uuid,
     pub session_id: Uuid,
-    pub position: u16,
+    pub position: String,
     pub name: String,
     pub description: String,
     pub planned_min: Option<u16>,

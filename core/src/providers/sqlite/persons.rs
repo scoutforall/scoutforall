@@ -133,7 +133,7 @@ impl SqlitePersons {
                     "UPDATE persons SET deleted = 1, name = '', birth_date = NULL,
                          height_cm = NULL, notes = '', nationality = NULL,
                          dominant_hand = NULL, federation_id = '', email = '',
-                         phone = '', birth_place = ''
+                         phone = '', birth_place = '', created_at = NULL
                      WHERE id = ?1",
                     [id],
                 )

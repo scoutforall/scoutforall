@@ -3,7 +3,9 @@
 What each released version since the database (v1.0.0) saved and
 exported, for the migrations and the import of the archives (TODO/024).
 Checked by `db_fixtures_tests.rs`: every database migrates to this version
-keeping every row as it was, with the schema of a new database; every match
+keeping every row as it was but for what schema 14 changes (the places of
+the lists, the paths of the videos in a table of their own: checked by their
+order and their values), with the schema of a new database; every match
 replays to the points its version read; every archive imports, alone and
 into the database it came from (which it leaves as it was); the whole
 archive imports as a new archive. `mobile` opens every data folder as on an
@@ -33,6 +35,8 @@ One version per schema, and v1.5.0 (the same schema as v1.4.1):
 | v1.4.1 | 9 | details and contacts of the persons; archives with the contacts |
 | v1.5.0 | 9 | the same schema as v1.4.1 |
 | v1.6.1 | 11 | names, sizes and digests of the files of the videos; the whole archive |
+| v1.12.0 | 12 | start zone, call and hit of the attacks |
+| v1.13.0 | 13 | sanctions |
 
 ## The data
 

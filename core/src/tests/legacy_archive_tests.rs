@@ -432,8 +432,8 @@ pub(crate) mod tests {
             &format!(
                 "INSERT INTO teams (id, name, year) VALUES ('{id}', 'Other Club', 2025);
                  INSERT INTO persons (id, name) VALUES ('{p}', 'Someone');
-                 INSERT INTO team_members (team_id, person_id, position, number, role)
-                 VALUES ('{id}', '{p}', 0, 1, 'setter');",
+                 INSERT INTO team_members (team_id, person_id, number, role)
+                 VALUES ('{id}', '{p}', 1, 'setter');",
                 p = new_id()
             ),
         );

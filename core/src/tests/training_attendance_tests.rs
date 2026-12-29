@@ -123,14 +123,14 @@ mod tests {
         let s = session(&p, &t).await;
         let sheet = p.training.attendance(&s).await.unwrap();
         assert!(!sheet.recorded);
-        assert_eq!(names(&sheet.rows), ["Zoe", "Ada"]);
+        assert_eq!(names(&sheet.rows), ["Ada", "Zoe"]);
         assert!(
             sheet
                 .rows
                 .iter()
                 .all(|r| r.status == AttendanceStatus::Present && !r.guest && r.note.is_empty())
         );
-        assert_eq!(sheet.rows[0].number, Some(9));
+        assert_eq!(sheet.rows[0].number, Some(1));
         assert!(p.training.missing_players(&s).await.unwrap().is_empty());
     }
 

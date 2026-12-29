@@ -101,9 +101,9 @@ mod tests {
                              'planned');
                  UPDATE training_sessions SET deleted = 1 WHERE id = '{S3}';
                  INSERT INTO training_activities (id, session_id, position, name, planned_min)
-                     VALUES ('dddddddd-0000-4000-8000-000000000001', '{S1}', 0, 'serving', 20),
-                            ('dddddddd-0000-4000-8000-000000000002', '{S1}', 1, 'defense', 30),
-                            ('dddddddd-0000-4000-8000-000000000003', '{S3}', 0, 'gone', NULL);
+                     VALUES ('dddddddd-0000-4000-8000-000000000001', '{S1}', '80000000000000000000', 'serving', 20),
+                            ('dddddddd-0000-4000-8000-000000000002', '{S1}', '80000000000000000001', 'defense', 30),
+                            ('dddddddd-0000-4000-8000-000000000003', '{S3}', '80000000000000000000', 'gone', NULL);
                  INSERT INTO training_attendance (session_id, person_id, status, note, number, guest)
                      VALUES ('{S1}', '{p7}', 'present', 'on time', 7, 0),
                             ('{S1}', '{p9}', 'unavailable', '', 9, 0),

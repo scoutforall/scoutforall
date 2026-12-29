@@ -47,7 +47,7 @@ mod tests {
         Activity {
             id: new_id(),
             session_id: Uuid::nil(),
-            position: 0,
+            position: String::new(),
             name: name.into(),
             description: "three\nlines".into(),
             planned_min: minutes,

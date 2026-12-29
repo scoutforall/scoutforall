@@ -16,8 +16,8 @@ use crate::{
             competitions::{competition_row, competition_rows, insert_competition},
             not_found,
             rows::{
-                insert_match, insert_roster_entry, match_ids, match_rows, matches_as_b,
-                matches_both, matches_scouted_as_b, team_row, write_team,
+                born_here, insert_match, insert_roster_entry, match_ids, match_rows, matches_as_b,
+                matches_both, matches_scouted_as_b, team_row, unique_numbers, write_team,
             },
             sets::numbered,
             sqlite,
@@ -163,7 +163,8 @@ impl SqliteMatchReader {
                      WHERE m.team_a = ?1 AND m.team_b = ?2 AND m.deleted = 0 AND m.id != ?3
                        AND julianday(m.start) < julianday(?4)
                        AND EXISTS (SELECT 1 FROM match_roster r
-                                   WHERE r.match_id = m.id AND r.team_id = ?2)
+                                   WHERE r.match_id = m.id AND r.team_id = ?2
+                                     AND r.deleted = 0)
                      ORDER BY julianday(m.start) DESC, m.id DESC LIMIT 1",
                     params![Sql(team.id), Sql(b), Sql(id), Sql(rows.row.start)],
                     |r| r.get::<_, Sql<Uuid>>(0).map(|s| s.0),
@@ -700,21 +701,26 @@ fn saved_competition(
     }
 }
 
-/// The match `id` without the lineups of B, its touches removed: scouted
-/// only on A's side.
-fn without_side_b(tx: &Transaction, id: Uuid) -> Result<(), AppError> {
-    tx.execute(
-        "DELETE FROM set_lineups WHERE match_id = ?1 AND side = ?2",
-        params![Sql(id), Side::B],
-    )
-    .and_then(|_| {
-        tx.execute(
-            "UPDATE events SET deleted = 1 WHERE match_id = ?1 AND side = ?2",
+/// An error when B has lineups or touches in the match `id`: it can't be
+/// scouted only on A's side, they would be lost. Its roster alone doesn't
+/// count: a match only of A may have it.
+fn nothing_of_b(tx: &Transaction, id: Uuid) -> Result<(), AppError> {
+    let scouted: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM set_lineups
+                            WHERE match_id = ?1 AND side = ?2 AND deleted = 0)
+                 OR EXISTS (SELECT 1 FROM events
+                            WHERE match_id = ?1 AND side = ?2 AND deleted = 0)",
             params![Sql(id), Side::B],
+            |row| row.get(0),
         )
-    })
-    .map_err(sqlite)?;
-    refresh(tx, id)
+        .map_err(sqlite)?;
+    match scouted {
+        false => Ok(()),
+        true => Err(AppError::IO(IOError::Msg(format!(
+            "match {id}: team B is scouted, it can't be only on A's side"
+        )))),
+    }
 }
 
 /// Updates the match `id` with `input`: team B changes, unless both teams
@@ -809,8 +815,7 @@ fn update_match(
             })
         })
         .collect::<Result<Vec<_>, AppError>>()?;
-    // all written again: two players may swap their numbers, unique in
-    // the roster
+    // all written again: two players may swap their numbers
     tx.execute(
         "DELETE FROM match_roster WHERE match_id = ?1 AND team_id = ?2",
         params![Sql(id), Sql(team_a)],
@@ -827,6 +832,7 @@ fn update_match(
         params![Sql(id)],
     )
     .map_err(sqlite)?;
+    unique_numbers(tx, id)?;
     // the substitutions decide how the sets replay
     refresh(tx, id)
 }
@@ -884,6 +890,7 @@ impl MatchWriter for SqliteMatchWriter {
                 ..rows
             };
             insert_match(tx, &rows)?;
+            born_here(tx, id)?;
             refresh(tx, id)?;
             rows.entry(team, b.as_ref())
         })
@@ -960,7 +967,8 @@ impl MatchWriter for SqliteMatchWriter {
                         role: n.role,
                     },
                 )
-            })
+            })?;
+            unique_numbers(tx, id)
         })
     }
 
@@ -999,7 +1007,7 @@ impl MatchWriter for SqliteMatchWriter {
                 .map_err(sqlite)?;
             match (changed, scouting) {
                 (0, _) => Err(not_found(&format!("match {}", m.id))),
-                (_, ScoutingMode::A) => without_side_b(tx, id),
+                (_, ScoutingMode::A) => nothing_of_b(tx, id).and_then(|()| refresh(tx, id)),
                 (_, ScoutingMode::Both) => Ok(()),
             }
         })

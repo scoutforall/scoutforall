@@ -12292,6 +12292,32 @@ pub(crate) mod tests {
         assert!(app.correction(team, m, 2, 0).is_err());
     }
 
+    /// A number twice in a team of the file: refused, saying which, and
+    /// nothing is written.
+    #[test]
+    fn a_dvw_with_a_number_twice_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "en");
+        let text = String::from_utf8_lossy(THREE_SETS);
+        for (from, to, told) in [
+            ("\n0;6;6;", "\n0;1;6;", "number 1 "),
+            ("\n1;16;16;", "\n1;11;16;", "number 11 "),
+        ] {
+            assert!(text.contains(from));
+            for opponent in [DvwOpponent::NewTeam { country: None }, DvwOpponent::Name] {
+                let choice = DvwChoice {
+                    opponent,
+                    ..dvw_choice(DvwSide::Home, None)
+                };
+                let refused = app
+                    .import_dvw(text.replace(from, to).into_bytes(), choice)
+                    .unwrap_err();
+                assert!(refused.to_string().contains(told), "{refused}");
+                assert!(app.teams().unwrap().is_empty());
+            }
+        }
+    }
+
     /// A set scouted on both sides: its touches listed with their side and
     /// the score from A's, a touch of B corrected with B's team and saved
     /// on both sides (B's statistics read it).

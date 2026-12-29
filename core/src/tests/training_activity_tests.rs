@@ -169,7 +169,7 @@ mod tests {
         let activity = Activity {
             id: new_id(),
             session_id: new_id(),
-            position: 3,
+            position: String::new(),
             name: "Dig".into(),
             description: "d".into(),
             planned_min: Some(15),
@@ -221,7 +221,7 @@ mod tests {
         let first = add(&p, &s, "one").await;
         add(&p, &s, "two").await;
         add(&p, &s, "three").await;
-        assert_eq!(first.position, 0);
+        assert!(first.position.contains(&first.id.simple().to_string()));
         assert_eq!(first.session_id, s);
         assert_eq!(names(&p, &s).await, ["one", "two", "three"]);
         let other = session(&p, &t, 24).await;
@@ -251,7 +251,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!((edited.position, edited.session_id), (1, s));
+        assert_eq!((edited.position, edited.session_id), (two.position, s));
         assert_eq!(edited.status, ActivityStatus::Completed);
         assert_eq!(edited.planned_min, Some(30));
         assert_eq!(names(&p, &s).await, ["one", "TWO"]);

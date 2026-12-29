@@ -744,10 +744,10 @@ mod tests {
         );
     }
 
-    /// The players keep their order: a new one after the last, a removed
-    /// one in its place.
+    /// The players are in the order of their numbers, a new one and a
+    /// removed one too.
     #[tokio::test]
-    async fn the_players_keep_their_order() {
+    async fn the_players_are_in_the_order_of_their_numbers() {
         let db = database();
         let p = sqlite(&db);
         let (mut team, _) = scouted_match(&p).await;
@@ -775,7 +775,6 @@ mod tests {
         assert_eq!(read.players[2].name, "player 3");
         assert!(read.players[2].deleted);
         assert_eq!(read.players[7].name, "new");
-        assert_eq!(count(&db, "SELECT max(position) FROM team_members"), 7);
     }
 
     /// The roster keeps the numbers of the match (D9): a number changed in
@@ -824,12 +823,14 @@ mod tests {
             )
             .await
             .unwrap();
+        let (first, last) = (team.players[0].id, team.players[6].id);
         let read = p.match_reader.read_single(&team, &m.id).await.unwrap();
         let number = |i: usize| read.team.find_player(team.players[i].id).unwrap().number;
         assert_eq!((number(0), number(6)), (1, 27));
         // the team itself has the new numbers
         let team = p.team_reader.read_single(&team.id).await.unwrap();
-        assert_eq!((team.players[0].number, team.players[6].number), (21, 27));
+        let number = |id: Uuid| team.find_player(id).unwrap().number;
+        assert_eq!((number(first), number(last)), (21, 27));
     }
 
     /// A match sees the players of its roster as they were: one removed

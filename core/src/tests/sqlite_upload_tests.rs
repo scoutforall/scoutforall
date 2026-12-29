@@ -628,7 +628,8 @@ mod tests {
                  UPDATE matches SET venue_id = 'eeeeeeee-0000-4000-8000-000000000001';
                  INSERT INTO training_activities (id, session_id, position, name)
                      VALUES ('dddddddd-0000-4000-8000-000000000001',
-                             'bbbbbbbb-0000-4000-8000-000000000001', 0, 'secret drill');
+                             'bbbbbbbb-0000-4000-8000-000000000001', '80000000000000000000',
+                             'secret drill');
                  INSERT INTO training_attendance (session_id, person_id, status, note)
                      SELECT 'bbbbbbbb-0000-4000-8000-000000000001', person_id, 'absent',
                             'secret' FROM team_members WHERE team_id = '{TEAM}' LIMIT 1;"
