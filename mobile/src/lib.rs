@@ -4150,6 +4150,23 @@ impl Scout4All {
         self.save_video_of(&m.team.id.to_string(), m, profile)
     }
 
+    /// The file `file_id` of the video of the match of team A `team_id` one
+    /// place earlier or later.
+    pub(crate) fn move_video_file(
+        &self,
+        team_id: &str,
+        m: &MatchEntry,
+        file_id: &Uuid,
+        earlier: bool,
+    ) -> Result<(), MobileError> {
+        self.runtime
+            .block_on(
+                self.videos
+                    .move_file(&self.read_team(team_id)?.id, &m.id, file_id, earlier),
+            )
+            .map_err(failed)
+    }
+
     /// The same for the match of team A `team_id`, as either side sees it
     /// (the profile is A's: the match of B has B's team).
     pub fn save_video_of(

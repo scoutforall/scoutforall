@@ -1044,6 +1044,39 @@ pub fn imported_already_message(saved: &PlayedOn, labels: &Labels) -> String {
         .replace("{b}", &saved.names.1)
 }
 
+/// The new team, or the new players of one there: it may have changed since
+/// the plan.
+async fn save_team(
+    plan: &TeamPlan,
+    team_writer: &(impl TeamWriter + Sync + ?Sized),
+) -> Result<TeamEntry, AppError> {
+    let team = &plan.team;
+    match plan.new_team {
+        true => {
+            team_writer
+                .save(TeamInput::New {
+                    id: Some(team.id),
+                    name: team.name.clone(),
+                    year: team.year,
+                    classification: team.classification,
+                    gender: team.gender,
+                    country: team.country,
+                    players: team.players.clone(),
+                })
+                .await
+        }
+        false => {
+            let new: Vec<PlayerEntry> = team
+                .players
+                .iter()
+                .filter(|p| plan.new_players.contains(&p.id))
+                .cloned()
+                .collect();
+            team_writer.add_players(&team.id, &new).await
+        }
+    }
+}
+
 /// Saves the import: team A with its new players, team B with its own when
 /// a team, then the match and its sets, the roster of B, and the match
 /// queued for the statistics as any finished match. A match imported
@@ -1063,13 +1096,9 @@ pub async fn save_import(
     if let Some(saved) = imported_already(plan, opponent, match_reader).await? {
         return Err(AppError::Match(MatchError::MatchAlreadyExists(saved.id)));
     }
-    let saved_team = team_writer
-        .save(TeamInput::Existing(team.team.clone()))
-        .await?;
+    let saved_team = save_team(team, team_writer).await?;
     if let Some(b) = opponent.team() {
-        team_writer
-            .save(TeamInput::Existing(b.team.clone()))
-            .await?;
+        save_team(b, team_writer).await?;
     }
     let scouting = match plan.sides {
         ImportedSides::Both(_) => ScoutingMode::Both,

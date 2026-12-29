@@ -8,7 +8,7 @@ use crate::{
     dvw::import::normalized,
     errors::AppError,
     providers::sqlite::training::{SESSION_COLUMNS, read_session, session_from_row},
-    providers::sqlite::{Database, not_found, sqlite},
+    providers::sqlite::{Database, not_found, sqlite, update_row},
     training::{
         SessionStatus,
         agenda::Period,
@@ -248,25 +248,21 @@ impl SqliteVenues {
 
     pub fn update(&self, id: &Uuid, input: VenueInput) -> Result<Venue, AppError> {
         self.0.write(|tx| {
-            let changed = tx
-                .execute(
-                    "UPDATE venues SET name = ?2, address = ?3, map_url = ?4, latitude = ?5,
-                         longitude = ?6, notes = ?7, pinned = ?8
-                     WHERE id = ?1 AND deleted = 0",
-                    params![
-                        Sql(*id),
-                        input.name,
-                        input.address,
-                        input.map_url,
-                        input.coordinates.map(|(lat, _)| lat),
-                        input.coordinates.map(|(_, lon)| lon),
-                        input.notes,
-                        input.pinned,
-                    ],
-                )
-                .map_err(sqlite)?;
-            match changed {
-                0 => Err(not_found(&format!("venue {id}"))),
+            match update_row(
+                tx,
+                "venues",
+                *id,
+                &[
+                    ("name", &input.name),
+                    ("address", &input.address),
+                    ("map_url", &input.map_url),
+                    ("latitude", &input.coordinates.map(|(lat, _)| lat)),
+                    ("longitude", &input.coordinates.map(|(_, lon)| lon)),
+                    ("notes", &input.notes),
+                    ("pinned", &input.pinned),
+                ],
+            )? {
+                false => Err(not_found(&format!("venue {id}"))),
                 _ => read_venue(tx, id),
             }
         })
@@ -274,18 +270,12 @@ impl SqliteVenues {
 
     /// Only the pin: the same on every device.
     pub fn set_pinned(&self, id: &Uuid, pinned: bool) -> Result<Venue, AppError> {
-        self.0.write(|tx| {
-            let changed = tx
-                .execute(
-                    "UPDATE venues SET pinned = ?2 WHERE id = ?1 AND deleted = 0",
-                    params![Sql(*id), pinned],
-                )
-                .map_err(sqlite)?;
-            match changed {
-                0 => Err(not_found(&format!("venue {id}"))),
+        self.0.write(
+            |tx| match update_row(tx, "venues", *id, &[("pinned", &pinned)])? {
+                false => Err(not_found(&format!("venue {id}"))),
                 _ => read_venue(tx, id),
-            }
-        })
+            },
+        )
     }
 
     /// Marks the gym removed (D7): the sessions and matches keep it.

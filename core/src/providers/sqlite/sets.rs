@@ -497,12 +497,14 @@ impl SetWriter for SqliteSetWriter {
         let id = match_uuid(&m.id)?;
         self.db.write(|tx| {
             tx.execute(
-                "UPDATE events SET deleted = 1 WHERE match_id = ?1 AND set_number = ?2",
+                "UPDATE events SET deleted = 1
+                 WHERE match_id = ?1 AND set_number = ?2 AND deleted = 0",
                 params![Sql(id), set_number],
             )
             .and_then(|_| {
                 tx.execute(
-                    "UPDATE sets SET deleted = 1 WHERE match_id = ?1 AND number = ?2",
+                    "UPDATE sets SET deleted = 1
+                     WHERE match_id = ?1 AND number = ?2 AND deleted = 0",
                     params![Sql(id), set_number],
                 )
             })

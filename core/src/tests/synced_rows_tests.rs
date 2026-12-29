@@ -47,6 +47,7 @@ pub(crate) fn allow_deletes(db: &Connection) {
 
 mod tests {
     use super::OF_THIS_DEVICE;
+    use crate::tests::PutTeam;
     use crate::{
         assets,
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -62,10 +63,11 @@ mod tests {
                 persons::SqlitePersons,
                 sqlite,
                 training::SqliteTraining,
+                venues::SqliteVenues,
                 video::SqliteVideoProfiles,
             },
             team_reader::TeamReader,
-            team_writer::{TeamInput, TeamWriter},
+            team_writer::{PlayerInput, TeamInput, TeamWriter},
             training_cycles::TrainingCycles,
             training_reader::TrainingReader,
             training_writer::TrainingWriter,
@@ -82,6 +84,7 @@ mod tests {
             AttendanceInput, AttendanceStatus, SessionInput, SessionStatus,
             cycles::{CycleInput, Level, Span},
             form::SessionForm,
+            venue::VenueInput,
         },
         video::{EventRef, StoredProfile, VideoFile, VideoProfile, VideoProfiles},
     };
@@ -393,6 +396,143 @@ mod tests {
         assert_eq!(count(&p.db, &of_b), 9);
     }
 
+    // a save writes only its own
+
+    /// Two copies of the team, as two forms open: each save is of its
+    /// player, or of the team alone.
+    #[tokio::test]
+    async fn a_save_from_an_old_copy_undoes_nothing() {
+        let p = Sqlite::new();
+        let a = team_of(&p, "A", players("a")).await;
+        let renamed = |i: usize, name: &str| {
+            PlayerInput::Existing(PlayerEntry {
+                name: name.into(),
+                ..a.players[i].clone()
+            })
+        };
+        let (mut one, mut two, mut three) = (a.clone(), a.clone(), a.clone());
+        let w = &p.team_writer;
+        w.save_player(renamed(0, "first"), &mut one).await.unwrap();
+        w.save_player(renamed(1, "second"), &mut two).await.unwrap();
+        let added = PlayerInput::New {
+            name: "added".into(),
+            role: RoleEnum::Setter,
+            number: 40,
+            details: Default::default(),
+        };
+        let added = w.save_player(added, &mut one).await.unwrap().id;
+        w.remove_player(a.players[2].id, &mut three).await.unwrap();
+        // the copy given back is the team as it is now
+        assert_eq!(three.find_player(added).map(|p| p.number), Some(40));
+        w.save(TeamInput::Existing(TeamEntry {
+            name: "B".into(),
+            ..a.clone()
+        }))
+        .await
+        .unwrap();
+        let read = p.team_reader.read_single(&a.id).await.unwrap();
+        let name = |id: Uuid| read.find_player(id).map(|p| p.name.as_str());
+        assert_eq!(read.name, "B");
+        assert_eq!(name(a.players[0].id), Some("first"));
+        assert_eq!(name(a.players[1].id), Some("second"));
+        assert_eq!(name(added), Some("added"));
+        assert_eq!(name(a.players[2].id), None);
+        // a team removed meanwhile isn't brought back
+        w.remove(&a.id).await.unwrap();
+        assert!(w.save(TeamInput::Existing(a.clone())).await.is_err());
+        assert!(w.save_player(renamed(0, "x"), &mut one).await.is_err());
+        assert!(!p.team_reader.exists(&a.id).await.unwrap());
+    }
+
+    /// Everything saved again as it is, with its values and without: no row
+    /// of any synced table is written.
+    #[tokio::test]
+    async fn what_is_the_same_is_not_written() {
+        let (p, a, m) = with_match().await;
+        set_one(&p, &a, &m, 2).await;
+        let training = SqliteTraining::new(p.db.clone());
+        let venues = SqliteVenues::new(p.db.clone());
+        let level = Level::Microcycle;
+        let session = training
+            .create_session(&a.id, session_at(23, 18))
+            .await
+            .unwrap();
+        let week = CycleInput {
+            parent_id: None,
+            title: String::new(),
+            start: NaiveDate::from_ymd_opt(2026, 11, 2).unwrap(),
+            span: Span::Weeks(1),
+            objectives: String::new(),
+            notes: String::new(),
+        };
+        let cycle = training
+            .create_cycle(&a.id, level, week.clone(), vec![])
+            .await
+            .unwrap();
+        let gym = VenueInput::named("Gym").unwrap();
+        let venue = venues.create(gym.clone()).unwrap();
+        let mut full = a.players[1].clone();
+        full.birth_date = NaiveDate::from_ymd_opt(2008, 3, 14);
+        full.height_cm = Some(180);
+        let mut copy = a.clone();
+        p.team_writer
+            .save_player(PlayerInput::Existing(full), &mut copy)
+            .await
+            .unwrap();
+        let all: Vec<&PlayerEntry> = a.players.iter().take(8).collect();
+        let tables = p.db.read(|tx| Ok(super::synced(tx))).unwrap();
+        watch(
+            &p.db,
+            &tables.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let team = p.team_reader.read_single(&a.id).await.unwrap();
+        p.team_writer
+            .save(TeamInput::Existing(team.clone()))
+            .await
+            .unwrap();
+        p.team_writer
+            .add_players(&team.id, &team.players)
+            .await
+            .unwrap();
+        p.match_writer.update(&m, named(&all)).await.unwrap();
+        p.match_writer
+            .save_source(&m, m.source, m.video_clock)
+            .await
+            .unwrap();
+        training
+            .update_session(&session.id, session_at(23, 18))
+            .await
+            .unwrap();
+        training
+            .set_session_status(&session.id, SessionStatus::Planned)
+            .await
+            .unwrap();
+        training
+            .update_cycle(level, &cycle.id, week, false)
+            .await
+            .unwrap();
+        venues.update(&venue.id, gym).unwrap();
+        venues.set_pinned(&venue.id, venue.pinned).unwrap();
+        assert_eq!(written(&p.db), Vec::<String>::new());
+        // from a value to none, and back: written
+        let mut bare = team.players[1].clone();
+        bare.height_cm = None;
+        for player in [bare, team.players[1].clone()] {
+            p.team_writer
+                .save_player(PlayerInput::Existing(player), &mut copy)
+                .await
+                .unwrap();
+            assert_eq!(written(&p.db), ["UPDATE persons"]);
+        }
+        // two players swap their numbers: the match itself is the same
+        let swapped = MatchInput {
+            numbers: vec![numbered(&a.players[0], 2), numbered(&a.players[1], 1)],
+            ..named(&all)
+        };
+        p.match_writer.update(&m, swapped).await.unwrap();
+        assert_eq!(written(&p.db), ["UPDATE match_roster"; 2]);
+    }
+
     // the lineups
 
     #[tokio::test]
@@ -475,6 +615,40 @@ mod tests {
             );
             assert_eq!(profile_of(&p, &a, &m).await.files, moved.files);
         }
+        // moved by the user: the row of that file, whichever it passes
+        sql(
+            &p.db,
+            "CREATE TEMP TABLE moved (id TEXT);
+             CREATE TEMP TRIGGER the_moved AFTER UPDATE ON main.match_video_files
+             BEGIN INSERT INTO moved VALUES (NEW.id); END;",
+        );
+        for (from, earlier) in [(0, false), (1, true), (1, false), (2, true), (3, true)] {
+            let before = profile_of(&p, &a, &m).await.files;
+            let id = before[from].id.unwrap();
+            videos.move_file(&a.id, &m.id, &id, earlier).await.unwrap();
+            assert_eq!(
+                some_text(&p.db, "SELECT group_concat(id) FROM temp.moved"),
+                Some(id.to_string())
+            );
+            sql(&p.db, "DELETE FROM temp.moved");
+            let mut expected = before;
+            expected.swap(from, if earlier { from - 1 } else { from + 1 });
+            assert_eq!(profile_of(&p, &a, &m).await.files, expected);
+        }
+        // at the end already: nothing
+        written(&p.db);
+        let files = profile_of(&p, &a, &m).await.files;
+        for (i, earlier) in [(0, true), (3, false)] {
+            let id = files[i].id.unwrap();
+            videos.move_file(&a.id, &m.id, &id, earlier).await.unwrap();
+        }
+        assert_eq!(written(&p.db), Vec::<String>::new());
+        assert!(
+            videos
+                .move_file(&a.id, &m.id, &new_id(), true)
+                .await
+                .is_err()
+        );
         // one correction, one file less
         let now = profile_of(&p, &a, &m).await;
         videos
@@ -844,10 +1018,7 @@ mod tests {
         p.team_writer.remove_player(one.id, &mut a).await.unwrap();
         a.players.retain(|pl| pl.id != one.id);
         a.players.push(one.clone());
-        p.team_writer
-            .save(TeamInput::Existing(a.clone()))
-            .await
-            .unwrap();
+        p.team_writer.put(a.clone()).await.unwrap();
         assert_eq!(dates(), first);
         // an archive keeps them, and never makes one up
         let archive = export(&p.db, Subject::Team(a.id), clock::now()).unwrap();
@@ -859,10 +1030,7 @@ mod tests {
             &p.db,
             "UPDATE persons SET created_at = NULL; UPDATE team_members SET created_at = NULL",
         );
-        p.team_writer
-            .save(TeamInput::Existing(a.clone()))
-            .await
-            .unwrap();
+        p.team_writer.put(a.clone()).await.unwrap();
         assert_eq!(dates(), (None, None));
         let archive = export(&p.db, Subject::Team(a.id), clock::now()).unwrap();
         let there = Sqlite::new();

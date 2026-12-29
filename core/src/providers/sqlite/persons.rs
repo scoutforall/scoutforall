@@ -145,7 +145,7 @@ impl SqlitePersons {
             // their photo goes with them
             crate::assets::set_person_photo(tx, self.0.ids(), &person_id.to_string(), None)?;
             tx.execute(
-                "UPDATE team_members SET deleted = 1 WHERE person_id = ?1",
+                "UPDATE team_members SET deleted = 1 WHERE person_id = ?1 AND deleted = 0",
                 [id],
             )
             // what the lists show doesn't come from the persons, but the

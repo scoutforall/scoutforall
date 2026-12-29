@@ -46,11 +46,12 @@ pub mod whole_archive;
 
 use crate::{
     clock::UtcNow,
+    domain::sql::Sql,
     errors::{AppError, IOError},
     ids::NewId,
 };
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, ToSql, Transaction, TransactionBehavior};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -124,6 +125,44 @@ impl Database {
         tx.commit().map_err(sqlite)?;
         Ok(value)
     }
+}
+
+/// Writes `values` in the row `id`, not removed, of the table; nothing when
+/// it has them already, NULLs included. Whether the row is there.
+pub(crate) fn update_row(
+    tx: &Transaction,
+    table: &str,
+    id: Uuid,
+    values: &[(&str, &dyn ToSql)],
+) -> Result<bool, AppError> {
+    let names: Vec<&str> = values.iter().map(|(name, _)| *name).collect();
+    let marks: Vec<String> = (2..values.len() + 2).map(|i| format!("?{i}")).collect();
+    let set: Vec<String> = names
+        .iter()
+        .zip(&marks)
+        .map(|(name, mark)| format!("{name} = {mark}"))
+        .collect();
+    let id = Sql(id);
+    let params: Vec<&dyn ToSql> = std::iter::once(&id as &dyn ToSql)
+        .chain(values.iter().map(|(_, value)| *value))
+        .collect();
+    tx.execute(
+        &format!(
+            "UPDATE {table} SET {} WHERE id = ?1 AND deleted = 0 AND ({}) IS NOT ({})",
+            set.join(", "),
+            names.join(", "),
+            marks.join(", ")
+        ),
+        params.as_slice(),
+    )
+    .and_then(|_| {
+        tx.query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1 AND deleted = 0)"),
+            [id],
+            |row| row.get(0),
+        )
+    })
+    .map_err(sqlite)
 }
 
 pub(crate) fn sqlite(e: rusqlite::Error) -> AppError {

@@ -950,10 +950,21 @@ impl VideoReview {
         };
         let mut files = profile.files.clone();
         files.swap(i, j);
+        let moved = profile.files.get(i).and_then(|f| f.id);
+        let profile = VideoProfile { files, ..profile };
+        // the file the user moved, not the one it passed
+        match moved {
+            Some(id) => {
+                self.core
+                    .move_video_file(&st.team_id, &st.the_match, &id, earlier)?;
+                st.profile = Some(profile);
+            }
+            None => self.save(&mut st, profile)?,
+        }
         if i < st.durations.len() && j < st.durations.len() {
             st.durations.swap(i, j);
         }
-        self.save(&mut st, VideoProfile { files, ..profile })
+        self.reload(&mut st)
     }
 
     pub fn remove_file(&self, index: u32) -> Result<(), MobileError> {

@@ -24,6 +24,7 @@ use crate::{
             summary::{cached, competition_of, forget, opponent_of, refresh, save},
             teams::read_team,
             training::check_match,
+            update_row,
             venues::find_or_create,
         },
     },
@@ -771,27 +772,24 @@ fn update_match(
     }
     let competition_id = saved_competition(tx, &team, competition.as_ref(), new_id)?;
     let (team_b, team_b_name) = team_b.columns();
-    tx.execute(
-        "UPDATE matches SET team_b = ?2, team_b_name = ?3, start = ?4, home = ?5,
-                 max_substitutions = ?6, notes = ?7, friendly = ?8, competition_id = ?9,
-                 stage = ?10, round = ?11, venue_id = ?12
-             WHERE id = ?1",
-        params![
-            Sql(id),
-            team_b.map(Sql),
-            team_b_name,
-            Sql(date),
-            home,
-            max_substitutions,
-            notes,
-            friendly,
-            competition_id.map(Sql),
-            stage,
-            round,
-            venue_id.map(Sql)
+    update_row(
+        tx,
+        "matches",
+        id,
+        &[
+            ("team_b", &team_b.map(Sql)),
+            ("team_b_name", &team_b_name),
+            ("start", &Sql(date)),
+            ("home", &home),
+            ("max_substitutions", &max_substitutions),
+            ("notes", &notes),
+            ("friendly", &friendly),
+            ("competition_id", &competition_id.map(Sql)),
+            ("stage", &stage),
+            ("round", &round),
+            ("venue_id", &venue_id.map(Sql)),
         ],
-    )
-    .map_err(sqlite)?;
+    )?;
     let team_a = rows.row.team_a;
     let entries = roster
         .iter()
@@ -970,15 +968,16 @@ impl MatchWriter for SqliteMatchWriter {
         video_clock: bool,
     ) -> Result<MatchEntry, AppError> {
         let id = match_uuid(&m.id)?;
-        let changed = self.0.write(|tx| {
-            tx.execute(
-                "UPDATE matches SET source = ?2, video_clock = ?3 WHERE id = ?1 AND deleted = 0",
-                params![Sql(id), source, video_clock],
+        let found = self.0.write(|tx| {
+            update_row(
+                tx,
+                "matches",
+                id,
+                &[("source", &source), ("video_clock", &video_clock)],
             )
-            .map_err(sqlite)
         })?;
-        match changed {
-            0 => Err(not_found(&format!("match {}", m.id))),
+        match found {
+            false => Err(not_found(&format!("match {}", m.id))),
             _ => Ok(MatchEntry {
                 source,
                 video_clock,
@@ -990,14 +989,11 @@ impl MatchWriter for SqliteMatchWriter {
     async fn save_scouting(&self, m: &MatchEntry, scouting: ScoutingMode) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
         self.0.write(|tx| {
-            let changed = tx
-                .execute(
-                    "UPDATE matches SET scouting = ?2 WHERE id = ?1 AND deleted = 0",
-                    params![Sql(id), scouting],
-                )
-                .map_err(sqlite)?;
-            match (changed, scouting) {
-                (0, _) => Err(not_found(&format!("match {}", m.id))),
+            match (
+                update_row(tx, "matches", id, &[("scouting", &scouting)])?,
+                scouting,
+            ) {
+                (false, _) => Err(not_found(&format!("match {}", m.id))),
                 (_, ScoutingMode::A) => nothing_of_b(tx, id).and_then(|()| refresh(tx, id)),
                 (_, ScoutingMode::Both) => Ok(()),
             }
@@ -1013,14 +1009,8 @@ impl MatchWriter for SqliteMatchWriter {
         let id = match_uuid(&m.id)?;
         self.0.write(|tx| {
             let venue = find_or_create(tx, name, city, self.0.ids())?;
-            match tx
-                .execute(
-                    "UPDATE matches SET venue_id = ?2 WHERE id = ?1 AND deleted = 0",
-                    params![Sql(id), Sql(venue.id)],
-                )
-                .map_err(sqlite)?
-            {
-                0 => Err(not_found(&format!("match {}", m.id))),
+            match update_row(tx, "matches", id, &[("venue_id", &Sql(venue.id))])? {
+                false => Err(not_found(&format!("match {}", m.id))),
                 _ => Ok(()),
             }
         })

@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::PutTeam;
     use crate::tests::ids::{new_id, sequence};
     use crate::{
         analytics::queue::UploadQueue,
@@ -732,10 +733,7 @@ mod tests {
             .await
             .unwrap();
         assert!(team.players[0].notes.is_empty());
-        p.team_writer
-            .save(TeamInput::Existing(team.clone()))
-            .await
-            .unwrap();
+        p.team_writer.put(team.clone()).await.unwrap();
         assert_eq!(
             count(
                 &db,
@@ -804,8 +802,9 @@ mod tests {
             )
             .await
             .unwrap();
-        for i in [0, 6] {
-            let mut player = team.players[i].clone();
+        let (first, last) = (team.players[0].id, team.players[6].id);
+        for id in [first, last] {
+            let mut player = team.find_player(id).unwrap().clone();
             player.number += 20;
             p.team_writer
                 .save_player(PlayerInput::Existing(player), &mut team)
@@ -827,10 +826,9 @@ mod tests {
             )
             .await
             .unwrap();
-        let (first, last) = (team.players[0].id, team.players[6].id);
         let read = p.match_reader.read_single(&team, &m.id).await.unwrap();
-        let number = |i: usize| read.team.find_player(team.players[i].id).unwrap().number;
-        assert_eq!((number(0), number(6)), (1, 27));
+        let number = |id: Uuid| read.team.find_player(id).unwrap().number;
+        assert_eq!((number(first), number(last)), (1, 27));
         // the team itself has the new numbers
         let team = p.team_reader.read_single(&team.id).await.unwrap();
         let number = |id: Uuid| team.find_player(id).unwrap().number;

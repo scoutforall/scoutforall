@@ -395,6 +395,16 @@ pub trait VideoProfiles: Send + Sync {
     /// other files.
     async fn identify(&self, paths: &[String], content: &Content) -> Result<usize, AppError>;
 
+    /// Moves the file one place earlier or later: only it changes place, so
+    /// what's synced is the file the user moved.
+    async fn move_file(
+        &self,
+        team_id: &Uuid,
+        match_id: &str,
+        file_id: &Uuid,
+        earlier: bool,
+    ) -> Result<(), AppError>;
+
     /// Saves the profile of the match of team A `team_id`.
     async fn write(
         &self,

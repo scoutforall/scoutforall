@@ -2,13 +2,13 @@ use crate::{
     domain::{Team, sql::Sql},
     errors::{AppError, IOError},
     logging::logger::log_error,
-    player_form::removed,
     providers::{
         sqlite::{
             Database, not_found,
-            rows::{team_ids, team_row, team_rows, tells_of, write_team},
+            rows::{team_ids, team_row, team_rows, write_player, write_team},
             sqlite,
             summary::{forget_team, refresh},
+            update_row,
         },
         team_reader::TeamReader,
         team_writer::{PlayerInput, TeamInput, TeamWriter},
@@ -93,7 +93,7 @@ impl SqliteTeamWriter {
 #[async_trait]
 impl TeamWriter for SqliteTeamWriter {
     async fn save(&self, input: TeamInput) -> Result<TeamEntry, AppError> {
-        let team = match input {
+        match input {
             TeamInput::New {
                 id,
                 name,
@@ -102,19 +102,51 @@ impl TeamWriter for SqliteTeamWriter {
                 country,
                 year,
                 players,
-            } => TeamEntry {
-                id: id.unwrap_or_else(|| self.0.new_id()),
-                name,
-                classification,
-                gender,
-                country,
-                year,
-                players,
-            },
-            TeamInput::Existing(team) => team,
-        };
-        self.0.write(|tx| write_team(tx, &team, self.0.now()))?;
-        Ok(team)
+            } => {
+                let team = TeamEntry {
+                    id: id.unwrap_or_else(|| self.0.new_id()),
+                    name,
+                    classification,
+                    gender,
+                    country,
+                    year,
+                    players,
+                };
+                self.0.write(|tx| write_team(tx, &team, self.0.now()))?;
+                Ok(team)
+            }
+            TeamInput::Existing(team) => self.0.write(|tx| {
+                match update_row(
+                    tx,
+                    "teams",
+                    team.id,
+                    &[
+                        ("name", &team.name),
+                        ("year", &team.year),
+                        ("classification", &team.classification),
+                        ("gender", &team.gender),
+                        ("country", &team.country),
+                    ],
+                )? {
+                    true => forget_team(tx, team.id).and_then(|()| read_team(tx, &team.id)),
+                    false => Err(not_found(&format!("team {}", team.id))),
+                }
+            }),
+        }
+    }
+
+    async fn add_players(
+        &self,
+        team_id: &Uuid,
+        players: &[PlayerEntry],
+    ) -> Result<TeamEntry, AppError> {
+        self.0.write(|tx| {
+            read_team(tx, team_id)?;
+            players
+                .iter()
+                .try_for_each(|player| write_player(tx, *team_id, player, self.0.now()))?;
+            read_team(tx, team_id)
+        })
     }
 
     async fn save_player(
@@ -136,37 +168,26 @@ impl TeamWriter for SqliteTeamWriter {
             }),
             PlayerInput::Existing(existing) => existing,
         };
-        let mut saved = team.clone();
-        match saved.players.iter_mut().find(|p| p.id == player.id) {
-            Some(existing) => *existing = player.clone(),
-            None => saved.players.push(player.clone()),
-        }
-        self.0.write(|tx| write_team(tx, &saved, self.0.now()))?;
-        *team = saved;
+        *team = self
+            .add_players(&team.id, std::slice::from_ref(&player))
+            .await?;
         Ok(player)
     }
 
     /// The membership is removed, never the person: a player a match tells
     /// of stays in the team, removed, the others are no longer read.
     async fn remove_player(&self, player_id: Uuid, team: &mut TeamEntry) -> Result<(), AppError> {
-        let saved = self.0.write(|tx| {
-            let told = tells_of(tx, team.id, player_id)?;
-            let saved = TeamEntry {
-                players: team
-                    .players
-                    .iter()
-                    .filter_map(|p| match (p.id == player_id, told) {
-                        (false, _) => Some(p.clone()),
-                        (true, true) => Some(removed(p)),
-                        (true, false) => None,
-                    })
-                    .collect(),
-                ..team.clone()
-            };
-            write_team(tx, &saved, self.0.now())?;
-            Ok(saved)
+        *team = self.0.write(|tx| {
+            read_team(tx, &team.id)?;
+            tx.execute(
+                "UPDATE team_members SET deleted = 1
+                 WHERE team_id = ?1 AND person_id = ?2 AND deleted = 0",
+                [Sql(team.id), Sql(player_id)],
+            )
+            .map_err(sqlite)?;
+            forget_team(tx, team.id)?;
+            read_team(tx, &team.id)
         })?;
-        *team = saved;
         Ok(())
     }
 
@@ -213,7 +234,7 @@ impl TeamWriter for SqliteTeamWriter {
             .iter()
             .try_for_each(|table| {
                 tx.execute(
-                    &format!("UPDATE {table} SET deleted = 1 WHERE team_id = ?1"),
+                    &format!("UPDATE {table} SET deleted = 1 WHERE team_id = ?1 AND deleted = 0"),
                     [Sql(*team_id)],
                 )
                 .map(|_| ())

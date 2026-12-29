@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod tests {
     use crate::shapes::r#match::MatchSummary;
+    use crate::tests::PutTeam;
     use crate::tests::ids::{new_id, sequence};
     use crate::tests::video_sql::without_ids;
     use crate::{
@@ -1040,10 +1041,7 @@ mod tests {
         let m = scouted(&p, &a).await;
         let gone = a.players[1].id;
         p.persons.remove(&gone).unwrap();
-        p.team_writer
-            .save(TeamInput::Existing(a.clone()))
-            .await
-            .unwrap();
+        p.team_writer.put(a.clone()).await.unwrap();
         assert_eq!(person_row(&p.db, gone), r#"""|None|None|""|1"#);
         assert_eq!(
             count(

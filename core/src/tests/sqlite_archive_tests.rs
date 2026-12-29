@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::tests::PutTeam;
     use crate::tests::ids::{new_id, sequence};
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -917,10 +918,7 @@ pub(crate) mod tests {
                 player.name = name;
                 player.number = 50 + u8::try_from(team.players.len()).unwrap();
                 team.players.push(player);
-                SqliteTeamWriter::new(db)
-                    .save(TeamInput::Existing(team.clone()))
-                    .await
-                    .unwrap()
+                SqliteTeamWriter::new(db).put(team.clone()).await.unwrap()
             }
         };
         add(&s.db, "new there 1").await;

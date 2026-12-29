@@ -4,7 +4,7 @@
 use crate::{
     domain::{Competition, sql::Sql},
     errors::AppError,
-    providers::sqlite::{Database, not_found, sqlite},
+    providers::sqlite::{Database, not_found, sqlite, update_row},
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
@@ -115,25 +115,20 @@ impl SqliteCompetitions {
     /// not written.
     pub fn update(&self, c: &Competition) -> Result<(), AppError> {
         self.0.write(|tx| {
-            let changed = tx
-                .execute(
-                    "UPDATE competitions
-                     SET name = ?2, format = ?3, season = ?4, gender = ?5, country = ?6,
-                         friendly = ?7
-                     WHERE id = ?1 AND deleted = 0",
-                    params![
-                        Sql(c.id),
-                        c.name,
-                        c.format,
-                        c.season,
-                        c.gender,
-                        c.country,
-                        c.friendly
-                    ],
-                )
-                .map_err(sqlite)?;
-            match changed {
-                0 => Err(not_found(&format!("competition {}", c.id))),
+            match update_row(
+                tx,
+                "competitions",
+                c.id,
+                &[
+                    ("name", &c.name),
+                    ("format", &c.format),
+                    ("season", &c.season),
+                    ("gender", &c.gender),
+                    ("country", &c.country),
+                    ("friendly", &c.friendly),
+                ],
+            )? {
+                false => Err(not_found(&format!("competition {}", c.id))),
                 _ => Ok(()),
             }
         })

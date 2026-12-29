@@ -5,6 +5,7 @@
 //! the stream projected on its side.
 #[cfg(test)]
 mod tests {
+    use crate::tests::PutTeam;
     use crate::tests::ids::new_id;
     use crate::{
         analysis::match_stats,
@@ -1716,7 +1717,7 @@ mod tests {
             role: Some(RoleEnum::OutsideHitter),
             ..PlayerEntry::new(new_id())
         });
-        let b = p.team_writer.save(TeamInput::Existing(b)).await.unwrap();
+        let b = p.team_writer.put(b).await.unwrap();
         let bench = b.players[7].id;
         let all = numbers(&b, &[]);
         let without_bench = numbers(&b, &[7]);
@@ -1812,7 +1813,7 @@ mod tests {
             role: Some(RoleEnum::OutsideHitter),
             ..PlayerEntry::new(new_id())
         });
-        let b = p.team_writer.save(TeamInput::Existing(b)).await.unwrap();
+        let b = p.team_writer.put(b).await.unwrap();
         p.match_writer
             .save_roster_of_b(&m, &numbers(&b, &[]))
             .await

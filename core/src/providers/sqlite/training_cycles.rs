@@ -15,6 +15,7 @@ use crate::{
                 SqliteTraining, copy_activities, insert_session, match_slots, read_session,
                 session_slots,
             },
+            update_row,
         },
         training_cycles::TrainingCycles,
     },
@@ -280,7 +281,7 @@ fn remove_tree(tx: &Transaction, level: Level, id: &Uuid) -> Result<(), AppError
             .try_for_each(|c| remove_tree(tx, child, &c.id)),
         None => execute(
             tx,
-            "UPDATE training_sessions SET deleted = 1 WHERE microcycle_id = ?1",
+            "UPDATE training_sessions SET deleted = 1 WHERE microcycle_id = ?1 AND deleted = 0",
             [Sql(*id)],
         ),
     }?;
@@ -469,44 +470,41 @@ impl TrainingCycles for SqliteTraining {
                 _ => detach(tx, level, &outside),
             }?;
             match (level, input.span) {
-                (Level::Program, Span::Until(_)) => execute(
+                (Level::Program, Span::Until(_)) => update_row(
                     tx,
-                    "UPDATE training_programs SET title = ?2, start_date = ?3, end_date = ?4,
-                         notes = ?5 WHERE id = ?1",
-                    params![
-                        Sql(*id),
-                        input.title,
-                        Sql(window.start),
-                        Sql(window.last()),
-                        input.notes
+                    table(level),
+                    *id,
+                    &[
+                        ("title", &input.title),
+                        ("start_date", &Sql(window.start)),
+                        ("end_date", &Sql(window.last())),
+                        ("notes", &input.notes),
                     ],
                 ),
-                (Level::Mesocycle, Span::Weeks(weeks)) => execute(
+                (Level::Mesocycle, Span::Weeks(weeks)) => update_row(
                     tx,
-                    "UPDATE mesocycles SET program_id = ?2, title = ?3, start_date = ?4,
-                         weeks = ?5, objectives = ?6, notes = ?7 WHERE id = ?1",
-                    params![
-                        Sql(*id),
-                        parent_id.map(Sql),
-                        input.title,
-                        Sql(window.start),
-                        weeks,
-                        input.objectives,
-                        input.notes
+                    table(level),
+                    *id,
+                    &[
+                        ("program_id", &parent_id.map(Sql)),
+                        ("title", &input.title),
+                        ("start_date", &Sql(window.start)),
+                        ("weeks", &weeks),
+                        ("objectives", &input.objectives),
+                        ("notes", &input.notes),
                     ],
                 ),
-                (Level::Microcycle, Span::Weeks(weeks)) => execute(
+                (Level::Microcycle, Span::Weeks(weeks)) => update_row(
                     tx,
-                    "UPDATE microcycles SET mesocycle_id = ?2, title = ?3, start_date = ?4,
-                         weeks = ?5, objectives = ?6, notes = ?7 WHERE id = ?1",
-                    params![
-                        Sql(*id),
-                        parent_id.map(Sql),
-                        input.title,
-                        Sql(window.start),
-                        weeks,
-                        input.objectives,
-                        input.notes
+                    table(level),
+                    *id,
+                    &[
+                        ("mesocycle_id", &parent_id.map(Sql)),
+                        ("title", &input.title),
+                        ("start_date", &Sql(window.start)),
+                        ("weeks", &weeks),
+                        ("objectives", &input.objectives),
+                        ("notes", &input.notes),
                     ],
                 ),
                 _ => Err(TrainingError::InvalidWindow.into()),

@@ -3143,15 +3143,41 @@ PR;3;C;O;Rigore;;;;;";
                 ..crate::shapes::player::PlayerEntry::new(new_id())
             };
             ours.players.push(three.clone());
+            crate::tests::PutTeam::put(&p.team_writer, ours.clone())
+                .await
+                .expect("the team");
             let (team, b, plan) = planned_against(
                 &three_sets_won().text(),
                 Side::Home,
                 TeamChoice::Existing(&ours),
                 OpponentChoice::Name,
             );
+            // the team changes between the preview and the import: a player
+            // renamed, another added
+            use crate::providers::team_writer::{PlayerInput, TeamWriter};
+            let late = crate::shapes::player::PlayerEntry {
+                name: "Late".to_string(),
+                number: 77,
+                ..crate::shapes::player::PlayerEntry::new(new_id())
+            };
+            let renamed = crate::shapes::player::PlayerEntry {
+                name: "Renamed".to_string(),
+                ..three.clone()
+            };
+            for player in [renamed, late.clone()] {
+                p.team_writer
+                    .save_player(PlayerInput::Existing(player), &mut ours)
+                    .await
+                    .expect("the player");
+            }
             let saved = p.save_with(&team, &b, &plan).await.expect("saved");
             let read_team = p.team(&ours.id).await;
             assert_eq!(read_team.find_player(three.id).map(|p| p.number), Some(30));
+            assert_eq!(
+                read_team.find_player(three.id).map(|p| p.name.as_str()),
+                Some("Renamed")
+            );
+            assert!(read_team.find_player(late.id).is_some_and(|p| !p.deleted));
             assert_eq!(
                 p.sql(&format!(
                     "SELECT number FROM match_roster WHERE match_id = '{}' AND person_id = '{}'",

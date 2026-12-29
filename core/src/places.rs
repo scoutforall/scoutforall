@@ -36,6 +36,22 @@ pub fn places_after(before: Option<&str>, ids: &[Uuid]) -> Vec<String> {
     })
 }
 
+/// The new place of the element `id` of `listed` (in order), one earlier
+/// (`up`) or one later: the only one that changes. None at the end already.
+pub fn place_moved(listed: &[(Uuid, String)], id: &Uuid, up: bool) -> Option<String> {
+    let at = |i: Option<usize>| {
+        i.and_then(|i| listed.get(i))
+            .map(|(_, position)| position.as_str())
+    };
+    let here = listed.iter().position(|(other, _)| other == id)?;
+    match up {
+        true => {
+            at(here.checked_sub(1)).map(|after| place(at(here.checked_sub(2)), Some(after), id))
+        }
+        false => at(Some(here + 1)).map(|before| place(Some(before), at(Some(here + 2)), id)),
+    }
+}
+
 fn digit(c: u8) -> usize {
     char::from(c)
         .to_digit(16)

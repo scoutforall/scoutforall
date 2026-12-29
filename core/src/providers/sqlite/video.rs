@@ -24,7 +24,7 @@ use crate::{
     },
     errors::{AppError, IOError},
     ids::NewId,
-    places::place,
+    places::{place, place_moved},
     providers::sqlite::{Database, matches::match_uuid, not_found, rows::set_rows, sqlite},
     video::{PendingIdentity, Repoint, StoredProfile, VideoProfile, VideoProfiles, VideoUse},
     video_copy::Content,
@@ -90,7 +90,8 @@ impl VideoProfiles for SqliteVideoProfiles {
                     tx.execute(
                         "UPDATE match_video_files SET name = coalesce(name, ?2),
                          size = coalesce(size, ?3)
-                         WHERE id IN (SELECT file_id FROM match_video_paths WHERE path = ?1)",
+                         WHERE id IN (SELECT file_id FROM match_video_paths WHERE path = ?1)
+                           AND (coalesce(name, ?2), coalesce(size, ?3)) IS NOT (name, size)",
                         params![path, one.name, one.size.and_then(|s| i64::try_from(s).ok())],
                     )
                     .and_then(|_| {
@@ -141,6 +142,33 @@ impl VideoProfiles for SqliteVideoProfiles {
         self.0.write(|tx| {
             paths.iter().try_fold(0, |written, path| {
                 fill_identity(tx, path, content).map(|n| written + n)
+            })
+        })
+    }
+
+    async fn move_file(
+        &self,
+        team_id: &Uuid,
+        match_id: &str,
+        file_id: &Uuid,
+        earlier: bool,
+    ) -> Result<(), AppError> {
+        self.0.write(|tx| {
+            let id = match_of(tx, team_id, match_id)?;
+            let listed: Vec<(Uuid, String)> = saved_files(tx, id)?
+                .into_iter()
+                .map(|f| (f.id, f.position))
+                .collect();
+            if !listed.iter().any(|(id, _)| id == file_id) {
+                return Err(not_found(&format!("file {file_id} of match {match_id}")));
+            }
+            place_moved(&listed, file_id, earlier).map_or(Ok(()), |position| {
+                tx.execute(
+                    "UPDATE match_video_files SET position = ?2 WHERE id = ?1",
+                    params![Sql(*file_id), position],
+                )
+                .map(|_| ())
+                .map_err(sqlite)
             })
         })
     }

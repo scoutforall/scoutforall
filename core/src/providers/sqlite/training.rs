@@ -6,9 +6,9 @@ use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
     errors::{AppError, IOError, TrainingError},
-    places::{place, places_after},
+    places::{place, place_moved, places_after},
     providers::{
-        sqlite::{Database, not_found, sqlite, training_cycles::check_microcycle},
+        sqlite::{Database, not_found, sqlite, training_cycles::check_microcycle, update_row},
         training_reader::TrainingReader,
         training_writer::TrainingWriter,
     },
@@ -139,12 +139,7 @@ fn write_status(
     session_id: &Uuid,
     status: SessionStatus,
 ) -> Result<(), AppError> {
-    tx.execute(
-        "UPDATE training_sessions SET status = ?2 WHERE id = ?1 AND deleted = 0",
-        params![Sql(*session_id), status],
-    )
-    .map(|_| ())
-    .map_err(sqlite)
+    update_row(tx, "training_sessions", *session_id, &[("status", &status)]).map(|_| ())
 }
 
 pub(crate) fn read_session(tx: &Transaction, id: &Uuid) -> Result<TrainingSession, AppError> {
@@ -421,30 +416,25 @@ fn write_session(
     session_id: &Uuid,
     input: &SessionInput,
 ) -> Result<TrainingSession, AppError> {
-    let changed = tx
-        .execute(
-            "UPDATE training_sessions SET microcycle_id = ?2, start_local = ?3,
-                 duration_min = ?4, actual_duration_min = ?5, venue_id = ?6, title = ?7,
-                 objectives = ?8, notes = ?9, final_remarks = ?10, status = ?11
-             WHERE id = ?1 AND deleted = 0",
-            params![
-                Sql(*session_id),
-                input.microcycle_id.map(Sql),
-                Sql(input.start),
-                input.duration_min,
-                input.actual_duration_min,
-                input.venue_id.map(Sql),
-                input.title,
-                input.objectives,
-                input.notes,
-                input.final_remarks,
-                input.status,
-            ],
-        )
-        .map_err(sqlite)?;
-    match changed {
-        0 => Err(not_found(&format!("session {session_id}"))),
-        _ => read_session(tx, session_id),
+    match update_row(
+        tx,
+        "training_sessions",
+        *session_id,
+        &[
+            ("microcycle_id", &input.microcycle_id.map(Sql)),
+            ("start_local", &Sql(input.start)),
+            ("duration_min", &input.duration_min),
+            ("actual_duration_min", &input.actual_duration_min),
+            ("venue_id", &input.venue_id.map(Sql)),
+            ("title", &input.title),
+            ("objectives", &input.objectives),
+            ("notes", &input.notes),
+            ("final_remarks", &input.final_remarks),
+            ("status", &input.status),
+        ],
+    )? {
+        false => Err(not_found(&format!("session {session_id}"))),
+        true => read_session(tx, session_id),
     }
 }
 
@@ -755,12 +745,16 @@ impl TrainingWriter for SqliteTraining {
                         .iter()
                         .zip(moved)
                         .map(|(session, (start, minutes, venue))| {
-                            tx.execute(
-                                "UPDATE training_sessions SET start_local = ?2,
-                                     duration_min = ?3, venue_id = ?4 WHERE id = ?1",
-                                params![Sql(session.id), Sql(start), minutes, venue.map(Sql)],
-                            )
-                            .map_err(sqlite)?;
+                            update_row(
+                                tx,
+                                "training_sessions",
+                                session.id,
+                                &[
+                                    ("start_local", &Sql(start)),
+                                    ("duration_min", &minutes),
+                                    ("venue_id", &venue.map(Sql)),
+                                ],
+                            )?;
                             read_session(tx, &session.id)
                         })
                         .collect::<Result<Vec<_>, _>>()?;
@@ -956,21 +950,19 @@ impl TrainingWriter for SqliteTraining {
     ) -> Result<Activity, AppError> {
         self.0.write(|tx| {
             read_activity(tx, activity_id)?;
-            tx.execute(
-                "UPDATE training_activities SET name = ?2, description = ?3, planned_min = ?4,
-                     actual_min = ?5, notes = ?6, status = ?7
-                 WHERE id = ?1 AND deleted = 0",
-                params![
-                    Sql(*activity_id),
-                    input.name,
-                    input.description,
-                    input.planned_min,
-                    input.actual_min,
-                    input.notes,
-                    input.status,
+            update_row(
+                tx,
+                "training_activities",
+                *activity_id,
+                &[
+                    ("name", &input.name),
+                    ("description", &input.description),
+                    ("planned_min", &input.planned_min),
+                    ("actual_min", &input.actual_min),
+                    ("notes", &input.notes),
+                    ("status", &input.status),
                 ],
-            )
-            .map_err(sqlite)?;
+            )?;
             read_activity(tx, activity_id)
         })
     }
@@ -1003,30 +995,14 @@ impl TrainingWriter for SqliteTraining {
                         .collect::<Result<_, _>>()
                 })
                 .map_err(sqlite)?;
-            let at = |i: Option<usize>| {
-                i.and_then(|i| listed.get(i))
-                    .map(|(_, position)| position.as_str())
-            };
-            let here = listed.iter().position(|(id, _)| id.0 == activity.id);
-            // the two it goes between: only its own place changes
-            let (before, after) = match to {
-                Move::Up => (
-                    at(here.and_then(|i| i.checked_sub(2))),
-                    at(here.and_then(|i| i.checked_sub(1))),
-                ),
-                Move::Down => (at(here.map(|i| i + 1)), at(here.map(|i| i + 2))),
-            };
-            // at the end already: no neighbour on that side
-            let neighbour = match to {
-                Move::Up => after,
-                Move::Down => before,
-            };
-            match neighbour {
+            let listed: Vec<(Uuid, String)> =
+                listed.into_iter().map(|(id, at)| (id.0, at)).collect();
+            match place_moved(&listed, &activity.id, to == Move::Up) {
                 None => Ok(()),
-                Some(_) => tx
+                Some(position) => tx
                     .execute(
                         "UPDATE training_activities SET position = ?2 WHERE id = ?1",
-                        params![Sql(activity.id), place(before, after, &activity.id)],
+                        params![Sql(activity.id), position],
                     )
                     .map(|_| ())
                     .map_err(sqlite),
