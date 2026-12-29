@@ -1724,9 +1724,11 @@ impl StatsScreen {
                         .height(Length::Fill)
                         .into()
                 }
-                None => {
-                    responsive(move |size| summary(live, s, c, summary_fits(live, size))).into()
-                }
+                None => responsive(move |size| {
+                    let wide = size.width >= SUMMARY_WIDE;
+                    summary(live, s, c, wide, summary_fits(live, size))
+                })
+                .into(),
             },
             (Page::Trend, Some(live), _) => match &self.analysis {
                 Some(a) if self.is_team() => self.matches_page(a, s, c),
@@ -2990,8 +2992,8 @@ const SUMMARY_TALL: f32 = 540.0;
 /// The same with the unpredictability under the errors.
 const SUMMARY_TALL_UNPREDICTABLE: f32 = 745.0;
 
-/// How wide the summary must be for its texts to stay on their lines: in
-/// less they wrap, taller than any room told above.
+/// How wide the summary must be for its three columns: in less their texts
+/// would wrap and run into each other, two columns take their place.
 const SUMMARY_WIDE: f32 = 800.0;
 
 /// Whether the columns have room to fill the height with nothing cut.
@@ -3097,6 +3099,7 @@ fn summary<'a>(
     live: &'a LiveStats,
     s: &'static Strings,
     c: Colors,
+    wide: bool,
     tall: bool,
 ) -> Element<'a, Message> {
     let graded = |v: Option<f64>, g: Option<f64>| {
@@ -3467,6 +3470,23 @@ fn summary<'a>(
         .height(height(tall)),
         c,
     );
+    if !wide {
+        // the rotations are of the team
+        let left = column![first, fourth];
+        let right = Column::new()
+            .push(live.team_figures.then_some(second))
+            .push(third)
+            .push(unpredictability(live, s, c));
+        return scrollable(
+            row![
+                left.spacing(14).width(Length::FillPortion(1)),
+                right.spacing(14).width(Length::FillPortion(1)),
+            ]
+            .spacing(14),
+        )
+        .spacing(SCROLLBAR_GAP)
+        .into();
+    }
     let columns = row![
         container(first)
             .width(Length::FillPortion(1))
