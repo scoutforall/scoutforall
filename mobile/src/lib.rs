@@ -4209,7 +4209,10 @@ impl Scout4All {
                     .write(&self.read_team(team_id)?.id, &m.id, read, profile),
             )
             .map_err(|e| MobileError::Failed {
-                reason: e.to_string(),
+                reason: match e {
+                    AppError::Changed(_) => self.language.labels().video_changed.to_string(),
+                    e => e.to_string(),
+                },
             })
     }
 }
@@ -9998,9 +10001,13 @@ pub(crate) mod tests {
             let correction = app.correction(team.clone(), m.clone(), 1, 0).unwrap();
             ace(&ahead).unwrap();
             let saved = events();
-            assert!(ace(&old).is_err());
-            assert!(first.undo().is_err());
-            assert!(app.save_correction(correction).is_err());
+            let told = |e: Option<MobileError>| {
+                let why = "Questo set è cambiato nel frattempo: esci e riaprilo per continuare.";
+                assert_eq!(e.unwrap().to_string(), why);
+            };
+            told(ace(&old).err());
+            told(first.undo().err());
+            told(app.save_correction(correction).err());
             assert_eq!(events(), saved);
             assert_eq!(
                 app.match_details(team.clone(), m.clone()).unwrap().sets,

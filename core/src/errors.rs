@@ -144,6 +144,7 @@ impl AppError {
         match self {
             AppError::IO(e) => e.message(labels),
             AppError::Training(e) => e.message(labels),
+            AppError::Match(MatchError::SetChanged(_)) => labels.set_changed.to_string(),
             other => other.to_string(),
         }
     }

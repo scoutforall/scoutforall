@@ -2171,7 +2171,10 @@ pub(crate) mod tests {
         let old = open();
         open().correct_here(2, 21_000).unwrap();
         let first = saved();
-        assert!(old.correct_here(2, 22_000).is_err());
+        assert_eq!(
+            old.correct_here(2, 22_000).unwrap_err().to_string(),
+            "The video has changed in the meantime: you now see the updated version, try again."
+        );
         assert_eq!(saved(), first);
         old.correct_here(2, 22_000).unwrap();
         assert_ne!(saved(), first);
