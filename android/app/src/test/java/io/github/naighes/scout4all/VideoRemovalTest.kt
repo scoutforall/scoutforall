@@ -170,10 +170,15 @@ class VideoRemovalTest {
         }
         app.contentResolver.takePersistableUriPermission(Uri.parse(document("read")), Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val told = listOf("free", "kept", "gone", "read").map {
-            RemovableVideo(document(it), document(it), "$it.mp4", true, false, null, emptyList())
+            RemovableVideo(null, document(it), document(it), "$it.mp4", true, false, null, null, emptyList())
         }
         val found = runBlocking { deletableVideos(app, told) }
         assertEquals(listOf("free.mp4" to 7uL), found.map { it.name to it.size })
+        // of another size than the one saved: another file, not asked about
+        assertEquals(emptyList<RemovableVideo>(), runBlocking { deletableVideos(app, told.map { it.copy(size = 9uL) }) })
+        // another one in its place since
+        assertEquals(listOf("free.mp4"), runBlocking { deleteVideos(app, found.map { it.copy(size = 9uL) }) })
+        assertEquals(emptyList<String>(), DeletableDocumentsTest.deleted)
         assertEquals(emptyList<String>(), runBlocking { deleteVideos(app, found) })
         assertEquals(listOf(document("free")), DeletableDocumentsTest.deleted)
     }
@@ -239,6 +244,17 @@ class VideoRemovalTest {
         rule.waitForText(string(R.string.video_not_deleted, "a.mp4"))
         assertEquals(0, files(team, match))
         assertTrue(file.exists())
+    }
+
+    /** Another video put at its path after the question: it stays. */
+    @Test
+    fun anotherFilePutInItsPlaceStays() {
+        val (file, team, match) = fileTakenOff()
+        file.writeText("another video, longer")
+        deleteAsked()
+        rule.waitForText(string(R.string.video_not_deleted, "a.mp4"))
+        assertEquals(0, files(team, match))
+        assertEquals("another video, longer", file.readText())
     }
 
     /** Linked to another path after the question: nothing goes. */

@@ -43,7 +43,7 @@ pub trait IdentityStop: Send + Sync {
 }
 
 /// `path` as seen now, if it is a file.
-fn seen(path: &Path) -> Option<FileSeen> {
+pub(crate) fn seen(path: &Path) -> Option<FileSeen> {
     let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
     Some(FileSeen {
         size: meta.len(),

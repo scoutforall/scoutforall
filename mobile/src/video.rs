@@ -981,32 +981,24 @@ impl VideoReview {
     }
 
     pub fn remove_file(&self, index: u32) -> Result<(), MobileError> {
-        let mut st = self.state();
-        let Some(profile) = st.profile.clone() else {
-            return Ok(());
-        };
-        let i = index as usize;
-        if i >= profile.files.len() {
-            return Ok(());
-        }
-        let mut files = profile.files.clone();
-        files.remove(i);
-        if i < st.durations.len() {
-            st.durations.remove(i);
-        }
-        self.save(&mut st, VideoProfile { files, ..profile })
+        self.remove_at(&mut self.state(), index as usize)
     }
 
     /// The file asked about (`removable_file`) taken off the match, as
-    /// confirmed: wherever it is in the order now, and an error when it's
-    /// not where it was said. Then `still_removable` tells whether it can
+    /// confirmed: that very one, wherever it is in the order now; an error
+    /// when it's not at the path that was said, or it was taken off and the
+    /// path added again. Then `still_removable` tells whether it can
     /// be deleted.
     pub fn remove_asked(&self, file: RemovableVideo) -> Result<(), MobileError> {
-        let at = self.saved_files().iter().position(|f| f.path == file.path);
+        let mut st = self.state();
+        let at = st
+            .current_profile()
+            .files
+            .iter()
+            .position(|f| f.path == file.path && f.id.map(|id| id.to_string()) == file.file_id);
         match at {
-            Some(i) => self.remove_file(count_of(i)),
+            Some(i) => self.remove_at(&mut st, i),
             None => {
-                let mut st = self.state();
                 let shown = st.current_profile();
                 self.show_now(&mut st, &shown)?;
                 Err(self.core.video_error(AppError::Changed(file.path)))
@@ -1231,6 +1223,21 @@ impl VideoReview {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn remove_at(&self, st: &mut Review, i: usize) -> Result<(), MobileError> {
+        let Some(profile) = st.profile.clone() else {
+            return Ok(());
+        };
+        if i >= profile.files.len() {
+            return Ok(());
+        }
+        let mut files = profile.files.clone();
+        files.remove(i);
+        if i < st.durations.len() {
+            st.durations.remove(i);
+        }
+        self.save(st, VideoProfile { files, ..profile })
+    }
+
     /// The events placed again, as the profile and the durations say.
     fn reload(&self, st: &mut Review) -> Result<(), MobileError> {
         st.all = self.core.video_events(
@@ -1269,21 +1276,17 @@ impl VideoReview {
         self.saved(st, &profile, saved)
     }
 
-    /// The video shown as it was saved, from `profile`; not saved, as it is
-    /// now, to choose again.
+    /// The match and its video shown as they are now: once saved, from
+    /// `profile`, as a touch may have been corrected elsewhere meanwhile;
+    /// not saved, to choose again.
     fn saved(
         &self,
         st: &mut Review,
         profile: &VideoProfile,
-        saved: Result<ReadVideo, MobileError>,
+        saved: Result<(), MobileError>,
     ) -> Result<(), MobileError> {
         match saved {
-            // the same events: the match is the one read
-            Ok(now) if now.events == st.events => {
-                self.show(st, profile, Some(now.profile));
-                self.reload(st)
-            }
-            Ok(_) => self.show_now(st, profile),
+            Ok(()) => self.show_now(st, profile),
             Err(e) => {
                 self.show_now(st, profile)?;
                 // the ones of `profile` don't count any more
@@ -2356,6 +2359,40 @@ pub(crate) mod tests {
             screen.uncorrect(last).unwrap();
             screen.remove_file(0).unwrap();
         }
+    }
+
+    /// A touch corrected elsewhere, still the same one, while its video is
+    /// open: shown as it is now after a change of the video.
+    #[test]
+    fn a_touch_corrected_elsewhere_is_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, team, m) = imported(&dir);
+        let screen = app
+            .clone()
+            .video_review(team.clone(), m.clone(), MatchSide::A, None)
+            .unwrap();
+        screen.add_files(vec![file("a.mp4")], 0, None).unwrap();
+        screen.set_durations(vec![9_000_000]).unwrap();
+        let serve = screen
+            .events()
+            .into_iter()
+            .position(|e| e.event.event.event == EventTypeEnum::S)
+            .unwrap();
+        let technique = || screen.events().remove(serve).event.event.technique;
+        let row = screen.events().remove(serve);
+        let correction = app
+            .correction(team, m, row.set_number, row.event.index)
+            .unwrap();
+        let techniques = correction.state().techniques;
+        let other = techniques.into_iter().find(|t| !t.chosen).unwrap();
+        correction.choose_technique(Some(other.value));
+        app.save_correction(correction).unwrap();
+        assert_ne!(technique(), Some(other.code.clone()));
+        screen.anchor_here(count_of(serve), 5_000).unwrap();
+        assert_eq!(technique(), Some(other.code));
+        assert_eq!(screen.events()[serve].offset_ms, Some(5_000));
+        // the player goes on with the same files
+        assert_eq!(screen.total_ms(), 9_000_000);
     }
 
     /// The last touch of the match undone, and the same one again.

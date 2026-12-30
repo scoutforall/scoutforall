@@ -9,15 +9,20 @@
 //! more) and deleted after, so that none goes if the removal fails.
 
 use crate::{
-    LocalArchiveVideos, MobileError, Scout4All, parse_id,
+    LocalArchiveVideos, MobileError, Scout4All,
+    identity::{FileSeen, seen},
+    parse_id,
     video::{VideoReview, VideoUser, video_user},
 };
 use scout4all_core::video::{self, VideoFile, VideoUse, file_name};
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 /// A file of a video that can be deleted.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct RemovableVideo {
+    /// the file of the match asked about, taking one off: the same path
+    /// added again since is another one
+    pub file_id: Option<String>,
     /// as saved
     pub path: String,
     /// where it is: a path, or the `content://`
@@ -29,8 +34,12 @@ pub struct RemovableVideo {
     pub document: bool,
     /// whether the archive holds it
     pub in_archive: bool,
-    /// none for a document
+    /// as seen when asked; of a document the one saved, when known, until
+    /// the app tells the one it has now
     pub size: Option<u64>,
+    /// last modification as seen when asked, when the system tells it:
+    /// with the size, what tells another file put at the same path since
+    pub modified_ms: Option<i64>,
     /// the matches of the archive that stay and would be left without it:
     /// never of the other archives
     pub left_without: Vec<VideoUser>,
@@ -73,7 +82,10 @@ impl Scout4All {
 
     /// The files among `files`, asked about before a removal now done, that
     /// can still be deleted: not the ones a match uses that wasn't told
-    /// then (linked in between, or still the one they were taken off).
+    /// then (linked in between, or still the one they were taken off), nor
+    /// the ones no longer as they were seen: another file is there now. Of
+    /// the documents only the app can tell this. To ask just before each
+    /// one goes.
     pub fn still_removable(
         &self,
         files: Vec<RemovableVideo>,
@@ -84,6 +96,7 @@ impl Scout4All {
         let uses = self.video_uses()?;
         Ok(files
             .into_iter()
+            .filter(|file| file.document || file.is_the_one_seen())
             .filter(|file| {
                 video::users_of(self.archive_folder(), &uses, &file.path, None)
                     .into_iter()
@@ -101,6 +114,15 @@ impl Scout4All {
                 .filter_map(|f| f.size)
                 .fold(0, u64::saturating_add),
         }
+    }
+}
+
+impl RemovableVideo {
+    /// Whether what is there now is the file seen when asked.
+    fn is_the_one_seen(&self) -> bool {
+        seen(Path::new(&self.source)).is_some_and(|now: FileSeen| {
+            Some(now.size) == self.size && now.modified_ms == self.modified_ms
+        })
     }
 }
 
@@ -144,7 +166,12 @@ impl Scout4All {
         let uses = self.video_uses()?;
         let users = video::users_of(folder, &uses, &file.path, Some(own));
         let name = file.name.clone().unwrap_or_else(|| file_name(&file.path));
-        Ok(self.removable_at(&file.path, name, users))
+        Ok(self
+            .removable_at(&file.path, name, file.size, users)
+            .map(|told| RemovableVideo {
+                file_id: file.id.map(|id| id.to_string()),
+                ..told
+            }))
     }
 
     fn removable(&self, uses: &[VideoUse], removed: &HashSet<uuid::Uuid>) -> Vec<RemovableVideo> {
@@ -152,33 +179,37 @@ impl Scout4All {
             .into_iter()
             .filter_map(|(first, staying)| {
                 let name = first.name.clone().unwrap_or_else(|| file_name(&first.path));
-                self.removable_at(&first.path, name, staying)
+                self.removable_at(&first.path, name, first.size, staying)
             })
             .collect()
     }
 
-    /// The file saved as `path`, if it can be told: found, or a document.
+    /// The file saved as `path`, `saved` bytes long when known, if it can
+    /// be told: found, or a document. One of another size is another file
+    /// at the same path, not of the match: never offered.
     fn removable_at(
         &self,
         path: &str,
         name: String,
+        saved: Option<u64>,
         users: Vec<&VideoUse>,
     ) -> Option<RemovableVideo> {
         let folder = self.archive_folder();
         let source = video::resolved_path(folder, path);
         let document = video::is_document(path);
-        let size = (!document)
-            .then(|| std::fs::metadata(&source).ok())
-            .flatten()
-            .filter(|m| m.is_file())
-            .map(|m| m.len());
-        (document || size.is_some()).then(|| RemovableVideo {
+        let there = match document {
+            true => None,
+            false => Some(seen(&source).filter(|now| saved.is_none_or(|saved| saved == now.size))?),
+        };
+        Some(RemovableVideo {
+            file_id: None,
             path: path.to_string(),
             source: source.to_string_lossy().into_owned(),
             name,
             document,
             in_archive: video::in_archive(folder, path),
-            size,
+            size: there.map_or(saved, |now| Some(now.size)),
+            modified_ms: there.and_then(|now| now.modified_ms),
             left_without: users.into_iter().map(video_user).collect(),
         })
     }
@@ -294,6 +325,19 @@ mod tests {
         review(&app, &team, &one).remove_file(1).unwrap();
         assert_eq!(app.still_removable(vec![told]).unwrap().len(), 1);
 
+        // taken off and added again since: another one, which stays, also
+        // once the screen shows it
+        let screen = review(&app, &team, &one);
+        let asked = screen.removable_file(0).unwrap().unwrap();
+        review(&app, &team, &one).remove_file(0).unwrap();
+        add(&app, &team, &one, &[&b]);
+        let stale = review(&app, &team, &one);
+        screen.anchor_here(0, 5_000).unwrap();
+        assert!(screen.remove_asked(asked.clone()).is_err());
+        assert!(stale.remove_asked(asked.clone()).is_err());
+        assert_eq!(names(&review(&app, &team, &one)), ["b.mp4"]);
+        assert_eq!(app.still_removable(vec![asked]).unwrap(), []);
+
         // linked elsewhere since: not taken off
         let screen = review(&app, &team, &one);
         let asked = screen.removable_file(0).unwrap().unwrap();
@@ -304,6 +348,50 @@ mod tests {
         assert!(screen.remove_asked(asked).is_err());
         assert_eq!(screen.files()[0].path, copy);
         assert_eq!(names(&review(&app, &team, &one)).len(), 1);
+    }
+
+    /// Another file at the same path is not the one of the match: put there
+    /// after the question it doesn't go, before it it's not asked about.
+    #[test]
+    fn another_file_at_the_same_path_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, team, one) = imported(&dir);
+        let a = write(app.archive_folder(), ".videos/a.mp4", b"first");
+        add(&app, &team, &one, &[&a]);
+        let screen = review(&app, &team, &one);
+        let asked = screen.removable_file(0).unwrap().unwrap();
+        screen.remove_asked(asked.clone()).unwrap();
+        assert_eq!(app.still_removable(vec![asked.clone()]).unwrap().len(), 1);
+        // of another size
+        write(app.archive_folder(), ".videos/a.mp4", b"another one");
+        assert_eq!(app.still_removable(vec![asked.clone()]).unwrap(), []);
+        // of the same, written at another time
+        write(app.archive_folder(), ".videos/a.mp4", b"other");
+        let later = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&a)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_eq!(app.still_removable(vec![asked.clone()]).unwrap(), []);
+        std::fs::remove_file(&a).unwrap();
+        assert_eq!(app.still_removable(vec![asked]).unwrap(), []);
+
+        // the size saved is of another file
+        write(app.archive_folder(), ".videos/a.mp4", b"first");
+        let sized = NewVideoFile {
+            sha256: None,
+            size: Some(5),
+            path: a.clone(),
+            name: "a.mp4".into(),
+        };
+        let screen = review(&app, &team, &one);
+        screen.add_files(vec![sized], 0, None).unwrap();
+        assert!(screen.removable_file(0).unwrap().is_some());
+        write(app.archive_folder(), ".videos/a.mp4", b"another one");
+        assert_eq!(screen.removable_file(0).unwrap(), None);
+        assert_eq!(app.videos_of_removed_match(one).unwrap(), []);
     }
 
     /// Removing a team: only the files in the archive of the matches going

@@ -119,6 +119,8 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
     /** what the copies and the files chosen have to say */
     var told by mutableStateOf<List<Told>>(emptyList())
         private set
+    /** the players whose photos were looked for */
+    private var pictured = emptySet<String>()
     /** where the files read by the player are */
     private var loaded = emptyList<String>()
     @Volatile
@@ -235,7 +237,8 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
             null
         }
         loadFiles()
-        photos = app.personPhotos(events.mapNotNull { it.event.event.player?.id })
+        pictured = events.mapNotNull { it.event.event.player?.id }.toSet()
+        photos = app.personPhotos(pictured.toList())
         loading = false
         if (clips != null) events.indices.firstOrNull { target(it) != null }?.let { goToEvent(it) }
     }
@@ -301,6 +304,12 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
                 seek(at)
             }
             else -> refresh()
+        }
+        // a touch corrected elsewhere may be of someone not seen yet
+        val players = events.mapNotNull { it.event.event.player?.id }.toSet()
+        if (!pictured.containsAll(players)) {
+            photos = app.personPhotos(players.toList())
+            pictured = players
         }
     }
 

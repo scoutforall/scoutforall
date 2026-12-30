@@ -62,6 +62,7 @@ use {
         },
     },
     std::{
+        collections::HashSet,
         path::{Path, PathBuf},
         sync::Arc,
         time::{Duration, Instant},
@@ -603,11 +604,7 @@ impl VideoScreen {
         // the durations of the files first: the events in them
         screen.open_player();
         screen.load_events()?;
-        let players = screen.all_events.iter();
-        screen.photos = crate::editors::person_photos(
-            &screen.core,
-            players.filter_map(|e| Some(e.event.event.player.as_ref()?.id.clone())),
-        );
+        screen.load_photos(&HashSet::new());
         screen.after_start();
         Ok(screen)
     }
@@ -734,6 +731,22 @@ impl VideoScreen {
         }
         self.selected = self.selected.min(self.events.len().saturating_sub(1));
         Ok(())
+    }
+
+    /// Who touched in the events, by id.
+    fn players(&self) -> HashSet<String> {
+        self.all_events
+            .iter()
+            .filter_map(|e| Some(e.event.event.player.as_ref()?.id.clone()))
+            .collect()
+    }
+
+    /// The photos of the players in the events, the ones `known` read
+    /// already.
+    fn load_photos(&mut self, known: &HashSet<String>) {
+        let others = self.players().into_iter().filter(|id| !known.contains(id));
+        let photos = crate::editors::person_photos(&self.core, others);
+        self.photos.extend(photos);
     }
 
     /// What the actions picked are, as the statistics named them.
@@ -1126,23 +1139,17 @@ impl VideoScreen {
             return;
         };
         let changed = change(profile);
-        if self.save(changed)
-            && let Err(e) = self.load_events()
-        {
-            self.failed = Some(e.to_string());
-        }
+        self.save(changed);
     }
 
     /// The profile saved, on what changed since it was read; whether it
-    /// was. When it's not (the same thing changed elsewhere), the one saved
-    /// now is shown, to choose again.
+    /// was. Either way the match and its video are shown as they are now (a
+    /// touch may have been corrected elsewhere); not saved, as the same
+    /// thing changed elsewhere, to choose again.
     fn save(&mut self, changed: VideoProfile) -> bool {
         let Some(read) = &self.profile else {
             return false;
         };
-        let files =
-            |p: &VideoProfile| -> Vec<String> { p.files.iter().map(|f| f.path.clone()).collect() };
-        let before = files(&changed);
         let read = ReadVideo {
             profile: read.clone(),
             events: self.refs.clone(),
@@ -1151,18 +1158,8 @@ impl VideoScreen {
             .core
             .save_video_of(&self.team_id, &self.the_match, &read, &changed)
         {
-            // other events since: the match read again with it
-            Ok(saved) if saved.events != self.refs => {
-                self.reread();
-                true
-            }
-            Ok(saved) => {
-                // files added or removed in between: played too
-                let others = files(&saved.profile) != before;
-                self.profile = Some(saved.profile);
-                if others {
-                    self.open_player();
-                }
+            Ok(()) => {
+                self.show_now(Some(&changed));
                 true
             }
             Err(e) => {
@@ -1603,12 +1600,21 @@ impl VideoScreen {
     /// the archive, another window): read again, from where it was, the
     /// actions picked still the same touches.
     pub fn reread(&mut self) {
+        self.show_now(None);
+    }
+
+    /// `reread`, the player left as it is when the files are still the ones
+    /// of `playing`.
+    fn show_now(&mut self, playing: Option<&VideoProfile>) {
+        let paths =
+            |p: &VideoProfile| -> Vec<String> { p.files.iter().map(|f| f.path.clone()).collect() };
         match self
             .core
             .seen_video(&self.team_id, &self.match_id, self.side())
         {
             Ok(seen) => {
                 let at = self.position();
+                let known = self.players();
                 let side = self.side().into();
                 if let Some(clips) = &mut self.clips {
                     clips.events = self.refs.picked(side, &clips.events, &seen.events);
@@ -1617,11 +1623,17 @@ impl VideoScreen {
                 self.of_b = seen.origins;
                 self.refs = seen.events;
                 self.profile = shown_profile(seen.stored);
-                self.open_player();
+                let same = playing.map(paths) == self.profile.as_ref().map(paths);
+                if !same {
+                    self.open_player();
+                }
                 if let Err(e) = self.load_events() {
                     self.failed = Some(e.to_string());
                 }
-                self.seek(at);
+                self.load_photos(&known);
+                if !same {
+                    self.seek(at);
+                }
             }
             Err(e) => self.failed = Some(e.to_string()),
         }
@@ -3885,6 +3897,33 @@ pub(crate) mod screen_tests {
         assert!(dir.path().join("held.mp4.trashed").is_file() || cfg!(windows));
     }
 
+    /// A touch corrected elsewhere while its video is open: shown as it is
+    /// now after a change of the video, the correction kept.
+    #[test]
+    fn a_touch_corrected_elsewhere_is_shown() {
+        use scout4all_core::shapes::enums::EventTypeEnum;
+        let dir = tempfile::tempdir().unwrap();
+        let mut screen = with_file(&dir, "a.mp4");
+        let types = screen.events.iter().map(|e| e.event.event.event);
+        let at = types.into_iter().position(|t| t == EventTypeEnum::S);
+        let at = at.unwrap();
+        let serve = &screen.events[at];
+        let (set, index) = (serve.set_number, serve.event.index);
+        let technique = |screen: &VideoScreen| screen.events[at].event.event.technique.clone();
+        let (team, m) = (screen.team_id.clone(), screen.match_id.clone());
+        let correction = screen.core.correction(team, m, set, index).unwrap();
+        let techniques = correction.state().techniques;
+        let other = techniques.into_iter().find(|t| !t.chosen).unwrap();
+        correction.choose_technique(Some(other.value));
+        screen.core.save_correction(correction).unwrap();
+        assert_ne!(technique(&screen), Some(other.code.clone()));
+        screen.selected = at;
+        screen.anchor_event(5_000);
+        assert!(screen.failed.is_none());
+        assert_eq!(technique(&screen), Some(other.code));
+        assert_eq!(screen.events[at].offset_ms, Some(5_000));
+    }
+
     /// Another window moves, relinks or takes the file between the question
     /// and the answer: only the file asked about goes, and none still used.
     #[test]
@@ -3929,6 +3968,20 @@ pub(crate) mod screen_tests {
         confirm(&mut screen);
         assert_eq!(there(&screen), ["b.mp4"]);
         assert!(!a.exists() && b.is_file());
+
+        // another video put at its path after the question: it stays
+        std::fs::write(&a, b"another video").unwrap();
+        screen.update(Message::Chosen(vec![a.clone()]));
+        let at = saved(&screen).iter().position(|f| f == "a.mp4").unwrap();
+        screen.update(Message::RemoveFile(at));
+        screen.update(Message::ToggleRemoved);
+        screen.update(Message::ConfirmRemoval);
+        std::fs::rename(&a, dir.path().join("moved.mp4")).unwrap();
+        std::fs::write(&a, b"one more, put there since").unwrap();
+        screen.update(Message::ConfirmRemoval);
+        assert_eq!(there(&screen), ["b.mp4"]);
+        assert_eq!(std::fs::read(&a).unwrap(), b"one more, put there since");
+        assert!(matches!(&screen.told[..], [Told::NotDeleted(left)] if left.len() == 1));
 
         // linked to another path after the question
         let c = held("c.mp4");

@@ -4250,11 +4250,11 @@ impl Scout4All {
             },
             events: now.events,
         };
-        self.save_video_of(&team, m, &now, profile).map(|_| ())
+        self.save_video_of(&team, m, &now, profile)
     }
 
     /// The file `file_id` of the video of the match of team A `team_id`
-    /// moved past the one next to it; the video as it's saved then.
+    /// moved past the one next to it.
     pub(crate) fn move_video_file(
         &self,
         team_id: &str,
@@ -4262,12 +4262,13 @@ impl Scout4All {
         file_id: &Uuid,
         past: &Uuid,
         earlier: bool,
-    ) -> Result<ReadVideo, MobileError> {
+    ) -> Result<(), MobileError> {
         self.runtime
             .block_on(
                 self.videos
                     .move_file(&parse_id(team_id)?, &m.id, file_id, past, earlier),
             )
+            .map(|_| ())
             .map_err(|e| self.video_error(e))
     }
 
@@ -4287,18 +4288,19 @@ impl Scout4All {
 
     /// Saves the profile of the video, made from the one `read`, of the
     /// match of team A `team_id`, as either side sees it (the profile is
-    /// A's: the match of B has B's team); as it's saved now, with what
-    /// changed in between (`VideoProfiles::write`): with other events than
-    /// the ones `read`, the match is to be read again too.
+    /// A's: the match of B has B's team), on what changed in between
+    /// (`VideoProfiles::write`). The match may have changed too, its
+    /// touches corrected: a screen reads both again (`seen_video`).
     pub fn save_video_of(
         &self,
         team_id: &str,
         m: &MatchEntry,
         read: &ReadVideo,
         profile: &VideoProfile,
-    ) -> Result<ReadVideo, MobileError> {
+    ) -> Result<(), MobileError> {
         self.runtime
             .block_on(self.videos.write(&parse_id(team_id)?, &m.id, read, profile))
+            .map(|_| ())
             .map_err(|e| self.video_error(e))
     }
 }
