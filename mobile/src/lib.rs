@@ -4163,9 +4163,16 @@ impl Scout4All {
             })
     }
 
-    /// Saves the profile of the video of the match.
+    /// Saves the profile of the video of the match in place of the one
+    /// there now: to lay it down in the tests, the apps say which one
+    /// theirs was made from (`save_video_of`).
     pub fn save_video(&self, m: &MatchEntry, profile: &VideoProfile) -> Result<(), MobileError> {
-        self.save_video_of(&m.team.id.to_string(), m, profile)
+        let team = m.team.id.to_string();
+        let now = match self.video_of(&team, &m.id, MatchSide::A)?.1 {
+            StoredProfile::Profile(now) => now,
+            StoredProfile::Missing | StoredProfile::Newer(_) => VideoProfile::default(),
+        };
+        self.save_video_of(&team, m, &now, profile).map(|_| ())
     }
 
     /// The file `file_id` of the video of the match of team A `team_id` one
@@ -4185,18 +4192,21 @@ impl Scout4All {
             .map_err(failed)
     }
 
-    /// The same for the match of team A `team_id`, as either side sees it
-    /// (the profile is A's: the match of B has B's team).
+    /// Saves the profile of the video, made from the one `read`, of the
+    /// match of team A `team_id`, as either side sees it (the profile is
+    /// A's: the match of B has B's team); as it's saved now, with what
+    /// changed in between (`VideoProfiles::write`).
     pub fn save_video_of(
         &self,
         team_id: &str,
         m: &MatchEntry,
+        read: &VideoProfile,
         profile: &VideoProfile,
-    ) -> Result<(), MobileError> {
+    ) -> Result<VideoProfile, MobileError> {
         self.runtime
             .block_on(
                 self.videos
-                    .write(&self.read_team(team_id)?.id, &m.id, profile),
+                    .write(&self.read_team(team_id)?.id, &m.id, read, profile),
             )
             .map_err(|e| MobileError::Failed {
                 reason: e.to_string(),

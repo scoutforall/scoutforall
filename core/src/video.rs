@@ -25,7 +25,11 @@
 //! an event at a moment of it, or by shifting it.
 
 use crate::{
-    domain::Side, errors::AppError, shapes::r#match::MatchEntry, storage::layout,
+    domain::Side,
+    errors::AppError,
+    merge::{merged, woven},
+    shapes::r#match::MatchEntry,
+    storage::layout,
     video_copy::Content,
 };
 use async_trait::async_trait;
@@ -168,6 +172,19 @@ impl VideoProfile {
         }
     }
 
+    /// The profile `mine`, made from the one `read`, on the one saved
+    /// `now`: only what was changed changes, whatever was added, removed or
+    /// moved in between stays so. `None` when the same thing was changed to
+    /// something else in both.
+    pub fn merged(read: &Self, mine: &Self, now: &Self) -> Option<Self> {
+        Some(Self {
+            version: now.version,
+            files: merged_files(&read.files, &mine.files, &now.files)?,
+            anchor: merged(&read.anchor, mine.anchor.clone(), now.anchor.clone())?,
+            corrections: merged_corrections(read, mine, now)?,
+        })
+    }
+
     /// Back to the sync found by itself: no anchor, no correction.
     pub fn automatic(&self) -> VideoProfile {
         VideoProfile {
@@ -176,6 +193,122 @@ impl VideoProfile {
             ..self.clone()
         }
     }
+}
+
+fn merged_corrections(
+    read: &VideoProfile,
+    mine: &VideoProfile,
+    now: &VideoProfile,
+) -> Option<Vec<Correction>> {
+    let events = now.corrections.iter().chain(
+        mine.corrections
+            .iter()
+            .filter(|c| now.correction(c.event).is_none()),
+    );
+    events
+        .filter_map(|c| {
+            let of = |profile: &VideoProfile| profile.correction(c.event);
+            match merged(&of(read), of(mine), of(now)) {
+                None => Some(None),
+                Some(by_ms) => by_ms.map(|by_ms| {
+                    Some(Correction {
+                        event: c.event,
+                        by_ms,
+                    })
+                }),
+            }
+        })
+        .collect()
+}
+
+fn merged_files(
+    read: &[VideoFile],
+    mine: &[VideoFile],
+    now: &[VideoFile],
+) -> Option<Vec<VideoFile>> {
+    // one without an id is the one of its path
+    let known = |f: &VideoFile| {
+        f.id.or_else(|| {
+            read.iter()
+                .find(|r| !f.path.is_empty() && r.path == f.path)
+                .and_then(|r| r.id)
+        })
+    };
+    let mine: Vec<VideoFile> = mine
+        .iter()
+        .map(|f| VideoFile {
+            id: known(f),
+            ..f.clone()
+        })
+        .collect();
+    let of = |files: &[VideoFile], id: Option<Uuid>| {
+        files.iter().find(|f| id.is_some() && f.id == id).cloned()
+    };
+    let there = |files: &[VideoFile], f: &VideoFile| of(files, f.id).is_some();
+    // added by both, each with an id of its own: the one saved
+    let twice = |f: &VideoFile| {
+        let added = |n: &&VideoFile| !there(read, n) && n.path == f.path;
+        !there(read, f) && !f.path.is_empty() && now.iter().any(|n| added(&n))
+    };
+    let merged_file = |read: &VideoFile, mine: VideoFile, now: VideoFile| {
+        Some(VideoFile {
+            id: now.id,
+            path: merged(&read.path, mine.path, now.path)?,
+            name: merged(&read.name, mine.name, now.name)?,
+            start: merged(&read.start, mine.start, now.start)?,
+            size: merged(&read.size, mine.size, now.size)?,
+            sha256: merged(&read.sha256, mine.sha256, now.sha256)?,
+        })
+    };
+    // those that stay: not removed by anyone
+    let files: Vec<VideoFile> = now
+        .iter()
+        .filter(|f| !there(read, f) || there(&mine, f))
+        .map(|f| match (of(read, f.id), of(&mine, f.id)) {
+            (Some(read), Some(mine)) => merged_file(&read, mine, f.clone()),
+            _ => Some(f.clone()),
+        })
+        .chain(
+            mine.iter()
+                .filter(|f| !there(now, f) && !twice(f))
+                .filter_map(|f| match of(read, f.id) {
+                    None => Some(Some(f.clone())),
+                    // removed in between: it doesn't come back, nor does
+                    // its change
+                    Some(read) => (read != *f).then_some(None),
+                }),
+        )
+        .collect::<Option<_>>()?;
+    // the order: of who moved a file, the others each after the one before it
+    let both = |files: &[VideoFile], other: &[VideoFile]| -> Vec<Option<Uuid>> {
+        files
+            .iter()
+            .filter(|f| there(read, f) && there(other, f))
+            .map(|f| f.id)
+            .collect()
+    };
+    let same = |other: &[VideoFile]| both(read, other) == both(other, read);
+    let (first, second) = match (same(&mine), same(now)) {
+        (true, _) => (now, mine.as_slice()),
+        (false, true) => (mine.as_slice(), now),
+        (false, false) if both(&mine, now) == both(now, &mine) => (now, mine.as_slice()),
+        (false, false) => return None,
+    };
+    let stays = |list: &[VideoFile]| -> Vec<VideoFile> {
+        list.iter()
+            .filter_map(|f| match f.id {
+                Some(id) => of(&files, Some(id)),
+                None => files.iter().find(|x| x.id.is_none() && *x == f).cloned(),
+            })
+            .collect()
+    };
+    let (first, second) = (stays(first), stays(second));
+    let added: Vec<VideoFile> = second
+        .iter()
+        .filter(|f| !first.contains(f))
+        .cloned()
+        .collect();
+    Some(woven(first, &second, &added))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -405,13 +538,18 @@ pub trait VideoProfiles: Send + Sync {
         earlier: bool,
     ) -> Result<(), AppError>;
 
-    /// Saves the profile of the match of team A `team_id`.
+    /// Saves the profile of the match of team A `team_id`, made from the
+    /// one `read`: only what was changed is written, on the profile saved
+    /// now (`VideoProfile::merged`), told as it is then. The same thing
+    /// changed in between to something else: `AppError::Changed`, nothing
+    /// saved.
     async fn write(
         &self,
         team_id: &Uuid,
         match_id: &str,
+        read: &VideoProfile,
         profile: &VideoProfile,
-    ) -> Result<(), AppError>;
+    ) -> Result<VideoProfile, AppError>;
 }
 
 /// The extensions of a video, the raw one of a recording cut short too.

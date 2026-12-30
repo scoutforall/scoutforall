@@ -450,9 +450,9 @@ mod tests {
         let other = team(&p, "other", players("o")).await;
         let m = scouted(&p, &a).await;
         let theirs = scouted(&p, &other).await;
-        p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+        p.videos.write_now(&a.id, &m.id, &video()).await.unwrap();
         p.videos
-            .write(&other.id, &theirs.id, &video())
+            .write_now(&other.id, &theirs.id, &video())
             .await
             .unwrap();
         assert_eq!(video_rows(&p.db), (2, 2, 2));
@@ -535,7 +535,7 @@ mod tests {
         let b = team(&p, "Volley Pisa", players("b")).await;
         let m = scouted(&p, &a).await;
         against(&p.db, &m, &b, false);
-        p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+        p.videos.write_now(&a.id, &m.id, &video()).await.unwrap();
         queue(&p, &[&m], &a).await;
         let before = p.matches.read_single(&a, &m.id).await.unwrap();
         let seen = (told(&p, &a).await, told(&p, &b).await);
@@ -676,7 +676,7 @@ mod tests {
             let m = scouted(&p, &a).await;
             let other = scouted(&p, &b).await;
             against(&p.db, &m, &b, both);
-            p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+            p.videos.write_now(&a.id, &m.id, &video()).await.unwrap();
             queue(&p, &[&m, &other], &a).await;
             let seen = (told(&p, &a).await, told(&p, &b).await);
             let queued = p.queue.load().await.unwrap();
@@ -708,7 +708,7 @@ mod tests {
             assert!(w.append_event_now(&m, 1, &their_error()).await.is_err());
             assert!(w.update_now(&m, &m.sets[0]).await.is_err());
             assert!(p.videos.read(&a.id, &m.id).await.is_err());
-            assert!(p.videos.write(&b.id, &m.id, &video()).await.is_err());
+            assert!(p.videos.write_now(&b.id, &m.id, &video()).await.is_err());
             // B may import its own file of that match
             let day = m.date.date_naive();
             let there = p.matches.played_on(&[b.id], day).await.unwrap();
@@ -734,7 +734,7 @@ mod tests {
         let b = team(&p, "B", players("b")).await;
         let m = scouted(&p, &a).await;
         against(&p.db, &m, &b, true);
-        p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+        p.videos.write_now(&a.id, &m.id, &video()).await.unwrap();
         let id: Uuid = m.id.parse().unwrap();
         let now = crate::tests::clock::now;
         p.team_writer.remove(&a.id).await.unwrap();
@@ -856,7 +856,7 @@ mod tests {
             &format!("UPDATE events SET player = '{}' WHERE seq = 2; ", gone.id),
         );
         p.videos
-            .write(&a.id, &m.id, &video().corrected(EventRef::of_a(1, 0), 300))
+            .write_now(&a.id, &m.id, &video().corrected(EventRef::of_a(1, 0), 300))
             .await
             .unwrap();
         let profile = p.videos.read(&a.id, &m.id).await.unwrap();
@@ -1012,7 +1012,7 @@ mod tests {
         against(&p.db, &m, &b, true);
         let hidden = scouted(&p, &a).await;
         for m in [&m, &hidden] {
-            p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+            p.videos.write_now(&a.id, &m.id, &video()).await.unwrap();
         }
         p.team_writer.remove(&a.id).await.unwrap();
         let folder = tempfile::tempdir().unwrap();
@@ -1141,7 +1141,7 @@ mod tests {
         against(&p.db, &m, &b, true);
         let as_b = scouted(&p, &b).await;
         against(&p.db, &as_b, &a, false);
-        p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+        p.videos.write_now(&a.id, &m.id, &video()).await.unwrap();
         queue(&p, &[&m], &a).await;
         p.matches.read_summaries(&a).await.unwrap();
         let before = state(&p.db);
@@ -1167,7 +1167,7 @@ mod tests {
         let c = team(&p, "C", players("c")).await;
         let m = scouted(&p, &a).await;
         against(&p.db, &m, &b, false);
-        p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+        p.videos.write_now(&a.id, &m.id, &video()).await.unwrap();
         let before = state(&p.db);
         p.match_writer.remove(&c.id, &m.id).await.unwrap();
         assert_eq!(state(&p.db), before);

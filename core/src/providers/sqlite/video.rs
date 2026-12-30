@@ -185,17 +185,25 @@ impl VideoProfiles for SqliteVideoProfiles {
         &self,
         team_id: &Uuid,
         match_id: &str,
+        read: &VideoProfile,
         profile: &VideoProfile,
-    ) -> Result<(), AppError> {
+    ) -> Result<VideoProfile, AppError> {
         self.0.write(|tx| {
             let id = match_of(tx, team_id, match_id)?;
             let events = EventRefs::of(&set_rows(tx, id)?);
+            let saved = || {
+                video_rows(tx, id)
+                    .map(|rows| rows.map_or_else(VideoProfile::default, |r| r.profile(&events)))
+            };
+            let profile = VideoProfile::merged(read, profile, &saved()?)
+                .ok_or_else(|| AppError::Changed(format!("video of match {match_id}")))?;
             write_video(
                 tx,
-                &VideoRows::of(profile, id, &events)?,
+                &VideoRows::of(&profile, id, &events)?,
                 &events,
                 self.0.ids(),
-            )
+            )?;
+            saved()
         })
     }
 }

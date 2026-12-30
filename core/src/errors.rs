@@ -22,6 +22,11 @@ pub enum AppError {
 
     #[error("training error: {0}")]
     Training(#[from] TrainingError),
+
+    /// the same thing changed since it was read, to something else: nothing
+    /// saved
+    #[error("changed since it was read: {0}")]
+    Changed(String),
 }
 
 #[derive(Debug, Error)]

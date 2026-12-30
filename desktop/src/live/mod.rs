@@ -263,8 +263,11 @@ pub fn attach(
         true => profile.files.clone(),
         false => video::in_order([profile.files.clone(), vec![file]].concat()),
     };
-    let profile = video::VideoProfile { files, ..profile };
-    core.save_video(&the_match, &profile)
+    let with_it = video::VideoProfile {
+        files,
+        ..profile.clone()
+    };
+    core.save_video_of(&sidecar.team_id, &the_match, &profile, &with_it)
         .map_err(|e| e.to_string())?;
     let _ = fs::remove_file(base.with_extension(SIDECAR_EXTENSION));
     Ok(())

@@ -1131,18 +1131,42 @@ impl VideoScreen {
         let Some(profile) = &self.profile else {
             return;
         };
-        let profile = change(profile);
+        let changed = change(profile);
+        if self.save(changed)
+            && let Err(e) = self.load_events()
+        {
+            self.failed = Some(e.to_string());
+        }
+    }
+
+    /// The profile saved, on what changed since it was read; whether it
+    /// was. When it's not (the same thing changed elsewhere), the one saved
+    /// now is shown, to choose again.
+    fn save(&mut self, changed: VideoProfile) -> bool {
+        let Some(read) = &self.profile else {
+            return false;
+        };
+        let files =
+            |p: &VideoProfile| -> Vec<String> { p.files.iter().map(|f| f.path.clone()).collect() };
+        let before = files(&changed);
         match self
             .core
-            .save_video_of(&self.team_id, &self.the_match, &profile)
+            .save_video_of(&self.team_id, &self.the_match, read, &changed)
         {
-            Ok(()) => {
-                self.profile = Some(profile);
-                if let Err(e) = self.load_events() {
-                    self.failed = Some(e.to_string());
+            Ok(saved) => {
+                // files added or removed in between: played too
+                let others = files(&saved) != before;
+                self.profile = Some(saved);
+                if others {
+                    self.open_player();
                 }
+                true
             }
-            Err(e) => self.failed = Some(e.to_string()),
+            Err(e) => {
+                self.reread();
+                self.failed = Some(e.to_string());
+                false
+            }
         }
     }
 
@@ -1598,24 +1622,15 @@ impl VideoScreen {
             files,
             ..profile.clone()
         };
-        match self
-            .core
-            .save_video_of(&self.team_id, &self.the_match, &profile)
-        {
-            Ok(()) => {
-                self.profile = Some(profile);
-                self.open_player();
-                if let Err(e) = self.load_events() {
-                    self.failed = Some(e.to_string());
-                }
-                self.after_start();
-                true
-            }
-            Err(e) => {
+        let saved = self.save(profile);
+        if saved {
+            self.open_player();
+            if let Err(e) = self.load_events() {
                 self.failed = Some(e.to_string());
-                false
             }
+            self.after_start();
         }
+        saved
     }
 
     /// The file at `i` asked to go: one the archive holds would stay there
@@ -1916,21 +1931,14 @@ impl VideoScreen {
             files,
             ..profile.clone()
         };
-        match self
-            .core
-            .save_video_of(&self.team_id, &self.the_match, &profile)
-        {
-            Ok(()) => {
-                self.profile = Some(profile);
-                let archive = self.core.archive_folder();
-                let originals = copies.iter().map(|(old, ..)| {
-                    video::resolved_path(archive, &old.path)
-                        .display()
-                        .to_string()
-                });
-                self.told.push(Told::Originals(originals.collect()));
-            }
-            Err(e) => self.failed = Some(e.to_string()),
+        if self.save(profile) {
+            let archive = self.core.archive_folder();
+            let originals = copies.iter().map(|(old, ..)| {
+                video::resolved_path(archive, &old.path)
+                    .display()
+                    .to_string()
+            });
+            self.told.push(Told::Originals(originals.collect()));
         }
     }
 

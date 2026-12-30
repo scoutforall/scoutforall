@@ -7,10 +7,13 @@ use crate::{
     errors::AppError,
     providers::{
         set_writer::{SetRead, SetWriter},
-        sqlite::{matches::match_uuid, rows::set_rows, sets::SqliteSetWriter},
+        sqlite::{
+            matches::match_uuid, rows::set_rows, sets::SqliteSetWriter, video::SqliteVideoProfiles,
+        },
     },
     rally::Touches,
     shapes::{enums::TeamSideEnum, r#match::MatchEntry, set::SetEntry, snapshot::EventEntry},
+    video::{StoredProfile, VideoProfile, VideoProfiles},
 };
 use uuid::Uuid;
 
@@ -43,6 +46,24 @@ impl Saved {
             (None, Some(set)) => SetRead::A(set),
             (None, None) => SetRead::Missing,
         }
+    }
+}
+
+impl SqliteVideoProfiles {
+    /// The profile in place of the one there now.
+    pub async fn write_now(
+        &self,
+        team_id: &Uuid,
+        match_id: &str,
+        profile: &VideoProfile,
+    ) -> Result<(), AppError> {
+        let now = match self.read(team_id, match_id).await? {
+            StoredProfile::Profile(now) => now,
+            StoredProfile::Missing | StoredProfile::Newer(_) => VideoProfile::default(),
+        };
+        self.write(team_id, match_id, &now, profile)
+            .await
+            .map(|_| ())
     }
 }
 

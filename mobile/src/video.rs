@@ -1224,10 +1224,27 @@ impl VideoReview {
     }
 
     fn save(&self, st: &mut Review, profile: VideoProfile) -> Result<(), MobileError> {
-        self.core
-            .save_video_of(&st.team_id, &st.the_match, &profile)?;
-        st.profile = Some(profile);
-        self.reload(st)
+        let read = st.current_profile();
+        let (now, saved) =
+            match self
+                .core
+                .save_video_of(&st.team_id, &st.the_match, &read, &profile)
+            {
+                Ok(now) => (now, Ok(())),
+                // changed in between: shown as it is, to choose again
+                Err(e) => match self.core.video(&st.team_id, &st.the_match.id) {
+                    Ok((_, StoredProfile::Profile(now))) => (now, Err(e)),
+                    _ => return Err(e),
+                },
+            };
+        // files added or removed in between: the player reads them again
+        let of = |p: &VideoProfile| p.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        if of(&now) != of(&profile) {
+            st.durations.clear();
+        }
+        st.profile = Some(now);
+        self.reload(st)?;
+        saved
     }
 
     fn save_anchor(&self, st: &mut Review, anchor: Option<Anchor>) -> Result<(), MobileError> {
@@ -2101,6 +2118,65 @@ pub(crate) mod tests {
         assert!(!users[0].team.is_empty() && !users[0].opponent.is_empty());
     }
 
+    /// Two windows on the video of the same match: each saves only what it
+    /// changed, nothing of the other is lost nor comes back.
+    #[test]
+    fn the_changes_of_another_window_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, team, m) = imported(&dir);
+        let open = || {
+            app.clone()
+                .video_review(team.clone(), m.clone(), MatchSide::A, None)
+                .unwrap()
+        };
+        let saved = || match app.video(&team, &m).unwrap().1 {
+            StoredProfile::Profile(p) => p,
+            other => panic!("{other:?}"),
+        };
+        let paths = || -> Vec<String> { saved().files.into_iter().map(|f| f.path).collect() };
+        open().add_files(vec![file("a.mp4")], 0, None).unwrap();
+        let a = paths();
+
+        // a file added meanwhile stays, with the anchor
+        let old = open();
+        open().add_files(vec![file("b.mp4")], 0, None).unwrap();
+        let both = paths();
+        assert_eq!(both.len(), 2);
+        old.anchor_here(0, 5_000).unwrap();
+        assert_eq!(paths(), both);
+        assert_eq!(saved().anchor.map(|a| a.offset_ms), Some(5_000));
+        // and is shown
+        assert_eq!(old.files().len(), 2);
+
+        // one removed meanwhile doesn't come back
+        let old = open();
+        open().remove_file(1).unwrap();
+        old.correct_here(1, 9_000).unwrap();
+        assert_eq!(paths(), a);
+        assert_eq!(saved().corrections.len(), 1);
+
+        // where a file is, and another correction
+        let old = open();
+        let other = open();
+        other
+            .use_copy(a[0].clone(), "copy.mp4".into(), None, None)
+            .unwrap();
+        other.correct_here(2, 20_000).unwrap();
+        old.correct_here(3, 30_000).unwrap();
+        assert_eq!(paths(), ["copy.mp4"]);
+        assert_eq!(saved().corrections.len(), 3);
+
+        // the same correction, to two times: the second is refused and
+        // sees the first, then it can
+        let old = open();
+        open().correct_here(2, 21_000).unwrap();
+        let first = saved();
+        assert!(old.correct_here(2, 22_000).is_err());
+        assert_eq!(saved(), first);
+        old.correct_here(2, 22_000).unwrap();
+        assert_ne!(saved(), first);
+    }
+
     /// A file with no name kept takes the one told, once.
     #[test]
     fn the_files_without_a_name_take_the_one_told() {
@@ -2117,7 +2193,8 @@ pub(crate) mod tests {
             files: vec![unnamed],
             ..VideoProfile::default()
         };
-        app.save_video_of(&team, &the_match, &profile).unwrap();
+        app.save_video_of(&team, &the_match, &VideoProfile::default(), &profile)
+            .unwrap();
         let review = || {
             app.clone()
                 .video_review(team.clone(), m.clone(), MatchSide::A, None)

@@ -736,7 +736,7 @@ mod tests {
                 ..Default::default()
             };
             let (videos, team, id) = (&videos, a.id, m.id.clone());
-            async move { videos.write(&team, &id, &profile).await.unwrap() }
+            async move { videos.write_now(&team, &id, &profile).await.unwrap() }
         };
         write(&["a", "b", "c"]).await;
         let three = files(&p.db);
@@ -800,13 +800,13 @@ mod tests {
         };
         let mut profile = read().await;
         profile.files[0].path = "copy/one.mp4".into();
-        videos.write(&a.id, &m.id, &profile).await.unwrap();
+        videos.write_now(&a.id, &m.id, &profile).await.unwrap();
         let after = files(&p.db);
         assert_eq!(identity(&after), identity(&before));
         assert_eq!(after[0].2, "copy/one.mp4");
         profile.files[0].path = "two.mp4".into();
         profile.files[1].path = "copy/one.mp4".into();
-        videos.write(&a.id, &m.id, &profile).await.unwrap();
+        videos.write_now(&a.id, &m.id, &profile).await.unwrap();
         assert_eq!(identity(&files(&p.db)), identity(&before));
         // one added, then copied without reading the video again
         let id = new_id();
@@ -814,17 +814,17 @@ mod tests {
             id: Some(id),
             ..file("three.mp4")
         });
-        videos.write(&a.id, &m.id, &profile).await.unwrap();
+        videos.write_now(&a.id, &m.id, &profile).await.unwrap();
         let three = files(&p.db);
         assert_eq!(three[2].0, id);
         profile.files[2].path = "copy/three.mp4".into();
-        videos.write(&a.id, &m.id, &profile).await.unwrap();
+        videos.write_now(&a.id, &m.id, &profile).await.unwrap();
         assert_eq!(identity(&files(&p.db)), identity(&three));
         // another id where the file of before was: another file
         let mut replaced = profile.clone();
         let fresh = new_id();
         replaced.files[0].id = Some(fresh);
-        videos.write(&a.id, &m.id, &replaced).await.unwrap();
+        videos.write_now(&a.id, &m.id, &replaced).await.unwrap();
         let ids: Vec<Uuid> = files(&p.db).iter().map(|f| f.0).collect();
         assert_eq!(ids, [fresh, three[1].0, three[2].0]);
         // the id of a file of another match, or twice: another file
@@ -834,7 +834,7 @@ mod tests {
             .await
             .unwrap();
         profile.files = vec![profile.files[2].clone(), profile.files[2].clone()];
-        videos.write(&a.id, &other.id, &profile).await.unwrap();
+        videos.write_now(&a.id, &other.id, &profile).await.unwrap();
         assert_eq!(files(&p.db).len(), 5);
     }
 
@@ -942,7 +942,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        videos.write(&a.id, &m.id, &profile).await.unwrap();
+        videos.write_now(&a.id, &m.id, &profile).await.unwrap();
         assert!(try_sql(
             &p.db,
             "DELETE FROM match_video_paths WHERE path = 'far.mp4'"
@@ -953,7 +953,7 @@ mod tests {
         };
         assert_eq!(read.files[0].path, "");
         assert_eq!(read.files[0].name.as_deref(), Some("far.mp4"));
-        videos.write(&a.id, &m.id, &read).await.unwrap();
+        videos.write_now(&a.id, &m.id, &read).await.unwrap();
         assert_eq!(files(&p.db), before);
         // nobody looks for it on the disk
         assert_eq!(videos.uses().await.unwrap().len(), 1);

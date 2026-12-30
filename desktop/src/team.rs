@@ -1115,8 +1115,11 @@ impl TeamScreen {
                         ("s".to_string(), s.analysis.to_string()),
                         ("p".to_string(), s.programming.to_string()),
                     ],
+                    match (panel, self.matches.get(self.game)) {
+                        (Panel::Matches, Some(m)) if !deletable(m) => vec![],
+                        _ => vec![("⌫".to_string(), remove.to_string())],
+                    },
                     vec![
-                        ("⌫".to_string(), remove.to_string()),
                         ("⇧⌫".to_string(), s.delete_team.to_string()),
                         ("Esc".to_string(), s.back.to_string()),
                     ],

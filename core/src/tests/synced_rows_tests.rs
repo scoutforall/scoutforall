@@ -636,7 +636,7 @@ mod tests {
         .tied_to(EventRef::of_a(1, 0), clock::start(), 5)
         .corrected(EventRef::of_a(1, 1), 100)
         .corrected(EventRef::of_a(1, 2), 200);
-        videos.write(&a.id, &m.id, &first).await.unwrap();
+        videos.write_now(&a.id, &m.id, &first).await.unwrap();
         // tying drops the corrections or not: read what's there
         let saved = profile_of(&p, &a, &m).await;
         assert_eq!(saved.corrections.len(), 2);
@@ -649,14 +649,14 @@ mod tests {
                 "match_video_corrections",
             ],
         );
-        videos.write(&a.id, &m.id, &saved).await.unwrap();
+        videos.write_now(&a.id, &m.id, &saved).await.unwrap();
         assert_eq!(written(&p.db), Vec::<String>::new());
         // one moved, wherever it goes: only its row
         for (from, to) in [(0, 3), (3, 0), (1, 2), (2, 1), (0, 1), (3, 1)] {
             let mut moved = profile_of(&p, &a, &m).await;
             let one = moved.files.remove(from);
             moved.files.insert(to, one);
-            videos.write(&a.id, &m.id, &moved).await.unwrap();
+            videos.write_now(&a.id, &m.id, &moved).await.unwrap();
             assert_eq!(
                 written(&p.db),
                 ["UPDATE match_video_files"],
@@ -701,13 +701,13 @@ mod tests {
         // one correction, one file less
         let now = profile_of(&p, &a, &m).await;
         videos
-            .write(&a.id, &m.id, &now.corrected(EventRef::of_a(1, 1), 150))
+            .write_now(&a.id, &m.id, &now.corrected(EventRef::of_a(1, 1), 150))
             .await
             .unwrap();
         assert_eq!(written(&p.db), ["UPDATE match_video_corrections"]);
         let mut less = profile_of(&p, &a, &m).await;
         less.files.pop();
-        videos.write(&a.id, &m.id, &less).await.unwrap();
+        videos.write_now(&a.id, &m.id, &less).await.unwrap();
         assert_eq!(written(&p.db), ["UPDATE match_video_files"]);
         assert_eq!(
             count(
@@ -734,14 +734,14 @@ mod tests {
         .tied_to(last, clock::start(), 5)
         .corrected(EventRef::of_a(1, 0), 100)
         .corrected(last, 200);
-        videos.write(&a.id, &m.id, &first).await.unwrap();
+        videos.write_now(&a.id, &m.id, &first).await.unwrap();
         let before = profile_of(&p, &a, &m).await;
         p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         let mut shown = profile_of(&p, &a, &m).await;
         assert_eq!(shown.corrections.len(), 1);
         assert_eq!(shown.anchor.as_ref().unwrap().event, None);
         shown.files.push(file("b"));
-        videos.write(&a.id, &m.id, &shown).await.unwrap();
+        videos.write_now(&a.id, &m.id, &shown).await.unwrap();
         sql(&p.db, "UPDATE events SET deleted = 0");
         let back = profile_of(&p, &a, &m).await;
         assert_eq!(back.anchor, before.anchor);
@@ -764,7 +764,7 @@ mod tests {
             files: vec![file("a"), file("b")],
             ..Default::default()
         };
-        videos.write(&a.id, &m.id, &profile).await.unwrap();
+        videos.write_now(&a.id, &m.id, &profile).await.unwrap();
         let before = profile_of(&p, &a, &m).await;
         p.match_writer.remove(&a.id, &m.id).await.unwrap();
         assert!(videos.read(&a.id, &m.id).await.is_err());
