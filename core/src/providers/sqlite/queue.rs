@@ -99,4 +99,17 @@ impl QueueWriter for SqliteQueue {
                 })
         })
     }
+
+    async fn drop_gone(&self, team_id: &Uuid, match_id: &str) -> Result<bool, AppError> {
+        let id = match_uuid(match_id)?;
+        self.0.write(|tx| {
+            tx.execute(
+                "DELETE FROM upload_queue WHERE match_id = ?1 AND NOT EXISTS
+                     (SELECT 1 FROM matches WHERE id = ?1 AND team_a = ?2 AND deleted = 0)",
+                params![Sql(id), Sql(*team_id)],
+            )
+            .map(|dropped| dropped > 0)
+            .map_err(sqlite)
+        })
+    }
 }

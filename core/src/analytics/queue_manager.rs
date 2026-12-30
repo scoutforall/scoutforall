@@ -56,6 +56,13 @@ impl<QR: QueueReader + Send + Sync + 'static, QW: QueueWriter + Send + Sync + 's
         self.queue_writer.save(&queue).await
     }
 
+    // take out a match that can't be read only if it's gone; whether it did
+    // (thread-safe)
+    pub async fn drop_gone(&self, team_id: &Uuid, match_id: &str) -> Result<bool, AppError> {
+        let _guard = self.lock.lock().await;
+        self.queue_writer.drop_gone(team_id, match_id).await
+    }
+
     // mark retry for failed upload (thread-safe)
     pub async fn mark_retry(&self, team_id: &Uuid, match_id: &str) -> Result<(), AppError> {
         let _guard = self.lock.lock().await;

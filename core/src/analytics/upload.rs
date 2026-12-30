@@ -464,9 +464,10 @@ pub enum UploadStep {
     Empty,
     /// sent, and out of the queue
     Uploaded,
-    /// not sent: to the back of the queue, to try again later
+    /// not sent, or not read for now (e.g. its team was removed, and may
+    /// come back): to the back of the queue, to try again later
     Failed,
-    /// the match can't be read any more (e.g. removed): out of the queue
+    /// the match was removed: out of the queue
     Dropped,
 }
 
@@ -507,14 +508,23 @@ pub async fn upload_next<QR: QueueReader + Send + Sync, QW: QueueWriter + Send +
             }
         },
         Err(e) => {
+            // why is asked to the database when it's taken out, not to the
+            // error: it may be back since it was read
+            let gone = queue_manager
+                .drop_gone(&pending.team_id, &pending.match_id)
+                .await?;
             log_error(&format!(
-                "statistics dropped: match {} can't be read: {e}",
+                "statistics {}: match {} can't be read: {e}",
+                if gone { "dropped" } else { "not sent" },
                 pending.match_id
             ));
+            if gone {
+                return Ok(UploadStep::Dropped);
+            }
             queue_manager
-                .dequeue(&pending.team_id, &pending.match_id)
+                .mark_retry(&pending.team_id, &pending.match_id)
                 .await?;
-            Ok(UploadStep::Dropped)
+            Ok(UploadStep::Failed)
         }
     }
 }
