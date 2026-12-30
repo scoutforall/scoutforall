@@ -3084,6 +3084,34 @@ PR;3;C;O;Rigore;;;;;";
             assert_eq!(p.matches(), 1);
         }
 
+        /// A tournament: the same day, the same sets, another opponent is
+        /// another match. The one renamed since is known by its id.
+        #[tokio::test]
+        async fn another_opponent_is_another_match() {
+            let p = Providers::new();
+            let text = three_sets_won().text();
+            let other = text.replace("Visiting", "Other");
+            assert_ne!(text, other);
+            let (team, plan) = planned_for(&text, Side::Home, new_team()).expect("a match");
+            let first = p.save(&team, &plan).await.expect("saved");
+            let there = p.team(&team.team.id).await;
+            let (again, plan) =
+                planned_for(&other, Side::Home, TeamChoice::Existing(&there)).expect("a match");
+            let second = p.save(&again, &plan).await.expect("another match");
+            assert_ne!(first.id, second.id);
+            assert_eq!(p.matches(), 2);
+            p.execute("UPDATE matches SET team_b_name = 'Renamed' WHERE team_b_name = 'Visiting'");
+            for text in [&text, &other] {
+                let (again, plan) =
+                    planned_for(text, Side::Home, TeamChoice::Existing(&there)).expect("a match");
+                assert!(matches!(
+                    p.save(&again, &plan).await,
+                    Err(AppError::Match(MatchError::MatchAlreadyExists(_)))
+                ));
+            }
+            assert_eq!(p.matches(), 2);
+        }
+
         /// A player the import made, renamed since: still that player.
         #[tokio::test]
         async fn a_player_renamed_since_is_found_again() {

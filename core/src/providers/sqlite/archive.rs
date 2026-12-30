@@ -977,7 +977,7 @@ pub(crate) fn merge_staged(
         merge(tx, "venues", of("venues"), |local, row| local == row)?;
         let persons = merge(tx, "persons", of("persons"), agrees_person)?;
         let teams = merge(tx, "teams", of("teams"), |local, row| local == row)?;
-        let (members, renumbered) = merge_members(tx, of("team_members"))?;
+        let (members, renumbered) = merge_members(tx, of("team_members"), labels)?;
         let competitions = merge(tx, "competitions", of("competitions"), |l, r| l == r)?;
         let mut imported = Imported {
             kind,
@@ -1232,8 +1232,12 @@ pub(crate) fn update(tx: &Connection, table: &str, row: &Row) -> Result<(), Stri
 /// are here. A person removed from the registry here is in no team (D16).
 /// One added whose number someone here has takes the first free one; two
 /// with the same number in the archive (one after the other in the season)
-/// stay as they are.
-fn merge_members(tx: &Connection, rows: &[Row]) -> Result<(Merged, Vec<Renumbered>), AppError> {
+/// stay as they are. No number left: nothing is imported.
+fn merge_members(
+    tx: &Connection,
+    rows: &[Row],
+    labels: &Labels,
+) -> Result<(Merged, Vec<Renumbered>), AppError> {
     let known = columns(tx, "team_members")?;
     let mut shirts = Shirts::read(tx, rows)?;
     let mut renumbered = vec![];
@@ -1250,18 +1254,11 @@ fn merge_members(tx: &Connection, rows: &[Row]) -> Result<(Merged, Vec<Renumbere
             }),
             None => {
                 let person = text(row, "person_id").unwrap_or_default();
-                let erased: bool = tx
-                    .query_row(
-                        "SELECT EXISTS (SELECT 1 FROM persons WHERE id = ?1 AND deleted = 1)",
-                        [person],
-                        |r| r.get(0),
-                    )
-                    .map_err(sqlite)?;
                 let mut row = row.clone();
-                if erased {
+                if erased(tx, &row)? {
                     row.insert("deleted".into(), Json::from(1));
                 }
-                if let Some((from, to)) = shirts.change(&row) {
+                if let Some((from, to)) = shirts.change(tx, &row, labels)? {
                     row.insert("number".into(), Json::from(to));
                     let name = tx
                         .query_row("SELECT name FROM persons WHERE id = ?1", [person], |r| {
@@ -1283,11 +1280,21 @@ fn merge_members(tx: &Connection, rows: &[Row]) -> Result<(Merged, Vec<Renumbere
     Ok((merged, renumbered))
 }
 
+/// Whether the person of the member was removed from the registry here.
+fn erased(tx: &Connection, member: &Row) -> Result<bool, AppError> {
+    tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM persons WHERE id = ?1 AND deleted = 1)",
+        [text(member, "person_id").unwrap_or_default()],
+        |r| r.get(0),
+    )
+    .map_err(sqlite)
+}
+
 /// The numbers of the teams of an archive, by team.
 struct Shirts {
     /// of the players here before the import
     here: HashMap<String, HashSet<u8>>,
-    /// those, the ones of the archive and the ones given
+    /// those, the ones of the players the import adds and the ones given
     used: HashMap<String, HashSet<u8>>,
 }
 
@@ -1305,22 +1312,45 @@ impl Shirts {
                 used.insert(team.clone(), numbers.clone());
                 here.insert(team.clone(), numbers);
             }
-            used.entry(team).or_default().extend(number(row));
+            // one already here keeps the number it has here, not this one
+            if local(tx, "team_members", row)?.is_none() && !erased(tx, row)? {
+                used.entry(team).or_default().extend(number(row));
+            }
         }
         Ok(Self { here, used })
     }
 
     /// The number of the player to add and the one to give instead, the
-    /// first free from 1 (0 the last), when someone here has it; none when
-    /// all are taken.
-    fn change(&mut self, row: &Row) -> Option<(u8, u8)> {
-        let team = text(row, "team_id")?;
-        let from = number(row).filter(|_| !deleted(row))?;
-        self.here.get(team)?.get(&from)?;
-        let used = self.used.get_mut(team)?;
-        let to = (1..=99).chain([0]).find(|n| !used.contains(n))?;
-        used.insert(to);
-        Some((from, to))
+    /// first free from 1 (0 the last), when someone here has it; an error
+    /// when all are taken.
+    fn change(
+        &mut self,
+        tx: &Connection,
+        row: &Row,
+        labels: &Labels,
+    ) -> Result<Option<(u8, u8)>, AppError> {
+        let team = text(row, "team_id").unwrap_or_default();
+        let taken = number(row)
+            .filter(|_| !deleted(row))
+            .filter(|n| self.here.get(team).is_some_and(|here| here.contains(n)));
+        let Some(from) = taken else {
+            return Ok(None);
+        };
+        let used = self.used.entry(team.to_string()).or_default();
+        match (1..=99).chain([0]).find(|n| !used.contains(n)) {
+            Some(to) => {
+                used.insert(to);
+                Ok(Some((from, to)))
+            }
+            None => {
+                let name: String = tx
+                    .query_row("SELECT name FROM teams WHERE id = ?1", [team], |r| r.get(0))
+                    .map_err(sqlite)?;
+                Err(AppError::IO(IOError::Msg(
+                    labels.import_no_number_left.replace("{team}", &name),
+                )))
+            }
+        }
     }
 }
 

@@ -290,6 +290,8 @@ pub struct Labels {
     /// the players of an archive whose number someone here has: name, the
     /// number of before, the one given
     pub import_numbers_changed: &'static str,
+    /// `{team}`: its name
+    pub import_no_number_left: &'static str,
     pub import_players_kept: &'static str,
     pub import_players_erased: &'static str,
     pub import_numbers_kept: &'static str,
@@ -740,6 +742,7 @@ const EN: Labels = Labels {
     import_matches_added: "matches added",
     import_matches_here: "matches already here, left as they are",
     import_numbers_changed: "Shirt numbers already taken, changed: {}.",
+    import_no_number_left: "{team}: all the shirt numbers from 0 to 99 are taken already. Nothing was imported: free a number and try again.",
     import_players_kept: "players already here with other details, yours kept",
     import_players_erased: "players you deleted from the registry, not restored",
     import_numbers_kept: "players with another number or role here, yours kept",
@@ -1158,6 +1161,7 @@ const IT: Labels = Labels {
     import_matches_added: "partite aggiunte",
     import_matches_here: "partite già presenti, lasciate come sono",
     import_numbers_changed: "Numeri di maglia già usati, cambiati: {}.",
+    import_no_number_left: "{team}: tutti i numeri di maglia da 0 a 99 sono già usati. Non è stato importato niente: libera un numero e riprova.",
     import_players_kept: "giocatori già presenti con altri dati, tenuti i tuoi",
     import_players_erased: "giocatori che hai cancellato dall'anagrafica, non ripristinati",
     import_numbers_kept: "giocatori con un altro numero o ruolo qui, tenuti i tuoi",
@@ -1576,6 +1580,7 @@ const PT: Labels = Labels {
     import_matches_added: "partidas adicionadas",
     import_matches_here: "partidas já presentes, deixadas como estão",
     import_numbers_changed: "Números de camisa já usados, alterados: {}.",
+    import_no_number_left: "{team}: todos os números de camisa de 0 a 99 já estão usados. Nada foi importado: libere um número e tente de novo.",
     import_players_kept: "jogadores já presentes com outros dados, mantidos os seus",
     import_players_erased: "jogadores que você excluiu do cadastro, não restaurados",
     import_numbers_kept: "jogadores com outro número ou função aqui, mantidos os seus",
@@ -1994,6 +1999,7 @@ const PL: Labels = Labels {
     import_matches_added: "dodane mecze",
     import_matches_here: "mecze już obecne, pozostawione bez zmian",
     import_numbers_changed: "Zajęte numery koszulek, zmienione: {}.",
+    import_no_number_left: "{team}: wszystkie numery koszulek od 0 do 99 są już zajęte. Nic nie zaimportowano: zwolnij numer i spróbuj ponownie.",
     import_players_kept: "zawodnicy już obecni z innymi danymi, zachowano twoje",
     import_players_erased: "zawodnicy usunięci przez ciebie z rejestru, nie przywróceni",
     import_numbers_kept: "zawodnicy z innym numerem lub pozycją tutaj, zachowano twoje",
@@ -2412,6 +2418,7 @@ const JA: Labels = Labels {
     import_matches_added: "追加された試合",
     import_matches_here: "既にある試合（そのまま）",
     import_numbers_changed: "使用中だった背番号を変更しました: {}。",
+    import_no_number_left: "{team}: 0から99までの背番号はすべて使用中です。何もインポートされていません: 番号を空けてもう一度お試しください。",
     import_players_kept: "既にいる選手で情報が異なるもの（こちらを保持）",
     import_players_erased: "名簿から削除した選手（復元していません）",
     import_numbers_kept: "ここで背番号またはポジションが異なる選手（こちらを保持）",

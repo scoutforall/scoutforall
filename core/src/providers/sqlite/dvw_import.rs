@@ -65,7 +65,8 @@ pub(crate) fn save(
         if let Some(saved) = told_again(plan, opponent, saved)? {
             return Err(exists(saved.id));
         }
-        let made = |n: u32| ids::dvw_match(entry.team.id, day, &scores, n);
+        let against = normalized(&plan.file_names.1);
+        let made = |n: u32| ids::dvw_match(entry.team.id, day, &against, &scores, n);
         if let Some(live) = live_match(tx, &made)? {
             return Err(exists(live.to_string()));
         }

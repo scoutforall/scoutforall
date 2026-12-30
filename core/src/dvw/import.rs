@@ -718,6 +718,9 @@ pub struct MatchPlan {
     /// Where it was played, as `[3MORE]` tells: the gym is found by its name
     /// or made when the match is saved.
     pub venue: Option<Hall>,
+    /// The names of team A and of team B in the file, whatever teams they
+    /// were matched with here.
+    pub file_names: (String, String),
 }
 
 impl MatchPlan {
@@ -950,6 +953,10 @@ pub fn match_plan(
             input,
             roster_b,
             venue: file.venue.clone(),
+            file_names: (
+                file.team(side).name.clone(),
+                file.team(side.other()).name.clone(),
+            ),
         }),
         _ => Err(MatchIssue::Unfinished),
     }
@@ -1044,9 +1051,10 @@ fn numbers_of(plan: &TeamPlan) -> Vec<RosterNumber> {
 
 /// The match saved already that the import tells again, if any: started
 /// the same day, with the same score in each set, team A or team B (when a
-/// team) playing in it on either side; refused, not overwritten (TODO/001:
-/// to import it again the user deletes it). A team doesn't play the same
-/// match twice in a day: against another team B too it's the same match.
+/// team) playing in it on either side, against the same opponent (the same
+/// team, or its name here or in the file); refused, not overwritten
+/// (TODO/001: to import it again the user deletes it). Against another one
+/// it's another match: a tournament has more in a day, that may end alike.
 pub async fn imported_already(
     plan: &MatchPlan,
     opponent: &OpponentPlan,
@@ -1077,9 +1085,21 @@ pub(crate) fn told_again(
     let b = opponent.team().map(|b| b.team.id);
     let ours = plan.entry.set_scores()?;
     let mirrored: Vec<(u8, u8)> = ours.iter().map(|(us, them)| (*them, *us)).collect();
+    let (file_a, file_b) = &plan.file_names;
+    // one of the two teams is ours by its id, the other at least by name
+    let named = |saved: &str, names: [&str; 2]| {
+        let saved = normalized(saved);
+        names.iter().any(|name| normalized(name) == saved)
+    };
+    let is_a = |name: &str| named(name, [&plan.entry.team.name, file_a]);
+    let is_b = |name: &str| named(name, [opponent.name(), file_b]);
     Ok(saved.into_iter().find(|m| {
-        let same_way = m.team_a == a || (b.is_some() && m.team_b == b);
-        let other_way = m.team_b == Some(a) || Some(m.team_a) == b;
+        let (name_a, name_b) = (&m.names.0, &m.names.1);
+        let (a_is_a, b_is_b) = (m.team_a == a, b.is_some() && m.team_b == b);
+        let (a_is_b, b_is_a) = (Some(m.team_a) == b, m.team_b == Some(a));
+        let same_way = (a_is_a && (b_is_b || is_b(name_b))) || (b_is_b && (a_is_a || is_a(name_a)));
+        let other_way =
+            (b_is_a && (a_is_b || is_b(name_a))) || (a_is_b && (b_is_a || is_a(name_b)));
         (same_way && m.scores == ours) || (other_way && m.scores == mirrored)
     }))
 }

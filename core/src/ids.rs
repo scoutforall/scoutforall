@@ -81,9 +81,15 @@ pub fn dvw_venue(name: &str, attempt: u32) -> Uuid {
 }
 
 /// The id of the match of a DataVolley file: of team A `team`, that day,
-/// with those scores of the sets. A team doesn't play the same match twice
-/// in a day.
-pub fn dvw_match(team: Uuid, day: NaiveDate, scores: &[(u8, u8)], attempt: u32) -> Uuid {
+/// against `opponent` (its name in the file, normalized: here it may be
+/// changed), with those scores of the sets.
+pub fn dvw_match(
+    team: Uuid,
+    day: NaiveDate,
+    opponent: &str,
+    scores: &[(u8, u8)],
+    attempt: u32,
+) -> Uuid {
     let scores: Vec<String> = scores
         .iter()
         .map(|(us, them)| format!("{us}-{them}"))
@@ -93,6 +99,7 @@ pub fn dvw_match(team: Uuid, day: NaiveDate, scores: &[(u8, u8)], attempt: u32) 
         &[
             &team.to_string(),
             &day.to_string(),
+            opponent,
             &scores.join(","),
             &attempt.to_string(),
         ],

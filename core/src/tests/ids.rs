@@ -44,7 +44,7 @@ fn the_computed_ids_are_always_the_same() {
         dvw_player(team, 10, "anna rossi", 0),
         dvw_competition("serie c", 2026, 0),
         dvw_venue("palasport", 0),
-        dvw_match(team, day, &[(25, 20), (23, 25)], 0),
+        dvw_match(team, day, "arezzo", &[(25, 20), (23, 25)], 0),
         legacy_match(team, "20261126_arezzo"),
         event(team, 1, 0),
         event(team, 1, 1),
@@ -57,7 +57,7 @@ fn the_computed_ids_are_always_the_same() {
             "39ca108e-d0ce-5c78-9c96-bb536767db45",
             "2b9ae873-fa90-5c2f-a3f8-2a358277e3a3",
             "03a260eb-ed8b-5c70-aba2-6c47ec4fd4da",
-            "047ec884-12a6-5c34-a63f-a9e033ba4d7e",
+            "ca9b976a-3a2e-5021-84dc-780f60bb7c32",
             "12ace159-81c8-556e-99c6-73581451eff8",
             "94988147-b31d-523f-b35f-39b9fae20939",
             "bbdf1d78-77a8-5249-966e-73a4a4d408ca"

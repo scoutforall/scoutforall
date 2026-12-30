@@ -1061,6 +1061,104 @@ pub(crate) mod tests {
         assert_eq!(rows(&other), before);
     }
 
+    /// A team of as many players as `numbers`, each with its own.
+    async fn numbered(db: &Database, numbers: std::ops::Range<u8>) -> TeamEntry {
+        SqliteTeamWriter::new(db.clone())
+            .save(TeamInput::New {
+                id: None,
+                name: "Cortona".into(),
+                year: 2025,
+                classification: None,
+                gender: None,
+                country: None,
+                players: numbers
+                    .map(|n| PlayerEntry {
+                        name: format!("player {n}"),
+                        number: n,
+                        ..PlayerEntry::new(new_id())
+                    })
+                    .collect(),
+            })
+            .await
+            .unwrap()
+    }
+
+    /// `team` of `from` in the archive of another device, where who has 1
+    /// here took `moved` and somebody new has `number`.
+    async fn with_a_new_one(from: &Database, team: &TeamEntry, moved: u8, number: u8) -> Vec<u8> {
+        let there = database();
+        let archive =
+            |db: &Database| export(db, Subject::Team(team.id), crate::tests::clock::now()).unwrap();
+        import(&there, &archive(from), &en()).unwrap();
+        execute(
+            &there,
+            &format!("UPDATE team_members SET number = {moved} WHERE number = 1"),
+        );
+        let teams = SqliteTeamWriter::new(there.clone());
+        let new = PlayerEntry {
+            name: "Nuovo".into(),
+            number,
+            ..PlayerEntry::new(new_id())
+        };
+        teams.add_players(&team.id, &[new]).await.unwrap();
+        archive(&there)
+    }
+
+    fn shirts(db: &Database) -> Vec<u8> {
+        db.read(|tx| {
+            tx.prepare("SELECT number FROM team_members WHERE deleted = 0 ORDER BY number")
+                .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+                .map_err(crate::providers::sqlite::sqlite)
+        })
+        .unwrap()
+    }
+
+    /// Who is here keeps the number they have here: the one they have in
+    /// the archive is free, the last of the hundred too.
+    #[tokio::test]
+    async fn the_number_a_member_has_only_in_the_archive_is_free() {
+        for (numbers, moved, given) in [(0..99, 99, 99), (1..100, 0, 0)] {
+            let db = database();
+            let team = numbered(&db, numbers).await;
+            let archive = with_a_new_one(&db, &team, moved, 1).await;
+            let imported = import(&db, &archive, &en()).unwrap();
+            assert_eq!(
+                imported.renumbered,
+                vec![Renumbered {
+                    name: "Nuovo".into(),
+                    from: 1,
+                    to: given
+                }]
+            );
+            assert_eq!(shirts(&db), (0..=99).collect::<Vec<u8>>());
+        }
+    }
+
+    /// The hundred numbers all taken: the import is refused whole.
+    #[tokio::test]
+    async fn no_number_left_imports_nothing() {
+        let db = database();
+        let team = numbered(&db, 0..100).await;
+        let small = database();
+        execute(&db, "UPDATE team_members SET deleted = 1 WHERE number > 7");
+        import(
+            &small,
+            &export(&db, Subject::Team(team.id), crate::tests::clock::now()).unwrap(),
+            &en(),
+        )
+        .unwrap();
+        execute(&db, "UPDATE team_members SET deleted = 0");
+        let archive = with_a_new_one(&small, &team, 1, 8).await;
+        let before = rows(&db);
+        let italian = Language::new(LanguageEnum::It);
+        assert_eq!(
+            message(import(&db, &archive, &italian).unwrap_err()),
+            "Cortona: tutti i numeri di maglia da 0 a 99 sono già usati. \
+             Non è stato importato niente: libera un numero e riprova."
+        );
+        assert_eq!(rows(&db), before);
+    }
+
     /// Two of the archive with a number, one after the other in the season:
     /// into a team that isn't here they stay as they are.
     #[tokio::test]
