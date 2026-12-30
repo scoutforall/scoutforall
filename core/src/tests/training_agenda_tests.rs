@@ -10,7 +10,7 @@ mod tests {
         match_form::{MatchInput, Opponent},
         providers::{
             match_writer::MatchWriter,
-            sqlite::{sqlite, training::SqliteTraining},
+            sqlite::{sqlite, training::SqliteTraining, venues::SqliteVenues},
             team_writer::{TeamInput, TeamWriter},
             training_agenda::TrainingAgenda,
             training_writer::TrainingWriter,
@@ -329,6 +329,56 @@ mod tests {
         })
         .unwrap();
         assert!(agenda(&t, None, Period::month(day(25))).await.is_empty());
+    }
+
+    /// A team removed is only the name of the opponent of the other, and
+    /// its training isn't there; both removed, nothing is, and nothing is
+    /// written at each reading.
+    #[tokio::test]
+    async fn the_matches_of_a_removed_team_stay_to_the_other() {
+        let (p, t) = world();
+        let (a, b) = (team(&p, "A").await, team(&p, "B").await);
+        let m = the_match(&p, &a, Some(&b), when(26, 20)).await;
+        let gym = crate::tests::gym(&p.db);
+        t.create_session(&a.id, session(at(24, 18, 0), 90))
+            .await
+            .unwrap();
+        let sql = |text: String| {
+            p.db.write(|tx| tx.execute_batch(&text).map_err(sqlite))
+                .unwrap()
+        };
+        sql(format!("UPDATE matches SET venue_id = '{gym}'"));
+        let week = Period::week(day(25));
+        let venues = SqliteVenues::new(p.db.clone());
+        let held = || -> Vec<Vec<Uuid>> {
+            let week = venues.week(&gym, &week).unwrap();
+            week.into_iter()
+                .map(|(o, _)| o.teams.into_iter().map(|(id, _)| id).collect())
+                .collect()
+        };
+        assert_eq!(held(), vec![vec![a.id, b.id]]);
+        for (gone, left, name) in [(&a, &b, "A"), (&b, &a, "B")] {
+            sql(format!("UPDATE teams SET deleted = (id = '{}')", gone.id));
+            let all = agenda(&t, None, week).await;
+            let of_match: Vec<&AgendaEvent> = all
+                .iter()
+                .filter(|e| matches!(e.item, AgendaItem::Match { .. }))
+                .collect();
+            assert_eq!(of_match.len(), 1);
+            assert_eq!(of_match[0].team_id, left.id);
+            assert!(matches!(
+                &of_match[0].item,
+                AgendaItem::Match { id, opponent, opponent_team: None, .. }
+                    if *id == m && opponent == name
+            ));
+            assert_eq!(all.len() == 1, gone.id == a.id, "the session of A");
+            assert!(agenda(&t, Some(&gone.id), week).await.is_empty());
+            assert_eq!(held(), vec![vec![left.id]]);
+        }
+        sql("UPDATE teams SET deleted = 1".into());
+        play(&p, m, "2026-11-26T20:00:00Z", "2026-11-26T21:00:00Z", None);
+        assert!(agenda(&t, None, week).await.is_empty());
+        assert!(held().is_empty());
     }
 
     #[tokio::test]

@@ -21,9 +21,9 @@ pub(crate) mod tests {
             sqlite::{
                 Database,
                 archive::{
-                    Contacts, FORMAT, Imported, Kind, MANIFEST, Manifest, MatchPreview, Merged,
-                    Preview, Subject, TrainingMerged, export, export_with, import, manifest,
-                    preview,
+                    Back, Contacts, FORMAT, Imported, Kind, MANIFEST, Manifest, MatchPreview,
+                    Merged, Preview, Subject, TrainingMerged, export, export_with, import,
+                    manifest, preview,
                 },
                 matches::{SqliteMatchReader, SqliteMatchWriter},
                 sets::SqliteSetWriter,
@@ -738,6 +738,7 @@ pub(crate) mod tests {
                 matches: 0,
                 matches_here: 1,
                 training: Default::default(),
+                back: Default::default(),
             }
         );
         assert_eq!(rows(&s.db), before);
@@ -991,6 +992,39 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert!(team.find_player(s.team.players[3].id).unwrap().deleted);
+    }
+
+    /// A competition and a gym removed by themselves stay so, whatever the
+    /// archive says: the matches have them again only if they're restored.
+    #[tokio::test]
+    async fn a_competition_or_a_gym_removed_here_stays_removed() {
+        let s = scouted().await;
+        let gym = crate::tests::gym(&s.db);
+        let cup = new_id();
+        execute(
+            &s.db,
+            &format!(
+                "INSERT INTO competitions (id, name, format) VALUES ('{cup}', 'Cup', 'cup');
+                 UPDATE matches SET competition_id = '{cup}', venue_id = '{gym}';"
+            ),
+        );
+        let now = crate::tests::clock::now();
+        let archive = export(&s.db, Subject::TeamWithMatches(s.team.id), now).unwrap();
+        execute(
+            &s.db,
+            "UPDATE competitions SET deleted = 1; UPDATE venues SET deleted = 1;
+             UPDATE teams SET deleted = 1;",
+        );
+        let before: Vec<String> = rows(&s.db);
+        let imported = import(&s.db, &archive, &en()).unwrap();
+        assert_eq!((imported.matches, imported.back.teams), (1, 1));
+        execute(&s.db, "UPDATE teams SET deleted = 1");
+        let left = |rows: Vec<String>| -> Vec<String> {
+            rows.into_iter()
+                .filter(|r| !r.starts_with("match_summary"))
+                .collect()
+        };
+        assert_eq!(left(rows(&s.db)), left(before));
     }
 
     #[tokio::test]
@@ -1265,6 +1299,7 @@ pub(crate) mod tests {
             matches: 1,
             matches_here: 0,
             training: TrainingMerged::default(),
+            back: Default::default(),
         };
         assert_eq!(imported(Kind::Match).summary(EN), None);
         assert_eq!(
@@ -1284,11 +1319,19 @@ pub(crate) mod tests {
             persons: kept(5, 1, 2),
             members: kept(0, 3, 3),
             competitions: kept(0, 0, 1),
+            back: Back {
+                teams: 1,
+                matches: 12,
+                sessions: 30,
+            },
             ..imported(Kind::Team)
         };
         assert_eq!(
             all.summary(EN).unwrap(),
             [
+                format!("{}: 1", EN.import_teams_back),
+                format!("{}: 12", EN.import_matches_back),
+                format!("{}: 30", EN.import_sessions_back),
                 format!("{}: 4", EN.import_matches_here),
                 format!("{}: 1", EN.import_teams_kept),
                 format!("{}: 2", EN.import_players_kept),

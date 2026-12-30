@@ -8,7 +8,13 @@ use crate::{
     errors::{AppError, IOError, TrainingError},
     places::{place, place_moved, places_after},
     providers::{
-        sqlite::{Database, not_found, sqlite, training_cycles::check_microcycle, update_row},
+        sqlite::{
+            Database, not_found,
+            rows::OF_LIVE_TEAM,
+            sqlite,
+            training_cycles::{check_microcycle, removed_parent},
+            update_row,
+        },
         training_reader::TrainingReader,
         training_writer::TrainingWriter,
     },
@@ -38,8 +44,11 @@ impl SqliteTraining {
     }
 }
 
-pub(crate) const SESSION_COLUMNS: &str =
-    "id, team_id, microcycle_id, series_id, start_local, duration_min,
+/// The microcycle is read only if not removed: the link of one removed
+/// stays in the row, to come back with it (`kept_microcycle`).
+pub(crate) const SESSION_COLUMNS: &str = "id, team_id,
+     (SELECT c.id FROM microcycles c WHERE c.id = microcycle_id AND c.deleted = 0),
+     series_id, start_local, duration_min,
      actual_duration_min, venue_id, title, objectives, notes, final_remarks, status";
 
 pub(crate) fn session_from_row(row: &Row) -> rusqlite::Result<TrainingSession> {
@@ -77,13 +86,15 @@ fn activity_from_row(row: &Row) -> rusqlite::Result<Activity> {
     })
 }
 
-/// The activity not removed, of a session not removed, or an error.
+/// The activity not removed, of a session (and a team) not removed, or an
+/// error.
 fn read_activity(tx: &Transaction, id: &Uuid) -> Result<Activity, AppError> {
     tx.query_row(
         &format!(
             "SELECT {ACTIVITY_COLUMNS} FROM training_activities
              WHERE id = ?1 AND deleted = 0
-               AND session_id IN (SELECT id FROM training_sessions WHERE deleted = 0)"
+               AND session_id IN (SELECT id FROM training_sessions
+                                  WHERE deleted = 0 AND {OF_LIVE_TEAM})"
         ),
         [Sql(*id)],
         activity_from_row,
@@ -133,7 +144,6 @@ fn roster_rows(
     .map_err(sqlite)
 }
 
-/// The session not removed, or an error.
 fn write_status(
     tx: &Transaction,
     session_id: &Uuid,
@@ -142,9 +152,13 @@ fn write_status(
     update_row(tx, "training_sessions", *session_id, &[("status", &status)]).map(|_| ())
 }
 
+/// The session not removed, of a team not removed, or an error.
 pub(crate) fn read_session(tx: &Transaction, id: &Uuid) -> Result<TrainingSession, AppError> {
     tx.query_row(
-        &format!("SELECT {SESSION_COLUMNS} FROM training_sessions WHERE id = ?1 AND deleted = 0"),
+        &format!(
+            "SELECT {SESSION_COLUMNS} FROM training_sessions
+             WHERE id = ?1 AND deleted = 0 AND {OF_LIVE_TEAM}"
+        ),
         [Sql(*id)],
         session_from_row,
     )
@@ -162,11 +176,11 @@ pub(crate) fn session_slots(
     team_id: &Uuid,
     except: Option<&Uuid>,
 ) -> Result<Vec<Slot>, AppError> {
-    tx.prepare(
+    tx.prepare(&format!(
         "SELECT start_local, duration_min FROM training_sessions
-         WHERE team_id = ?1 AND deleted = 0 AND status <> ?3
-           AND (?2 IS NULL OR id <> ?2)",
-    )
+         WHERE team_id = ?1 AND deleted = 0 AND {OF_LIVE_TEAM} AND status <> ?3
+           AND (?2 IS NULL OR id <> ?2)"
+    ))
     .map_err(sqlite)?
     .query_map(
         params![
@@ -385,7 +399,6 @@ fn group_overlap(conflicts: Vec<series::SeriesConflict>) -> AppError {
     TrainingError::Overlap(hit).into()
 }
 
-/// Writes the input on the session; not found if removed.
 /// Whether `input` gives the session another time, or takes it back from
 /// cancelled: only then its slot is checked. Two devices may have made
 /// sessions one on the other: their notes can still be saved.
@@ -411,17 +424,37 @@ fn check_moved_in(
     }
 }
 
+/// The microcycle to write for a session that starts at `start`, `chosen`
+/// the one it's given. None chosen, a removed one it's still linked to
+/// stays, unless the day goes out of it: brought back, it would hold a
+/// session outside its dates.
+fn kept_microcycle(
+    tx: &Transaction,
+    session_id: &Uuid,
+    chosen: Option<Uuid>,
+    start: NaiveDateTime,
+) -> Result<Option<Uuid>, AppError> {
+    match chosen {
+        Some(chosen) => Ok(Some(chosen)),
+        None => Ok(removed_parent(tx, None, session_id)?
+            .filter(|cycle| cycle.window.has_date(start.date()))
+            .map(|cycle| cycle.id)),
+    }
+}
+
+/// Writes the input on the session; not found if removed.
 fn write_session(
     tx: &Transaction,
     session_id: &Uuid,
     input: &SessionInput,
 ) -> Result<TrainingSession, AppError> {
+    let microcycle = kept_microcycle(tx, session_id, input.microcycle_id, input.start)?;
     match update_row(
         tx,
         "training_sessions",
         *session_id,
         &[
-            ("microcycle_id", &input.microcycle_id.map(Sql)),
+            ("microcycle_id", &microcycle.map(Sql)),
             ("start_local", &Sql(input.start)),
             ("duration_min", &input.duration_min),
             ("actual_duration_min", &input.actual_duration_min),
@@ -444,7 +477,8 @@ impl TrainingReader for SqliteTraining {
         self.0.read(|tx| {
             tx.prepare(&format!(
                 "SELECT {SESSION_COLUMNS} FROM training_sessions
-                 WHERE team_id = ?1 AND deleted = 0 ORDER BY start_local, id"
+                 WHERE team_id = ?1 AND deleted = 0 AND {OF_LIVE_TEAM}
+                 ORDER BY start_local, id"
             ))
             .map_err(sqlite)?
             .query_map([Sql(*team_id)], session_from_row)
@@ -463,7 +497,8 @@ impl TrainingReader for SqliteTraining {
             tx.prepare(&format!(
                 "SELECT {ACTIVITY_COLUMNS} FROM training_activities
                  WHERE session_id = ?1 AND deleted = 0
-                   AND session_id IN (SELECT id FROM training_sessions WHERE deleted = 0)
+                   AND session_id IN (SELECT id FROM training_sessions
+                                      WHERE deleted = 0 AND {OF_LIVE_TEAM})
                  ORDER BY position, id"
             ))
             .map_err(sqlite)?
@@ -745,11 +780,14 @@ impl TrainingWriter for SqliteTraining {
                         .iter()
                         .zip(moved)
                         .map(|(session, (start, minutes, venue))| {
+                            let microcycle =
+                                kept_microcycle(tx, &session.id, session.microcycle_id, start)?;
                             update_row(
                                 tx,
                                 "training_sessions",
                                 session.id,
                                 &[
+                                    ("microcycle_id", &microcycle.map(Sql)),
                                     ("start_local", &Sql(start)),
                                     ("duration_min", &minutes),
                                     ("venue_id", &venue.map(Sql)),

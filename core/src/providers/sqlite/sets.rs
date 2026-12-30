@@ -1,7 +1,7 @@
 use crate::ids::NewId;
 use crate::{
     domain::{
-        Event, Side,
+        Event, ScoutingMode, Side,
         adapters::{SetRows, Sides},
         sql::Sql,
     },
@@ -15,8 +15,8 @@ use crate::{
             matches::match_uuid,
             not_found,
             rows::{
-                born_here, events, insert_event, next_seq, remove_event, set_rows, update_event,
-                write_set,
+                born_here, events, insert_event, next_seq, remove_event, set_rows, team_row,
+                update_event, write_set,
             },
             sqlite,
             summary::refresh,
@@ -81,18 +81,20 @@ impl SetReader for SqliteSetReader {
 
 impl SqliteSetReader {
     /// The set scouted on both sides as saved, to scout it again; `None`
-    /// for a set scouted on A alone or not saved.
+    /// for a set scouted on A alone or not saved, and with team B removed:
+    /// its touches count for A, but aren't shown.
     pub fn read_touches(
         &self,
         m: &MatchEntry,
         set_number: u8,
     ) -> Result<Option<Touches>, AppError> {
         let id = match_uuid(&m.id)?;
-        self.db.read(|tx| {
-            Ok(set_rows(tx, id)?
+        self.db.read(|tx| match teams_of(tx, id)?.b_removed {
+            true => Ok(None),
+            false => Ok(set_rows(tx, id)?
                 .iter()
                 .find(|s| s.row.number == set_number)
-                .and_then(SetRows::both))
+                .and_then(SetRows::both)),
         })
     }
 
@@ -131,10 +133,78 @@ fn saved(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<Option<bool
     .map_err(sqlite)
 }
 
-/// The set saved and not removed, or an error.
+/// What of a match says whether its sets can change.
+struct Teams {
+    scouting: ScoutingMode,
+    a_removed: bool,
+    b_removed: bool,
+}
+
+fn teams_of(tx: &Transaction, match_id: Uuid) -> Result<Teams, AppError> {
+    let (a, b, scouting) = tx
+        .query_row(
+            "SELECT team_a, team_b, scouting FROM matches WHERE id = ?1",
+            [Sql(match_id)],
+            |r| {
+                Ok((
+                    r.get::<_, Sql<Uuid>>(0)?.0,
+                    r.get::<_, Option<Sql<Uuid>>>(1)?.map(|b| b.0),
+                    r.get::<_, ScoutingMode>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(sqlite)?
+        .ok_or_else(|| not_found(&format!("match {match_id}")))?;
+    let removed = |team: Uuid| team_row(tx, team).map(|team| team.is_some_and(|team| team.deleted));
+    Ok(Teams {
+        scouting,
+        a_removed: removed(a)?,
+        b_removed: b.map_or(Ok(false), removed)?,
+    })
+}
+
+/// An error when the sets and the touches of the match can't change: team
+/// A is removed (B only sees the match), or B is and both are scouted (its
+/// touches count but aren't shown). They can again once the team is back.
+fn changeable(tx: &Transaction, match_id: Uuid) -> Result<(), AppError> {
+    let teams = teams_of(tx, match_id)?;
+    let removed = match (teams.a_removed, teams.b_removed, teams.scouting) {
+        (true, _, _) => Some("A"),
+        (false, true, ScoutingMode::Both) => Some("B"),
+        _ => None,
+    };
+    match removed {
+        None => Ok(()),
+        Some(side) => Err(AppError::IO(IOError::Msg(format!(
+            "match {match_id}: team {side} is removed, its sets can't change"
+        )))),
+    }
+}
+
+/// The set about to be written whole. One removed is made again: what it
+/// had is undone here, for every write that brings a set back, or its old
+/// touches would come back as the new ones.
+fn about_to_write(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<(), AppError> {
+    changeable(tx, match_id)?;
+    first_scouted_here(tx, match_id)?;
+    match saved(tx, match_id, set_number)? {
+        Some(true) => tx
+            .execute(
+                "UPDATE events SET deleted = 1
+                 WHERE match_id = ?1 AND set_number = ?2 AND deleted = 0",
+                params![Sql(match_id), set_number],
+            )
+            .map(|_| ())
+            .map_err(sqlite),
+        _ => Ok(()),
+    }
+}
+
+/// The set saved and not removed, of a match that can change, or an error.
 fn played(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<(), AppError> {
     match saved(tx, match_id, set_number)? {
-        Some(false) => Ok(()),
+        Some(false) => changeable(tx, match_id),
         _ => Err(not_found(&format!("set {set_number} of match {match_id}"))),
     }
 }
@@ -214,11 +284,13 @@ fn events_of_a(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<Vec<E
         .collect())
 }
 
-/// Whether the set has the lineup of B: scouted on both sides.
+/// Whether the set, not removed, has the lineup of B: scouted on both sides.
 fn on_both_sides(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<bool, AppError> {
     tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM set_lineups
-             WHERE match_id = ?1 AND set_number = ?2 AND side = ?3 AND deleted = 0)",
+        "SELECT EXISTS (SELECT 1 FROM set_lineups l
+             JOIN sets s ON s.match_id = l.match_id AND s.number = l.set_number
+             WHERE l.match_id = ?1 AND l.set_number = ?2 AND l.side = ?3
+               AND l.deleted = 0 AND s.deleted = 0)",
         params![Sql(match_id), set_number, Side::B],
         |row| row.get(0),
     )
@@ -298,8 +370,8 @@ fn first_scouted_here(tx: &Transaction, match_id: Uuid) -> Result<(), AppError> 
 
 #[async_trait]
 impl SetWriter for SqliteSetWriter {
-    /// A removed set with the same number comes back as this one, its old
-    /// events left removed.
+    /// A removed set with the same number comes back as this one, without
+    /// its old events (`about_to_write`).
     async fn create(
         &self,
         m: &MatchEntry,
@@ -329,7 +401,7 @@ impl SetWriter for SqliteSetWriter {
                 self.language.labels().match_already_exists.to_string(),
             ))),
             _ => {
-                first_scouted_here(tx, id)?;
+                about_to_write(tx, id, set_number)?;
                 write_set(tx, &rows)?;
                 append(tx, id, set_number, &set.events, self.db.ids())?;
                 refresh(tx, id)
@@ -351,7 +423,7 @@ impl SetWriter for SqliteSetWriter {
                 self.language.labels().match_already_exists.to_string(),
             ))),
             _ => {
-                first_scouted_here(tx, id)?;
+                about_to_write(tx, id, a.set_number)?;
                 write_set(tx, &rows)?;
                 refresh(tx, id)
             }
@@ -449,8 +521,8 @@ impl SetWriter for SqliteSetWriter {
         let rows = SetRows::of(set, id, self.db.ids())?;
         self.db.write(|tx| {
             of_a_only(tx, id, set.set_number)?;
+            about_to_write(tx, id, set.set_number)?;
             let saved = events_of_a(tx, id, set.set_number)?;
-            first_scouted_here(tx, id)?;
             rewrite(tx, &rows, &saved)?;
             refresh(tx, id)
         })
@@ -485,29 +557,40 @@ impl SetWriter for SqliteSetWriter {
             (None, false) => Err(not_coherent("touches of B without its lineup".into())),
         }?;
         self.db.write(|tx| {
+            about_to_write(tx, id, a.set_number)?;
             let saved = events(tx, id, a.set_number)?;
-            first_scouted_here(tx, id)?;
             rewrite(tx, &rows, &saved)?;
             refresh(tx, id)
         })
     }
 
-    /// Marked removed, with its events.
+    /// Only the set is marked removed: its lineups and its events stay,
+    /// not read, and come back with it. Only the last one: a gap in the
+    /// numbers makes the match unreadable (`numbered`). One removed already,
+    /// or never saved: nothing to do.
     async fn remove(&self, m: &MatchEntry, set_number: u8) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
         self.db.write(|tx| {
+            if saved(tx, id, set_number)? != Some(false) {
+                return Ok(());
+            }
+            changeable(tx, id)?;
+            let last: u8 = tx
+                .query_row(
+                    "SELECT max(number) FROM sets WHERE match_id = ?1 AND deleted = 0",
+                    [Sql(id)],
+                    |row| row.get(0),
+                )
+                .map_err(sqlite)?;
+            if last != set_number {
+                return Err(AppError::IO(IOError::Msg(format!(
+                    "set {set_number} of match {id}: only the last set, {last}, can be removed"
+                ))));
+            }
             tx.execute(
-                "UPDATE events SET deleted = 1
-                 WHERE match_id = ?1 AND set_number = ?2 AND deleted = 0",
+                "UPDATE sets SET deleted = 1 WHERE match_id = ?1 AND number = ?2",
                 params![Sql(id), set_number],
             )
-            .and_then(|_| {
-                tx.execute(
-                    "UPDATE sets SET deleted = 1
-                     WHERE match_id = ?1 AND number = ?2 AND deleted = 0",
-                    params![Sql(id), set_number],
-                )
-            })
             .map_err(sqlite)?;
             refresh(tx, id)
         })

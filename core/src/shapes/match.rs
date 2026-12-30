@@ -89,13 +89,14 @@ impl MatchSummary {
         }
     }
 
-    /// The summary of A's side as team B sees it: `opponent` is A, `home`
+    /// The summary of A's side as team B sees it: `opponent` is A, `team_a`
+    /// its id unless removed, `home`
     /// whether B plays at home, the sets won the other way; nothing to go
     /// on with, as B isn't scouted.
-    pub fn seen_by_b(self, team_a: Uuid, opponent: String, home: bool) -> Self {
+    pub fn seen_by_b(self, team_a: Option<Uuid>, opponent: String, home: bool) -> Self {
         MatchSummary {
             opponent,
-            opponent_team: Some(team_a),
+            opponent_team: team_a,
             home,
             us_wins: self.them_wins,
             them_wins: self.us_wins,

@@ -163,6 +163,7 @@ pub(crate) mod tests {
             matches: added,
             matches_here: 0,
             training: Default::default(),
+            back: Default::default(),
         }
     }
 

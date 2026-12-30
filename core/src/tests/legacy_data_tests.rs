@@ -399,7 +399,7 @@ mod tests {
                     true,
                     m.max_substitutions,
                     "",
-                    vec![],
+                    m.roster.clone(),
                 ),
             )
             .await

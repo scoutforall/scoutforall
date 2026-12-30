@@ -4,7 +4,7 @@
 use crate::{
     domain::{Competition, sql::Sql},
     errors::AppError,
-    providers::sqlite::{Database, not_found, sqlite, update_row},
+    providers::sqlite::{Database, not_found, rows::seen_sql, sqlite, update_row},
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
@@ -33,6 +33,15 @@ pub(crate) fn competition_row(tx: &Transaction, id: Uuid) -> Result<Option<Compe
     )
     .optional()
     .map_err(sqlite)
+}
+
+/// The competition a match says it's played in, none when it's removed.
+pub(crate) fn live_competition(
+    tx: &Transaction,
+    id: Option<Uuid>,
+) -> Result<Option<Competition>, AppError> {
+    let found = id.map(|id| competition_row(tx, id)).transpose()?;
+    Ok(found.flatten().filter(|c| !c.deleted))
 }
 
 /// The competitions not removed, by name, then the most recent season.
@@ -85,15 +94,16 @@ impl SqliteCompetitions {
     }
 
     /// The competitions not removed, as `read_all`, each with how many
-    /// matches not removed are played in it.
+    /// matches seen are played in it.
     pub fn read_counted(&self) -> Result<Vec<(Competition, u32)>, AppError> {
         self.0.read(|tx| {
             let counts: std::collections::HashMap<Uuid, u32> = tx
-                .prepare(
-                    "SELECT competition_id, COUNT(*) FROM matches
-                     WHERE deleted = 0 AND competition_id IS NOT NULL
-                     GROUP BY competition_id",
-                )
+                .prepare(&format!(
+                    "SELECT m.competition_id, COUNT(*) FROM matches m
+                     WHERE {} AND m.competition_id IS NOT NULL
+                     GROUP BY m.competition_id",
+                    seen_sql("m")
+                ))
                 .and_then(|mut statement| {
                     statement
                         .query_map([], |r| Ok((r.get::<_, Sql<Uuid>>(0)?.0, r.get(1)?)))?
@@ -134,8 +144,9 @@ impl SqliteCompetitions {
         })
     }
 
-    /// Removes the competition (only its flag: D7); its matches stay,
-    /// without a competition, their stage and round as they were.
+    /// Removes the competition (only its flag: D7); its matches stay, read
+    /// without a competition, their stage and round as they were: they
+    /// aren't written, and have it again if it comes back.
     pub fn remove(&self, id: Uuid) -> Result<(), AppError> {
         self.0.write(|tx| {
             let changed = tx
@@ -146,13 +157,7 @@ impl SqliteCompetitions {
                 .map_err(sqlite)?;
             match changed {
                 0 => Err(not_found(&format!("competition {id}"))),
-                _ => tx
-                    .execute(
-                        "UPDATE matches SET competition_id = NULL WHERE competition_id = ?1",
-                        [Sql(id)],
-                    )
-                    .map(|_| ())
-                    .map_err(sqlite),
+                _ => Ok(()),
             }
         })
     }

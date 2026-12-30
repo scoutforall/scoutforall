@@ -9,8 +9,9 @@
 //! matches, the video. The notes on the players are in it.
 //!
 //! Importing (all in one transaction, `Imported::training`):
-//! - the team must be here already, else the import is refused
-//!   (`import_team_first`); its row, its roster are never touched;
+//! - the team must have been here, else the import is refused
+//!   (`import_team_first`); its row, its roster are never touched, but a
+//!   team removed here comes back, with all it hid (`archive::Back`);
 //! - the persons are merged as in the other archives (a guest not here is
 //!   made, without a team);
 //! - a row here with the same data is reused, with other data **the local
@@ -28,11 +29,13 @@ use crate::{
     providers::sqlite::{
         Database,
         archive::{
-            CITED, Imported, Kind, Merged, Preview, Row, TEAMS, TrainingMerged, TrainingPreview,
-            agrees_person, columns, deleted, dump, ids, insert, invalid, json_of_ids, local,
-            merge as merge_rows, select, text,
+            CITED, Hidden, Imported, Kind, Merged, Preview, Row, TEAMS, TrainingMerged,
+            TrainingPreview, agrees_person, columns, deleted, dump, ids, insert, invalid,
+            json_of_ids, local, merge as merge_rows, select, text,
         },
-        archive_assets, not_found, sqlite,
+        archive_assets, not_found,
+        rows::team_row,
+        sqlite,
         teams::read_team,
         training::{check_session, read_session},
         training_cycles::{check_cycle, check_microcycle, read_cycle},
@@ -225,6 +228,25 @@ fn attempt(
     fit
 }
 
+/// The row here as an archive would have it: free, when it's linked to a
+/// removed parent.
+fn shown(tx: &Transaction, parent: Option<(&str, &str)>, mut here: Row) -> Result<Row, AppError> {
+    let Some((column, table)) = parent else {
+        return Ok(here);
+    };
+    let removed: bool = tx
+        .query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1 AND deleted = 1)"),
+            [text(&here, column)],
+            |row| row.get(0),
+        )
+        .map_err(sqlite)?;
+    if removed {
+        here.insert(column.into(), Json::Null);
+    }
+    Ok(here)
+}
+
 /// The row of the archive here: reused, kept local, or added when it fits
 /// (see the module); `parent` is the column and the table of its parent.
 fn place(
@@ -236,7 +258,8 @@ fn place(
     check: &dyn Fn(&Transaction, &Uuid) -> Result<(), AppError>,
 ) -> Result<Placed, AppError> {
     let id = Uuid::parse_str(text(row, "id").unwrap_or_default()).map_err(message)?;
-    match local(tx, table, row)? {
+    let here = local(tx, table, row)?.map(|here| shown(tx, parent, here));
+    match here.transpose()? {
         Some(here) if !deleted(&here) && here == *row => return Ok(Placed::Same),
         Some(_) => return Ok(Placed::Kept),
         None if deleted(row) => return Ok(Placed::Same),
@@ -395,17 +418,16 @@ pub(crate) fn merge(
         .map(|(level, name, parent)| table(name).map(|rows| (*level, *name, *parent, rows)))
         .collect::<Result<Vec<_>, _>>()?;
     db.write(|tx| {
-        let here: bool = tx
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM teams WHERE id = ?1 AND deleted = 0)",
-                [&id],
-                |row| row.get(0),
-            )
-            .map_err(sqlite)?;
-        match here {
-            true => Ok(()),
-            false => Err(message(labels.import_team_first)),
+        let hidden = Hidden::read(tx)?;
+        match team_row(tx, team)? {
+            Some(here) if here.deleted => tx
+                .execute("UPDATE teams SET deleted = 0 WHERE id = ?1", [&id])
+                .map(|_| ())
+                .map_err(sqlite),
+            Some(_) => Ok(()),
+            None => Err(message(labels.import_team_first)),
         }?;
+        let back = hidden.back(tx, &[])?;
         merge_rows(tx, "venues", &venues, |local, row| local == row)?;
         let persons = merge_rows(tx, "persons", &persons, agrees_person)?;
         let mut training = TrainingMerged::default();
@@ -465,6 +487,7 @@ pub(crate) fn merge(
             matches: 0,
             matches_here: 0,
             training,
+            back,
         })
     })
 }

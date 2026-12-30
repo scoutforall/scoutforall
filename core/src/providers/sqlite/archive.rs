@@ -13,10 +13,13 @@
 //!   competition; imported where its teams aren't, they're created;
 //! - a **team**: its row, its members, their persons; with its matches,
 //!   those it plays as A or as B, each as above;
-//! - what's removed isn't (teams, matches, sets, events), but a player
-//!   removed from a team that a match of the archive tells of; a person
-//!   removed from every team of the archive shows only the name (the
-//!   person keeps the rest for the other teams, as `player_form::removed`);
+//! - what's removed isn't (teams, matches, sets, events), but what a match
+//!   of the archive tells of: a player removed from a team; a removed team,
+//!   with its flag, its players only those the match tells of, everything
+//!   it scouted (the score comes from there). A match no team sees any more
+//!   (`rows::seen_sql`) isn't there. A person in no team of the archive, or
+//!   only in removed ones, shows only the name (the person keeps the rest
+//!   for the other teams, as `player_form::removed`);
 //! - the **training** of a team is an archive of its own (`contents:
 //!   "training"` in the manifest, `training_archive`): the training rows of
 //!   the team, its row, the persons of the attendance;
@@ -39,14 +42,16 @@
 //! - a row already here with the same data is reused; with other data
 //!   **the local one wins**, counted in `Imported`. A person of the archive
 //!   agrees with the local one when it only lacks some of its details;
-//! - a team, person or competition removed here comes back as the archive
-//!   has it (importing is asked for); a player removed from a team here
-//!   stays removed (it's a fact of the team, not a deletion);
+//! - a team removed here comes back, as the archive has it (importing is
+//!   asked for), with all it hid here: its matches, its training
+//!   (`Back`). What was removed by itself stays removed: a player of a
+//!   team, a competition, a gym, a person for good;
 //! - the members of a team here go after its players, in their order;
 //! - a match here (by id, or by where it was before the database) is
 //!   never overwritten: the archive of a match is refused, the matches of
 //!   a team archive are counted and left. A match removed here comes back
-//!   if the archive has it as it was;
+//!   if the archive has it as it was; one hidden here with its team, seen
+//!   again since the team is back, counts as added;
 //! - each match is read and replayed with the rows of the archive first:
 //!   one that doesn't replay with this version refuses the whole archive,
 //!   a value it doesn't know makes it not valid. What wins here (the
@@ -60,8 +65,13 @@ use crate::{
     legacy::migrate::same,
     localization::{Labels, Language},
     providers::sqlite::{
-        Database, archive_assets, matches::replayed, not_found, rows::match_rows, sqlite, summary,
-        teams::read_team, training_archive,
+        Database, archive_assets,
+        matches::replayed,
+        not_found,
+        rows::{match_rows, seen, seen_sql},
+        sqlite, summary,
+        teams::{read_any_team, read_team},
+        training_archive,
     },
     shapes::{
         r#match::{MatchEntry, MatchStatus},
@@ -76,6 +86,7 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
+use std::collections::HashSet;
 use uuid::Uuid;
 use zip::CompressionMethod::Deflated;
 
@@ -188,6 +199,78 @@ pub struct Imported {
     pub matches_here: usize,
     /// the training of an archive of it
     pub training: TrainingMerged,
+    /// what came back with a team removed here
+    pub back: Back,
+}
+
+/// What came back with the teams removed here that the archive has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Back {
+    pub teams: usize,
+    /// hidden with them, not in the archive (those in it are added)
+    pub matches: usize,
+    pub sessions: usize,
+}
+
+/// What the removed teams hide, before an import brings any back.
+pub(crate) struct Hidden {
+    teams: Vec<String>,
+    matches: HashSet<String>,
+}
+
+impl Hidden {
+    pub(crate) fn read(tx: &Transaction) -> Result<Self, AppError> {
+        Ok(Self {
+            teams: ids(tx, "SELECT id FROM teams WHERE deleted = 1", &[])?,
+            matches: ids(
+                tx,
+                &format!(
+                    "SELECT m.id FROM matches m WHERE m.deleted = 0 AND NOT {}",
+                    seen_sql("m")
+                ),
+                &[],
+            )?
+            .into_iter()
+            .collect(),
+        })
+    }
+
+    /// What of it is back now, but the matches `told` already.
+    pub(crate) fn back(&self, tx: &Transaction, told: &[&str]) -> Result<Back, AppError> {
+        let teams = json_of_ids(&self.teams);
+        let count = |sql: &str, given: &str| -> Result<usize, AppError> {
+            tx.query_row(sql, [given], |row| row.get::<_, i64>(0))
+                .map(|n| usize::try_from(n).unwrap_or_default())
+                .map_err(sqlite)
+        };
+        let matches: Vec<String> = self
+            .matches
+            .iter()
+            .filter(|id| !told.contains(&id.as_str()))
+            .cloned()
+            .collect();
+        Ok(Back {
+            teams: count(
+                "SELECT count(*) FROM teams
+                 WHERE deleted = 0 AND id IN (SELECT value FROM json_each(?1))",
+                &teams,
+            )?,
+            matches: count(
+                &format!(
+                    "SELECT count(*) FROM matches m
+                     WHERE m.id IN (SELECT value FROM json_each(?1)) AND {}",
+                    seen_sql("m")
+                ),
+                &json_of_ids(&matches),
+            )?,
+            sessions: count(
+                "SELECT count(*) FROM training_sessions s JOIN teams t ON t.id = s.team_id
+                 WHERE s.deleted = 0 AND t.deleted = 0
+                   AND t.id IN (SELECT value FROM json_each(?1))",
+                &teams,
+            )?,
+        })
+    }
 }
 
 /// What an import of the training did.
@@ -203,7 +286,8 @@ pub struct TrainingMerged {
 }
 
 impl Imported {
-    /// What to tell of the import, a line each: the matches of a team
+    /// What to tell of the import, a line each: what came back with a
+    /// removed team, the matches of a team
     /// added, those already here, what was here with other data (the local
     /// kept); nothing when there's nothing to tell (a match added).
     pub fn summary(&self, labels: &Labels) -> Option<String> {
@@ -212,6 +296,9 @@ impl Imported {
             Kind::Match => 0,
         };
         let lines: Vec<String> = [
+            (labels.import_teams_back, self.back.teams),
+            (labels.import_matches_back, self.back.matches),
+            (labels.import_sessions_back, self.back.sessions),
             (labels.import_matches_added, added),
             (labels.import_matches_here, self.matches_here),
             (labels.import_sessions_added, self.training.sessions.added),
@@ -338,9 +425,8 @@ fn selection(tx: &Transaction, subject: Subject) -> Result<[String; 3], AppError
             .map_err(sqlite)
     };
     let team_here = "SELECT EXISTS (SELECT 1 FROM teams WHERE id = ?1 AND deleted = 0)";
-    let match_here = "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND deleted = 0)";
     let (matches, team) = match subject {
-        Subject::Match(id) => match exists(match_here, id)? {
+        Subject::Match(id) => match seen(tx, id)? {
             true => Ok((ids_json(&[id]), None)),
             false => Err(not_found(&format!("match {id}"))),
         },
@@ -428,7 +514,11 @@ pub(crate) fn filter(table: &str) -> String {
                      AND s.number = {alias}.set_number AND s.deleted = 0)"
         )
     };
-    let members = format!("team_id IN {TEAMS} AND (deleted = 0 OR person_id IN {CITED})");
+    // of a removed team only who the matches tell of
+    let members = format!(
+        "team_id IN {TEAMS} AND (person_id IN {CITED}
+         OR (deleted = 0 AND team_id IN (SELECT id FROM teams WHERE deleted = 0)))"
+    );
     match table {
         "persons" => {
             format!("id IN {CITED} OR id IN (SELECT person_id FROM team_members WHERE {members})")
@@ -456,8 +546,8 @@ pub(crate) fn filter(table: &str) -> String {
     }
 }
 
-/// The rows of the table chosen by `filter`, in `order`; a person removed
-/// from every team exported shows only the name.
+/// The rows of the table chosen by `filter`, in `order`; a person in no
+/// team exported, but removed ones, shows only the name.
 pub(crate) fn dump(
     tx: &Connection,
     table: &str,
@@ -475,7 +565,8 @@ pub(crate) fn dump(
             let active = ids(
                 tx,
                 &format!(
-                    "SELECT person_id FROM team_members WHERE team_id IN {TEAMS} AND deleted = 0"
+                    "SELECT person_id FROM team_members WHERE team_id IN {TEAMS} AND deleted = 0
+                     AND team_id IN (SELECT id FROM teams WHERE deleted = 0)"
                 ),
                 params,
             )?;
@@ -683,7 +774,7 @@ pub fn preview(
         }
         (Kind::Match, _) => {
             let rows = match_rows(tx, manifest.id)?.ok_or_else(missing)?;
-            let team = read_team(tx, &rows.row.team_a)?;
+            let team = read_any_team(tx, &rows.row.team_a)?;
             let (entry, status) = replayed(tx, &team, &manifest.id.to_string(), language)?;
             Preview::Match(Box::new(MatchPreview {
                 team,
@@ -859,6 +950,7 @@ pub(crate) fn merge_staged(
         return Err(invalid(labels, format!("{kind:?} {subject}")));
     }
     db.write(|tx| {
+        let hidden = Hidden::read(tx)?;
         // the gyms: the local ones win, the pin included
         merge(tx, "venues", of("venues"), |local, row| local == row)?;
         let persons = merge(tx, "persons", of("persons"), agrees_person)?;
@@ -875,17 +967,23 @@ pub(crate) fn merge_staged(
             matches: 0,
             matches_here: 0,
             training: TrainingMerged::default(),
+            back: Back::default(),
         };
         archive_assets::adopt(tx, &staged, &images, db.ids())?;
         for m in of("matches") {
-            let added = merge_match(tx, &staged, m, &of)?;
+            let added = merge_match(tx, &staged, m, &of, &hidden)?;
             match added {
                 true => imported.matches += 1,
                 false => imported.matches_here += 1,
             }
         }
+        let told: Vec<&str> = of("matches").iter().filter_map(|m| text(m, "id")).collect();
+        imported.back = hidden.back(tx, &told)?;
+        // the match of the file here already is nothing to import, unless
+        // the file brought back a team of it
+        let nothing = imported.back.teams == 0 || !seen(tx, id)?;
         match (kind, imported.matches_here) {
-            (Kind::Match, 1..) => Err(AppError::IO(IOError::Msg(
+            (Kind::Match, 1..) if nothing => Err(AppError::IO(IOError::Msg(
                 labels.match_already_exists.to_string(),
             ))),
             _ => Ok(imported),
@@ -937,7 +1035,7 @@ pub(crate) fn staged_replays(
         text(m, "team_a").unwrap_or_default(),
     );
     let team = Uuid::parse_str(team).map_err(|e| invalid(labels, e))?;
-    match read_team(staged, &team).and_then(|team| replayed(staged, &team, id, language)) {
+    match read_any_team(staged, &team).and_then(|team| replayed(staged, &team, id, language)) {
         Ok(_) => Ok(()),
         Err(AppError::Match(e)) => Err(AppError::Match(e)),
         Err(e) => Err(invalid(labels, e)),
@@ -1019,8 +1117,8 @@ pub(crate) fn agrees_person(local: &Row, row: &Row) -> bool {
 }
 
 /// The rows of a table with a key of their own (persons, teams,
-/// competitions) here: added when missing or removed here, otherwise the
-/// local ones win. A person removed from the registry never comes back
+/// competitions, gyms) here: added when missing, otherwise the local ones
+/// win. Of those removed here only a team comes back; a person never does
 /// (D16): what they were is gone for good.
 pub(crate) fn merge(
     tx: &Connection,
@@ -1051,7 +1149,9 @@ pub(crate) fn merge(
         }
         let written = match &here {
             None => insert(tx, table, &known, row).map(|()| true),
-            Some(l) if deleted(l) && !deleted(row) => update(tx, table, row).map(|()| true),
+            Some(l) if table == "teams" && deleted(l) && !deleted(row) => {
+                update(tx, table, row).map(|()| true)
+            }
             Some(_) => Ok(false),
         }
         .map_err(|e| AppError::IO(IOError::Msg(e)))?;
@@ -1147,13 +1247,15 @@ fn merge_members(tx: &Connection, rows: &[Row]) -> Result<Merged, AppError> {
 /// The match added with its rows, unless it's here (by id, or by where it
 /// was before the database): whether it's added. One removed here comes
 /// back when the archive has it as it was (but the ids of the events: an
-/// archive of a version before gives them new). Its row in the cache of the
-/// lists is written.
+/// archive of a version before gives them new). One `hidden` before with
+/// its team, seen now, is added too. Its row in the cache of the lists is
+/// written.
 fn merge_match<'a>(
     tx: &Transaction,
     staged: &Transaction,
     m: &Row,
     of: &dyn Fn(&str) -> &'a [Row],
+    hidden: &Hidden,
 ) -> Result<bool, AppError> {
     let id = text(m, "id").unwrap_or_default();
     let here: Option<(String, bool)> = tx
@@ -1195,6 +1297,12 @@ fn merge_match<'a>(
                     .map(|_| false)
                     .map_err(sqlite),
             }
+        }
+        Some((here, false)) if hidden.matches.contains(&here) => {
+            let here =
+                Uuid::parse_str(&here).map_err(|e| AppError::IO(IOError::Msg(e.to_string())))?;
+            summary::refresh(tx, here)?;
+            seen(tx, here)
         }
         Some(_) => Ok(false),
     }

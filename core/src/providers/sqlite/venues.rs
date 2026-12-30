@@ -151,29 +151,27 @@ pub(crate) fn occupations(
         .map_err(sqlite)?;
     let matches: Vec<Occupation> = tx
         .prepare(
-            "SELECT m.venue_id, m.id, m.team_a, ta.name, m.team_b, tb.name, m.start,
+            // the teams not removed: of a match seen, one at least
+            "SELECT m.venue_id, m.id, ta.id, ta.name, tb.id, tb.name, m.start,
                     m.duration_min
-             FROM matches m JOIN teams ta ON ta.id = m.team_a
+             FROM matches m LEFT JOIN teams ta ON ta.id = m.team_a AND ta.deleted = 0
                   LEFT JOIN teams tb ON tb.id = m.team_b AND tb.deleted = 0
-             WHERE m.deleted = 0 AND ta.deleted = 0 AND m.venue_id IS NOT NULL
-               AND (?1 IS NULL OR m.venue_id = ?1)
+             WHERE m.deleted = 0 AND (ta.id IS NOT NULL OR tb.id IS NOT NULL)
+               AND m.venue_id IS NOT NULL AND (?1 IS NULL OR m.venue_id = ?1)
                AND NOT EXISTS (SELECT 1 FROM sets s WHERE s.match_id = m.id AND s.deleted = 0)",
         )
         .map_err(sqlite)?
         .query_map(params![venue.map(|v| Sql(*v))], |row| {
-            let b = match (
-                row.get::<_, Option<Sql<Uuid>>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-            ) {
-                (Some(id), Some(name)) => Some((id.0, name)),
-                _ => None,
+            let team = |id: usize| -> rusqlite::Result<Option<(Uuid, String)>> {
+                Ok(row
+                    .get::<_, Option<Sql<Uuid>>>(id)?
+                    .map(|team| team.0)
+                    .zip(row.get::<_, Option<String>>(id + 1)?))
             };
             Ok(Occupation {
                 venue: row.get::<_, Sql<Uuid>>(0)?.0,
                 item: row.get::<_, Sql<Uuid>>(1)?.0,
-                teams: std::iter::once((row.get::<_, Sql<Uuid>>(2)?.0, row.get(3)?))
-                    .chain(b)
-                    .collect(),
+                teams: team(2)?.into_iter().chain(team(4)?).collect(),
                 slot: Slot::match_of(
                     row.get::<_, Sql<DateTime<FixedOffset>>>(6)?.0.naive_local(),
                     row.get(7)?,

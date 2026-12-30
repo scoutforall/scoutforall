@@ -74,6 +74,6 @@ pub trait SetWriter {
         b: Option<&SetEntry>,
         touches: &[(Side, EventEntry)],
     ) -> Result<(), AppError>;
-    /// Removes the set, if saved: its descriptor, then its events.
+    /// Removes the set, if saved: only the last one, with what it has.
     async fn remove(&self, m: &MatchEntry, set_number: u8) -> Result<(), AppError>;
 }

@@ -1,20 +1,25 @@
-//! Removals on the database (TODO/001, step 16, D16): a team takes with it
-//! only its matches against a name, the others stay to the other team (B
-//! becoming A when the removed one was A); a person removed from the
+//! Removals on the database (D16; TODO/000, phase 1, point 5): of a team
+//! only its flag is written, the rest is told by who reads and comes back
+//! with it. Its matches against a name are hidden, the others stay to the
+//! other team: B sees those of a removed A, without changing them; A has a
+//! removed B as a name, its touches counting all the same; a person removed from the
 //! registry keeps only its id, and the matches played keep them as an
 //! anonymous player; a match is removed by either team, with its video.
 
 #[cfg(test)]
 mod tests {
-    use crate::shapes::r#match::MatchSummary;
     use crate::tests::PutTeam;
     use crate::tests::ids::{new_id, sequence};
     use crate::tests::video_sql::without_ids;
     use crate::{
-        analytics::queue::{PendingUpload, UploadQueue},
+        analytics::{
+            queue::{PendingUpload, UploadQueue},
+            upload::UploadSource,
+        },
         constants::DEFAULT_MAX_SUBSTITUTIONS,
-        domain::sql::Sql,
+        domain::{Side, TeamRef, sql::Sql},
         localization::Language,
+        match_form::{MatchForm, MatchInput, Opponent},
         providers::{
             match_reader::MatchReader,
             match_writer::MatchWriter,
@@ -23,22 +28,25 @@ mod tests {
             set_writer::SetWriter,
             sqlite::{
                 Database,
-                archive::{Subject, export},
+                archive::{Back, Contacts, Subject, export, import},
                 matches::{SqliteMatchReader, SqliteMatchWriter},
                 persons::SqlitePersons,
                 queue::SqliteQueue,
-                sets::SqliteSetWriter,
+                sets::{SqliteSetReader, SqliteSetWriter},
                 sqlite,
                 teams::{SqliteTeamReader, SqliteTeamWriter, TeamRemoval},
+                upload::SqliteUploads,
                 video::SqliteVideoProfiles,
+                whole_archive::{self, contents},
             },
             team_reader::TeamReader,
             team_writer::{TeamInput, TeamWriter},
         },
         shapes::{
             enums::{EvalEnum, EventTypeEnum, RoleEnum, TeamSideEnum},
-            r#match::MatchEntry,
+            r#match::{MatchEntry, PlayedMatch},
             player::PlayerEntry,
+            set::SetEntry,
             snapshot::EventEntry,
             team::TeamEntry,
             technique::{ServeTypeEnum, TechniqueEnum},
@@ -425,12 +433,12 @@ mod tests {
 
         // and the removal does what the confirmation said
         p.team_writer.remove(&a.id).await.unwrap();
-        assert_eq!(
-            count(&p.db, "SELECT count(*) FROM matches WHERE deleted = 0"),
-            3
-        );
-        assert_eq!(p.matches.read_all(&b).await.unwrap().len(), 1);
-        assert_eq!(p.matches.read_all(&c).await.unwrap().len(), 2);
+        assert_eq!(p.teams.removal(&a.id).unwrap(), TeamRemoval::default());
+        assert_eq!(p.matches.played(&a).await.unwrap().len(), 0);
+        assert_eq!(p.matches.played(&b).await.unwrap().len(), 1);
+        assert_eq!(p.matches.played(&c).await.unwrap().len(), 2);
+        // b has now the match alone: it would go with it
+        assert_eq!(p.teams.removal(&b.id).unwrap().removed, 1);
     }
 
     /// The matches against a name go with the team, their video no longer read;
@@ -451,14 +459,18 @@ mod tests {
 
         p.team_writer.remove(&a.id).await.unwrap();
         assert!(!p.teams.exists(&a.id).await.unwrap());
+        assert!(p.matches.read_all(&a).await.unwrap().is_empty());
+        assert!(p.matches.played(&a).await.unwrap().is_empty());
+        assert!(!p.matches.exists(&a, &m.id).await.unwrap());
+        assert_eq!(p.videos.uses().await.unwrap().len(), 1);
+        // the match and its video stay as they are, to come back
         assert_eq!(
             count(
                 &p.db,
                 &format!("SELECT deleted FROM matches WHERE id = '{}'", m.id)
             ),
-            1
+            0
         );
-        // the video stays, to come back with the match
         assert_eq!(video_rows(&p.db), (2, 2, 2));
         assert!(p.videos.read(&a.id, &m.id).await.is_err());
         assert_eq!(
@@ -484,370 +496,627 @@ mod tests {
         assert_eq!(state(&p.db), before);
     }
 
-    /// Team B removed: the match stays to A against B's name, scouted
-    /// only on A's side: B's touches, lineups and roster are lost, A's
-    /// replay doesn't change, nor its video or its upload.
+    /// The rows of all the tables, but the caches and the flag of the teams:
+    /// what a removal of a team leaves as it is.
+    fn untouched(db: &Database) -> Vec<String> {
+        state(db)
+            .into_iter()
+            .filter(|t| !t.contains("FROM teams") && !t.contains("FROM match_summary"))
+            .collect()
+    }
+
+    fn bring_back(db: &Database, team: &TeamEntry) {
+        execute(
+            db,
+            &format!("UPDATE teams SET deleted = 0 WHERE id = '{}'", team.id),
+        );
+    }
+
+    /// Everything a team is told of its matches.
+    async fn told(p: &P, team: &TeamEntry) -> (Vec<PlayedMatch>, Vec<MatchEntry>) {
+        (
+            p.matches
+                .played(team)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(Result::unwrap)
+                .collect(),
+            p.matches.read_scouted(team).await.unwrap(),
+        )
+    }
+
+    /// Team B removed, only A scouted: for A it's a name, the match changes
+    /// as any other, and the form saved as it is keeps the link.
     #[tokio::test]
     async fn a_team_b_removed_becomes_its_name() {
         let p = providers();
         let a = team(&p, "A", players("a")).await;
         let b = team(&p, "Volley Pisa", players("b")).await;
         let m = scouted(&p, &a).await;
-        against(&p.db, &m, &b, true);
+        against(&p.db, &m, &b, false);
         p.videos.write(&a.id, &m.id, &video()).await.unwrap();
         queue(&p, &[&m], &a).await;
         let before = p.matches.read_single(&a, &m.id).await.unwrap();
-        assert_eq!(before.opponent, "Volley Pisa");
-        let summaries = p.matches.read_summaries(&a).await.unwrap();
+        let seen = (told(&p, &a).await, told(&p, &b).await);
+        let rows = untouched(&p.db);
 
         p.team_writer.remove(&b.id).await.unwrap();
-        let after = p.matches.read_single(&a, &m.id).await.unwrap();
-        assert_eq!(after, before);
+        assert_eq!(untouched(&p.db), rows);
+        assert_eq!(p.matches.read_single(&a, &m.id).await.unwrap(), before);
+        let (listed, _) = told(&p, &a).await;
         assert_eq!(
-            replayed(&after),
-            vec![(
-                vec![EventTypeEnum::S, EventTypeEnum::OE],
-                1,
-                0,
-                TeamSideEnum::Us
-            )]
+            (
+                listed[0].summary.opponent.as_str(),
+                listed[0].summary.opponent_team
+            ),
+            ("Volley Pisa", None)
         );
-        // the same summaries, the opponent now a name with no team
-        let summaries: Vec<_> = summaries
-            .into_iter()
-            .map(|listed| {
-                listed.map(|summary| MatchSummary {
-                    opponent_team: None,
-                    ..summary
-                })
-            })
-            .collect();
-        assert_eq!(p.matches.read_summaries(&a).await.unwrap(), summaries);
-        let id = &m.id;
-        for (sql, expected) in [
-            (
-                format!(
-                    "SELECT count(*) FROM matches WHERE id = '{id}' AND team_a = '{}'
-                     AND team_b IS NULL AND team_b_name = 'Volley Pisa' AND scouting = 'a'
-                     AND home = 'a' AND deleted = 0",
-                    a.id
-                ),
-                1,
-            ),
-            (
-                format!("SELECT count(*) FROM events WHERE match_id = '{id}' AND side = 'b'"),
-                1,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM events WHERE match_id = '{id}' AND side = 'b'
-                     AND deleted = 0"
-                ),
-                0,
-            ),
-            (
-                format!("SELECT count(*) FROM events WHERE match_id = '{id}' AND deleted = 0"),
-                2,
-            ),
-            (
-                format!("SELECT count(*) FROM set_lineups WHERE match_id = '{id}' AND deleted = 0"),
-                1,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM match_roster WHERE match_id = '{id}'
-                     AND team_id = '{}' AND deleted = 0",
-                    b.id
-                ),
-                0,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM match_roster WHERE match_id = '{id}' AND deleted = 0"
-                ),
-                7,
-            ),
-            (
-                format!("SELECT count(*) FROM match_summary WHERE match_id = '{id}'"),
-                1,
-            ),
-        ] {
-            assert_eq!(count(&p.db, &sql), expected, "{sql}");
+        assert_eq!(p.queue.load().await.unwrap().pending().len(), 1);
+        assert!(p.videos.read(&a.id, &m.id).await.is_ok());
+
+        // the form tells a name; saved as it is, B is still linked
+        let (row, _) = p.matches.details(&a, &m.id).unwrap();
+        assert_eq!(row.team_b, TeamRef::Name("Volley Pisa".into()));
+        let form = MatchForm::of(&before, &row, None);
+        assert_eq!(form.opponent_team, None);
+        let input = MatchForm {
+            notes: "a note".into(),
+            ..form
         }
-        assert_eq!(video_rows(&p.db), (1, 1, 1));
-        let queued = p.queue.load().await.unwrap();
-        assert_eq!(queued.pending().len(), 1);
-        assert_eq!(queued.pending()[0].team_id, a.id);
-        // B's persons stay in the registry
+        .validate(&a, Some(&before))
+        .unwrap();
+        p.match_writer.update(&m, input.clone()).await.unwrap();
+        // the sets change as those of any match against a name
+        p.set_writer
+            .append_event(&m, 1, &their_error())
+            .await
+            .unwrap();
+        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        bring_back(&p.db, &b);
         assert_eq!(
-            count(
-                &p.db,
-                "SELECT count(*) FROM persons WHERE name LIKE 'b %' AND deleted = 0"
-            ),
-            7
+            (told(&p, &a).await.0, told(&p, &b).await.0),
+            (seen.0.0, seen.1.0)
+        );
+
+        // another name written instead: the link is lost
+        p.team_writer.remove(&b.id).await.unwrap();
+        let other = MatchInput {
+            opponent: Opponent::Name("Arezzo".into()),
+            ..input
+        };
+        p.match_writer.update(&m, other).await.unwrap();
+        assert_eq!(
+            count(&p.db, "SELECT count(*) FROM matches WHERE team_b IS NULL"),
+            1
         );
     }
 
-    /// Team A removed, only A scouted: B becomes A against A's name, the
-    /// court seen from B; what A scouted is lost (D16, decided at step
-    /// 16), so the match is played and not scouted, no longer waiting to
-    /// be uploaded. The video stays with the match.
+    /// Both scouted, a point told only by B's touch: with B removed A keeps
+    /// its score, B's side isn't shown, and the sets can't change until B
+    /// is back.
     #[tokio::test]
-    async fn a_team_a_removed_leaves_the_match_to_b() {
+    async fn the_touches_of_a_removed_b_still_count() {
         let p = providers();
-        let a = team(&p, "Cortona", players("a")).await;
+        let a = team(&p, "A", players("a")).await;
         let b = team(&p, "B", players("b")).await;
         let m = scouted(&p, &a).await;
-        let other = scouted(&p, &b).await;
-        against(&p.db, &m, &b, false);
-        p.videos.write(&a.id, &m.id, &video()).await.unwrap();
-        queue(&p, &[&m, &other], &a).await;
-        assert!(p.matches.read_all(&b).await.unwrap().len() == 1);
+        // B's touches: only they tell the point
+        execute(&p.db, "UPDATE events SET deleted = 1 WHERE seq = 1");
+        against(&p.db, &m, &b, true);
+        let before = p.matches.read_single(&a, &m.id).await.unwrap();
+        let score = |m: &MatchEntry| (replayed(m)[0].1, replayed(m)[0].2);
+        assert_eq!(score(&before), (1, 0));
+        let seen = (told(&p, &a).await, told(&p, &b).await);
+        assert!(p.matches.read_of_b(&a, &m.id).unwrap().is_some());
+        let rows = untouched(&p.db);
+        let uploads = SqliteUploads::new(p.db.clone(), Language::default());
+        let sent = async || uploads.read(&a.id, &m.id).await.unwrap();
+        assert!(sent().await.side_b.is_some());
 
-        p.team_writer.remove(&a.id).await.unwrap();
-        let left = p.matches.read_all(&b).await.unwrap();
-        let mut expected = vec![m.id.clone(), other.id.clone()];
-        expected.sort_by_key(|id| (id != &m.id, id.clone()));
-        let mut found = ids(&left);
-        found.sort_by_key(|id| (id != &m.id, id.clone()));
-        assert_eq!(found, expected);
-        let back = p.matches.read_single(&b, &m.id).await.unwrap();
-        assert_eq!(back.opponent, "Cortona");
-        assert!(!back.home);
-        assert!(back.sets.is_empty());
-        assert_eq!(back.date, m.date);
-        assert!(back.team.players.iter().all(|p| p.name.starts_with("b ")));
-        let summary = p
-            .matches
-            .read_summaries(&b)
-            .await
-            .unwrap()
-            .into_iter()
-            .flatten()
-            .find(|s| s.id == m.id)
-            .unwrap();
-        assert_eq!(
-            (
-                summary.sets,
-                summary.us_wins,
-                summary.them_wins,
-                summary.opponent.as_str()
-            ),
-            (0, 0, 0, "Cortona")
-        );
-        let id = &m.id;
-        for (sql, expected) in [
-            (
-                format!(
-                    "SELECT count(*) FROM matches WHERE id = '{id}' AND team_a = '{}'
-                     AND team_b IS NULL AND team_b_name = 'Cortona' AND home = 'b'
-                     AND scouting = 'a'",
-                    b.id
-                ),
-                1,
-            ),
-            // A's touches, now on side b, lost
-            (
-                format!(
-                    "SELECT count(*) FROM events WHERE match_id = '{id}' AND side = 'b'
-                     AND deleted = 1"
-                ),
-                2,
-            ),
-            (
-                format!("SELECT count(*) FROM events WHERE match_id = '{id}'"),
-                2,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM sets WHERE match_id = '{id}' AND deleted = 1
-                     AND serving = 'b'"
-                ),
-                1,
-            ),
-            (
-                format!("SELECT count(*) FROM set_lineups WHERE match_id = '{id}' AND deleted = 0"),
-                0,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM match_roster WHERE match_id = '{id}' AND deleted = 0"
-                ),
-                0,
-            ),
-            (
-                format!("SELECT legacy_id IS NULL FROM matches WHERE id = '{id}'"),
-                1,
-            ),
-        ] {
-            assert_eq!(count(&p.db, &sql), expected, "{sql}");
+        p.team_writer.remove(&b.id).await.unwrap();
+        assert_eq!(untouched(&p.db), rows);
+        // the statistics sent are of A only
+        assert!(sent().await.side_b.is_none());
+        let after = p.matches.read_single(&a, &m.id).await.unwrap();
+        assert_eq!(after, before);
+        assert_eq!(p.matches.read_of_b(&a, &m.id).unwrap(), None);
+        assert!(p.matches.both_matches(&a).unwrap().is_empty());
+        assert!(p.matches.origins_of_b(&a, &m.id).unwrap().is_empty());
+        let sets = SqliteSetReader::new(p.db.clone(), Language::default());
+        assert!(sets.read_touches(&m, 1).unwrap().is_none());
+
+        let set = after.sets[0].clone();
+        let again = SetEntry {
+            set_number: 2,
+            ..set.clone()
+        };
+        let w = &p.set_writer;
+        assert!(w.append_event(&m, 1, &their_error()).await.is_err());
+        let touch = w.append_touch(&m, 1, Side::A, &their_error()).await;
+        assert!(touch.is_err());
+        assert!(w.remove_last_touch(&m, 1).await.is_err());
+        assert!(w.update(&m, &set).await.is_err());
+        assert!(w.update_sides(&m, &set, None, &[]).await.is_err());
+        assert!(w.create_both(&m, &again, &again).await.is_err());
+        assert!(w.remove(&m, 1).await.is_err());
+        assert!(p.match_writer.save_roster_of_b(&m, &[]).await.is_err());
+        assert_eq!(untouched(&p.db), rows);
+
+        // its own data can, B staying who it is
+        let (row, _) = p.matches.details(&a, &m.id).unwrap();
+        let form = MatchForm::of(&after, &row, None);
+        let input = MatchForm {
+            notes: "a note".into(),
+            ..form
         }
-        let queued = p.queue.load().await.unwrap();
-        let queued: Vec<&str> = queued
-            .pending()
-            .iter()
-            .map(|q| q.match_id.as_str())
-            .collect();
-        assert_eq!(queued, vec![other.id.as_str()]);
-        assert_eq!(video_rows(&p.db), (1, 1, 1));
-        // the correction was of an event of A: no longer read
-        assert_eq!(
-            without_ids(p.videos.read(&b.id, &m.id).await.unwrap()),
-            StoredProfile::Profile(VideoProfile {
-                corrections: vec![],
-                ..video()
-            })
-        );
-        // the persons of A stay, with their memberships
-        assert_eq!(
-            count(
-                &p.db,
-                &format!(
-                    "SELECT count(*) FROM team_members WHERE team_id = '{}' AND deleted = 0",
-                    a.id
-                )
-            ),
-            7
-        );
-        assert_eq!(
-            count(
-                &p.db,
-                "SELECT count(*) FROM persons WHERE name LIKE 'a %' AND deleted = 0
-                 AND notes = 'notes'"
-            ),
-            7
-        );
+        .validate(&a, Some(&after))
+        .unwrap();
+        p.match_writer.update(&m, input.clone()).await.unwrap();
+        let other = MatchInput {
+            opponent: Opponent::Name("Arezzo".into()),
+            ..input
+        };
+        assert!(p.match_writer.update(&m, other).await.is_err());
+
+        bring_back(&p.db, &b);
+        execute(&p.db, "UPDATE matches SET notes = ''");
+        assert_eq!((told(&p, &a).await, told(&p, &b).await), seen);
+        assert!(w.remove_last_touch(&m, 1).await.unwrap().is_some());
     }
 
-    /// Team A removed, both scouted: B's touches become A's, with its
-    /// lineup and its roster, and replay from B's side.
+    /// Team A removed: B sees the match as it was, its opponent a name; it
+    /// removes it and nothing else. It all comes back with A.
     #[tokio::test]
-    async fn with_both_scouted_b_keeps_its_touches() {
+    async fn b_only_sees_the_match_of_a_removed_a() {
+        for both in [false, true] {
+            let p = providers();
+            let a = team(&p, "Cortona", players("a")).await;
+            let b = team(&p, "B", players("b")).await;
+            let m = scouted(&p, &a).await;
+            let other = scouted(&p, &b).await;
+            against(&p.db, &m, &b, both);
+            p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+            queue(&p, &[&m, &other], &a).await;
+            let seen = (told(&p, &a).await, told(&p, &b).await);
+            let queued = p.queue.load().await.unwrap();
+            let rows = untouched(&p.db);
+
+            p.team_writer.remove(&a.id).await.unwrap();
+            assert_eq!(untouched(&p.db), rows);
+            assert_eq!(told(&p, &a).await, (vec![], vec![]));
+            let (listed, scouted) = told(&p, &b).await;
+            let of_a = listed.iter().find(|l| l.summary.id == m.id).unwrap();
+            assert_eq!(of_a.scouted_by, Some(a.id));
+            assert_eq!(of_a.summary.opponent, "Cortona");
+            assert_eq!(of_a.summary.opponent_team, None);
+            assert_eq!(of_a.summary.sets, 1);
+            // the statistics of B, when it's scouted
+            assert_eq!(scouted, seen.1.1);
+            let (team_a, home) = p.matches.played_as_b(&b, &m.id).unwrap().unwrap();
+            assert_eq!((team_a.id, home), (a.id, false));
+            // the other is still to be sent, that of A waits
+            let left = p.queue.load().await.unwrap();
+            assert_eq!(left.pending().len(), 1);
+            p.queue.save(&left).await.unwrap();
+
+            let input = MatchInput::against("Cortona", m.date, true, 6, "", m.roster.clone());
+            assert!(p.match_writer.update(&m, input).await.is_err());
+            let venue = p.match_writer.save_venue_named(&m, "Gym", "").await;
+            assert!(venue.is_err());
+            let w = &p.set_writer;
+            assert!(w.append_event(&m, 1, &their_error()).await.is_err());
+            assert!(w.update(&m, &m.sets[0]).await.is_err());
+            assert!(p.videos.read(&a.id, &m.id).await.is_err());
+            assert!(p.videos.write(&b.id, &m.id, &video()).await.is_err());
+            // B may import its own file of that match
+            let day = m.date.date_naive();
+            let there = p.matches.played_on(&[b.id], day).await.unwrap();
+            assert!(there.iter().all(|t| t.id != m.id));
+
+            bring_back(&p.db, &a);
+            assert_eq!((told(&p, &a).await, told(&p, &b).await), seen, "{both}");
+            let back = p.queue.load().await.unwrap();
+            assert_eq!(back.pending().len(), queued.pending().len());
+
+            p.team_writer.remove(&a.id).await.unwrap();
+            p.match_writer.remove(&b.id, &m.id).await.unwrap();
+            assert!(told(&p, &b).await.0.iter().all(|l| l.summary.id != m.id));
+        }
+    }
+
+    /// Both teams removed: nobody sees the match, until one is back.
+    #[tokio::test]
+    async fn a_match_of_two_removed_teams_is_hidden() {
         let p = providers();
         let a = team(&p, "A", players("a")).await;
         let b = team(&p, "B", players("b")).await;
         let m = scouted(&p, &a).await;
         against(&p.db, &m, &b, true);
-        // a second set without B's lineup: nothing of B, lost
-        let ids: Vec<Uuid> = a.players.iter().map(|p| p.id).collect();
-        let first = p.matches.read_single(&a, &m.id).await.unwrap();
-        p.set_writer
-            .create(
-                &first,
-                2,
-                TeamSideEnum::Them,
-                ids[..6].try_into().unwrap(),
-                ids[6],
-                None,
-                ids[0],
-                vec![their_error()],
-            )
-            .await
-            .unwrap();
-
+        p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+        let id: Uuid = m.id.parse().unwrap();
+        let now = crate::tests::clock::now;
         p.team_writer.remove(&a.id).await.unwrap();
-        let back = p.matches.read_single(&b, &m.id).await.unwrap();
-        assert_eq!(
-            replayed(&back),
-            vec![(vec![EventTypeEnum::P], 0, 1, TeamSideEnum::Them)]
-        );
-        let lineup = &back.sets[0].initial_positions;
-        let b_ids: Vec<Uuid> = b.players.iter().map(|p| p.id).collect();
-        assert_eq!(lineup.as_slice(), &b_ids[..6]);
-        assert_eq!(back.roster, b_ids);
-        assert_eq!(back.opponent, "A");
-        let id = &m.id;
-        for (sql, expected) in [
-            (
-                format!(
-                    "SELECT count(*) FROM matches WHERE id = '{id}' AND scouting = 'a'
-                     AND home = 'b'"
-                ),
-                1,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM events WHERE match_id = '{id}' AND side = 'a'
-                     AND deleted = 0"
-                ),
-                1,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM events WHERE match_id = '{id}' AND side = 'b'
-                     AND deleted = 1"
-                ),
-                3,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM set_lineups WHERE match_id = '{id}' AND side = 'a' AND deleted = 0"
-                ),
-                1,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM sets WHERE match_id = '{id}' AND number = 2
-                     AND deleted = 1 AND serving = 'a'"
-                ),
-                1,
-            ),
-            (
-                format!(
-                    "SELECT count(*) FROM sets WHERE match_id = '{id}' AND number = 1
-                     AND deleted = 0 AND serving = 'b'"
-                ),
-                1,
-            ),
-        ] {
-            assert_eq!(count(&p.db, &sql), expected, "{sql}");
+        assert!(export(&p.db, Subject::Match(id), now()).is_ok());
+        p.team_writer.remove(&b.id).await.unwrap();
+        assert!(export(&p.db, Subject::Match(id), now()).is_err());
+        assert!(p.videos.uses().await.unwrap().is_empty());
+        assert!(p.videos.pending_identities().await.unwrap().is_empty());
+        bring_back(&p.db, &b);
+        assert_eq!(told(&p, &b).await.0.len(), 1);
+        assert_eq!(told(&p, &b).await.1.len(), 1);
+    }
+
+    /// A set removed hides its touches, the last one only; made again, the
+    /// old ones never come back.
+    #[tokio::test]
+    async fn a_set_removed_is_brought_back_or_made_again() {
+        let p = providers();
+        let a = team(&p, "A", players("a")).await;
+        let m = scouted(&p, &a).await;
+        let ids: Vec<Uuid> = a.players.iter().map(|p| p.id).collect();
+        let make = async |number: u8, events: Vec<EventEntry>| {
+            p.set_writer
+                .create(
+                    &m,
+                    number,
+                    TeamSideEnum::Us,
+                    ids[..6].try_into().unwrap(),
+                    ids[6],
+                    None,
+                    ids[0],
+                    events,
+                )
+                .await
+                .unwrap()
+        };
+        make(2, vec![serve(ids[0]), their_error()]).await;
+        let whole = p.matches.read_single(&a, &m.id).await.unwrap();
+        let before = untouched(&p.db);
+        assert!(p.set_writer.remove(&m, 1).await.is_err());
+        p.set_writer.remove(&m, 3).await.unwrap();
+        assert_eq!(untouched(&p.db), before);
+        p.set_writer.remove(&m, 2).await.unwrap();
+        p.set_writer.remove(&m, 2).await.unwrap();
+        let left = p.matches.read_single(&a, &m.id).await.unwrap();
+        assert_eq!(left.sets.len(), 1);
+        execute(&p.db, "UPDATE sets SET deleted = 0");
+        assert_eq!(p.matches.read_single(&a, &m.id).await.unwrap(), whole);
+
+        // made again by each write that can
+        let touches = |m: &MatchEntry| m.sets[1].events.len();
+        let set = SetEntry {
+            events: vec![their_error()],
+            ..whole.sets[1].clone()
+        };
+        p.set_writer.remove(&m, 2).await.unwrap();
+        make(2, vec![]).await;
+        assert_eq!(touches(&p.matches.read_single(&a, &m.id).await.unwrap()), 0);
+        make_again(&p, &a, &m, &set).await;
+        let rows = "SELECT count(*) FROM events WHERE set_number = 2 AND deleted = 0";
+        assert_eq!(count(&p.db, rows), 1);
+    }
+
+    async fn make_again(p: &P, a: &TeamEntry, m: &MatchEntry, set: &SetEntry) {
+        for sides in [false, true] {
+            p.set_writer.remove(m, 2).await.unwrap();
+            let old = count(&p.db, "SELECT count(*) FROM events");
+            match sides {
+                false => p.set_writer.update(m, set).await.unwrap(),
+                true => {
+                    let touches: Vec<_> = set.events.iter().map(|e| (Side::A, e.clone())).collect();
+                    p.set_writer
+                        .update_sides(m, set, None, &touches)
+                        .await
+                        .unwrap()
+                }
+            }
+            let now = p.matches.read_single(a, &m.id).await.unwrap();
+            assert_eq!(now.sets[1].events, set.events);
+            // a row of its own, never an old one written over
+            assert_eq!(count(&p.db, "SELECT count(*) FROM events"), old + 1);
         }
     }
 
-    /// The court seen from B: neutral stays neutral, B's home is A's.
+    /// Who left the team, told only by a touch of a removed set: out of the
+    /// list, of the archive, of the match read again elsewhere; back with
+    /// the set, as its correction of the video.
     #[tokio::test]
-    async fn the_court_is_seen_from_the_new_a() {
+    async fn who_only_a_removed_set_tells_of_is_not_listed() {
         let p = providers();
-        let b = team(&p, "B", players("b")).await;
-        for (home, seen) in [("a", "b"), ("b", "a")] {
-            let a = team(&p, "A", players("a")).await;
-            let m = scouted(&p, &a).await;
-            against(&p.db, &m, &b, false);
-            execute(
-                &p.db,
-                &format!("UPDATE matches SET home = '{home}' WHERE id = '{}'", m.id),
-            );
-            p.team_writer.remove(&a.id).await.unwrap();
-            assert_eq!(
-                count(
-                    &p.db,
-                    &format!(
-                        "SELECT count(*) FROM matches WHERE id = '{}' AND home = '{seen}'",
-                        m.id
-                    )
-                ),
-                1,
-                "{home}"
-            );
-        }
-        let a = team(&p, "A", players("a")).await;
+        let mut a = team(&p, "A", players("a")).await;
+        let gone = PlayerEntry {
+            name: "gone".into(),
+            number: 20,
+            ..players("x").remove(1)
+        };
+        p.team_writer
+            .add_players(&a.id, std::slice::from_ref(&gone))
+            .await
+            .unwrap();
         let m = scouted(&p, &a).await;
-        against(&p.db, &m, &b, false);
+        p.set_writer
+            .append_event(&m, 1, &serve(a.players[0].id))
+            .await
+            .unwrap();
+        // as an archive of before could have it: in a touch, not on the roster
         execute(
             &p.db,
-            &format!("UPDATE matches SET home = NULL WHERE id = '{}'", m.id),
+            &format!("UPDATE events SET player = '{}' WHERE seq = 2; ", gone.id),
         );
-        p.team_writer.remove(&a.id).await.unwrap();
+        p.videos
+            .write(&a.id, &m.id, &video().corrected(EventRef::of_a(1, 0), 300))
+            .await
+            .unwrap();
+        let profile = p.videos.read(&a.id, &m.id).await.unwrap();
+        p.team_writer.remove_player(gone.id, &mut a).await.unwrap();
+        let listed = async |p: &P| {
+            let team = p.teams.read_single(&a.id).await.unwrap();
+            team.find_player(gone.id).is_some()
+        };
+        let exported = |p: &P| {
+            let now = crate::tests::clock::now();
+            let archive = export(&p.db, Subject::TeamWithMatches(a.id), now).unwrap();
+            let persons = unzip(&archive)
+                .unwrap()
+                .into_iter()
+                .find(|(name, _)| name == "persons.json")
+                .map(|(_, data)| String::from_utf8(data).unwrap());
+            (persons.unwrap().contains(&gone.id.to_string()), archive)
+        };
+        assert!(listed(&p).await);
+        assert!(exported(&p).0);
+
+        p.set_writer.remove(&m, 1).await.unwrap();
+        assert!(!listed(&p).await);
+        let (there, archive) = exported(&p);
+        assert!(!there);
+        let team_now = p.teams.read_single(&a.id).await.unwrap();
+        let read = p.matches.read_single(&team_now, &m.id).await.unwrap();
+        assert!(read.sets.is_empty());
+        let elsewhere = providers();
+        import(&elsewhere.db, &archive, &Language::default()).unwrap();
+        assert!(!listed(&elsewhere).await);
         assert_eq!(
-            count(
+            import(&p.db, &archive, &Language::default())
+                .unwrap()
+                .matches,
+            0
+        );
+        assert!(!listed(&p).await);
+
+        execute(&p.db, "UPDATE sets SET deleted = 0");
+        assert!(listed(&p).await);
+        assert_eq!(p.videos.read(&a.id, &m.id).await.unwrap(), profile);
+    }
+
+    /// The archives with a removed team: whole, with its flag, its players
+    /// only those the match tells of, by name; brought elsewhere it's seen
+    /// alike. Importing a file that has it brings it back with all it hid.
+    #[tokio::test]
+    async fn a_removed_team_goes_and_comes_back_with_the_archives() {
+        let now = crate::tests::clock::now;
+        let language = Language::default();
+        for both in [false, true] {
+            let p = providers();
+            let a = team(&p, "A", players("a")).await;
+            let b = team(&p, "B", players("b")).await;
+            let bench = PlayerEntry {
+                number: 30,
+                name: "never called".into(),
+                ..players("x").remove(1)
+            };
+            p.team_writer
+                .add_players(&a.id, std::slice::from_ref(&bench))
+                .await
+                .unwrap();
+            let m = scouted(&p, &a).await;
+            against(&p.db, &m, &b, both);
+            let alone = scouted(&p, &a).await;
+            let not_told = scouted(&p, &a).await;
+            let archive = |subject| export(&p.db, subject, now()).unwrap();
+            let (id, alone_id): (Uuid, Uuid) = (m.id.parse().unwrap(), alone.id.parse().unwrap());
+            let of_m = archive(Subject::Match(id));
+            let of_alone = archive(Subject::Match(alone_id));
+            let seen = (told(&p, &a).await, told(&p, &b).await);
+
+            p.team_writer.remove(&a.id).await.unwrap();
+            let without_a = archive(Subject::TeamWithMatches(b.id));
+            let text = |name: &str| {
+                unzip(&without_a)
+                    .unwrap()
+                    .into_iter()
+                    .find(|(file, _)| file == name)
+                    .map(|(_, data)| String::from_utf8(data).unwrap())
+                    .unwrap()
+            };
+            assert!(!text("persons.json").contains("never called"));
+            assert!(text("persons.json").contains("a 1"));
+            let persons: Json = serde_json::from_str(&text("persons.json")).unwrap();
+            for person in persons.as_array().unwrap() {
+                let of_a = person["name"].as_str().unwrap().starts_with("a ");
+                assert_eq!(person["notes"] == "", of_a, "{person}");
+            }
+            assert!(!text("matches.json").contains(&alone.id));
+            let elsewhere = providers();
+            import(&elsewhere.db, &without_a, &language).unwrap();
+            let there = elsewhere.teams.read_single(&b.id).await.unwrap();
+            assert_eq!(told(&elsewhere, &there).await.0, told(&p, &b).await.0);
+            assert_eq!(elsewhere.teams.read_all().await.unwrap().len(), 1);
+            // here nothing changes: A is still removed
+            import(&p.db, &without_a, &language).unwrap();
+            assert!(!p.teams.exists(&a.id).await.unwrap());
+
+            // the file of a match hidden with A: added, and the rest is back
+            let imported = import(&p.db, &of_alone, &language).unwrap();
+            assert_eq!((imported.matches, imported.matches_here), (1, 0));
+            let back = Back {
+                teams: 1,
+                matches: 1,
+                sessions: 0,
+            };
+            assert_eq!(imported.back, back);
+            assert_eq!((told(&p, &a).await, told(&p, &b).await), seen);
+
+            // the file of the match B still sees: it brings A back too
+            p.team_writer.remove(&a.id).await.unwrap();
+            let imported = import(&p.db, &of_m, &language).unwrap();
+            assert_eq!((imported.back.teams, imported.back.matches), (1, 2));
+            assert_eq!((told(&p, &a).await, told(&p, &b).await), seen);
+            // and again: nothing to import
+            assert!(import(&p.db, &of_m, &language).is_err());
+
+            // B removed: the match of A is whole, elsewhere too
+            p.team_writer.remove(&b.id).await.unwrap();
+            let without_b = archive(Subject::TeamWithMatches(a.id));
+            let elsewhere = providers();
+            import(&elsewhere.db, &without_b, &language).unwrap();
+            let there = elsewhere.teams.read_single(&a.id).await.unwrap();
+            assert_eq!(told(&elsewhere, &there).await.0, told(&p, &a).await.0);
+
+            // what was removed by itself stays so when its team comes back
+            execute(
                 &p.db,
                 &format!(
-                    "SELECT count(*) FROM matches WHERE id = '{}' AND home IS NULL",
-                    m.id
-                )
-            ),
-            1
+                    "UPDATE matches SET deleted = 1 WHERE id = '{}'",
+                    not_told.id
+                ),
+            );
+            p.team_writer.remove(&a.id).await.unwrap();
+            let imported = import(&p.db, &of_alone, &language).unwrap();
+            assert_eq!(imported.back.teams, 1);
+            let left = told(&p, &a).await.0;
+            assert!(left.iter().all(|l| l.summary.id != not_told.id));
+        }
+    }
+
+    /// The whole archive: what's seen, with what it takes to show it, and
+    /// nothing hidden; what it says it holds is what it holds.
+    #[tokio::test]
+    async fn the_whole_archive_holds_what_is_seen() {
+        let p = providers();
+        let a = team(&p, "A", players("a")).await;
+        let b = team(&p, "B", players("b")).await;
+        let m = scouted(&p, &a).await;
+        against(&p.db, &m, &b, true);
+        let hidden = scouted(&p, &a).await;
+        for m in [&m, &hidden] {
+            p.videos.write(&a.id, &m.id, &video()).await.unwrap();
+        }
+        p.team_writer.remove(&a.id).await.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let held = contents(&p.db, folder.path()).unwrap();
+        assert_eq!((held.teams, held.matches, held.videos), (1, 1, 1));
+        let archive = whole_archive::export(
+            &p.db,
+            folder.path(),
+            &Default::default(),
+            Contacts::Left,
+            crate::tests::clock::now(),
+        )
+        .unwrap();
+        // every match of it is read and replayed
+        assert!(whole_archive::check(&archive, &Language::default()).is_ok());
+        let rows = |name: &str| -> Vec<Json> {
+            unzip(&archive)
+                .unwrap()
+                .into_iter()
+                .find(|(file, _)| file == name)
+                .map(|(_, data)| serde_json::from_slice(&data).unwrap())
+                .unwrap()
+        };
+        let matches = rows("matches.json");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["id"], m.id.as_str());
+        assert_eq!(rows("match_videos.json").len(), 1);
+        let removed: Vec<Json> = rows("teams.json")
+            .into_iter()
+            .filter(|t| t["deleted"] == 1)
+            .collect();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0]["id"], a.id.to_string());
+        assert_eq!(rows("events.json").len(), 3);
+    }
+
+    /// Who played stays on the roster of A, whoever asks; the others may go.
+    #[tokio::test]
+    async fn who_played_stays_on_the_roster_of_a() {
+        let p = providers();
+        let a = team(&p, "A", players("a")).await;
+        let bench = PlayerEntry {
+            number: 30,
+            ..players("x").remove(1)
+        };
+        let a = p
+            .team_writer
+            .add_players(&a.id, std::slice::from_ref(&bench))
+            .await
+            .unwrap();
+        let m = scouted(&p, &a).await;
+        let with = |roster: Vec<Uuid>| MatchInput::against("X", m.date, true, 6, "", roster);
+        let all: Vec<Uuid> = a.players.iter().map(|p| p.id).collect();
+        let but = |who: Uuid| {
+            all.iter()
+                .copied()
+                .filter(|p| *p != who)
+                .collect::<Vec<_>>()
+        };
+        let before = untouched(&p.db);
+        for player in &all[..7] {
+            let refused = p.match_writer.update(&m, with(but(*player))).await;
+            assert!(refused.is_err(), "{player}");
+        }
+        assert_eq!(untouched(&p.db), before);
+        p.match_writer
+            .update(&m, with(but(bench.id)))
+            .await
+            .unwrap();
+    }
+
+    /// The first roster of a match played without one has whoever played;
+    /// without one it can stay.
+    #[tokio::test]
+    async fn the_first_roster_has_who_played() {
+        let p = providers();
+        let a = team(&p, "A", players("a")).await;
+        let m = scouted(&p, &a).await;
+        execute(&p.db, "UPDATE match_roster SET deleted = 1");
+        let with = |roster: Vec<Uuid>| MatchInput::against("X", m.date, true, 6, "", roster);
+        let all: Vec<Uuid> = a.players.iter().map(|p| p.id).collect();
+        p.match_writer.update(&m, with(vec![])).await.unwrap();
+        let before = untouched(&p.db);
+        let but_the_first = all[1..].to_vec();
+        assert!(
+            p.match_writer
+                .update(&m, with(but_the_first))
+                .await
+                .is_err()
         );
+        assert_eq!(untouched(&p.db), before);
+        p.match_writer.update(&m, with(all)).await.unwrap();
+        // chosen, it isn't emptied
+        assert!(p.match_writer.update(&m, with(vec![])).await.is_err());
+    }
+
+    /// A queue read while the team was removed, saved once it's back:
+    /// its matches still wait; those read and sent go.
+    #[tokio::test]
+    async fn a_queue_read_before_the_team_is_back_loses_nothing() {
+        let p = providers();
+        let a = team(&p, "A", players("a")).await;
+        let c = team(&p, "C", players("c")).await;
+        let (m, of_c) = (scouted(&p, &a).await, scouted(&p, &c).await);
+        queue(&p, &[&m], &a).await;
+        queue(&p, &[&of_c], &c).await;
+        p.team_writer.remove(&a.id).await.unwrap();
+        let mut read = p.queue.load().await.unwrap();
+        assert_eq!(read.pending().len(), 1);
+        execute(&p.db, "UPDATE teams SET deleted = 0");
+        read.dequeue(&c.id, &of_c.id);
+        p.queue.save(&read).await.unwrap();
+        let left = p.queue.load().await.unwrap();
+        let left: Vec<&str> = left.pending().iter().map(|q| q.match_id.as_str()).collect();
+        assert_eq!(left, vec![m.id.as_str()]);
     }
 
     /// A removal fails as a whole: nothing changes.

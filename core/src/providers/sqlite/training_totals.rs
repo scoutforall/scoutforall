@@ -24,6 +24,7 @@ use uuid::Uuid;
 /// The sessions of the team in the scope, the `s` of the query: the scope
 /// sets one of the four parameters from ?2, the others stay NULL.
 const IN_SCOPE: &str = "s.team_id = ?1 AND s.deleted = 0
+    AND s.team_id IN (SELECT id FROM teams WHERE deleted = 0)
     AND (?2 IS NULL OR substr(s.start_local, 1, 10) >= ?2)
     AND (?3 IS NULL OR substr(s.start_local, 1, 10) < ?3)
     AND (?4 IS NULL OR s.microcycle_id = ?4)
@@ -74,6 +75,7 @@ fn makeups(tx: &Transaction, team_id: &Uuid, scope: Scope) -> Result<Vec<Uuid>, 
                  WHERE a.deleted = 0 AND a.guest = 1 AND a.makeup = 1
                    AND a.status IN ('present', 'late')
                    AND s.deleted = 0 AND s.status = 'completed' AND s.team_id <> ?1
+                   AND s.team_id IN (SELECT id FROM teams WHERE deleted = 0)
                    AND EXISTS (SELECT 1 FROM team_members tm
                                WHERE tm.team_id = ?1 AND tm.person_id = a.person_id)
                    AND (?2 IS NULL OR substr(s.start_local, 1, 10) >= ?2)

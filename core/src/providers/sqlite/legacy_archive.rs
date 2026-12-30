@@ -114,10 +114,11 @@ fn teams_for(
     }
 }
 
-/// The team with all its members, the removed ones too: a match of an
+/// The team, not removed, with all its members, the removed ones too: a match of an
 /// archive may tell of one no match here tells of.
 fn whole_team(tx: &Transaction, team: Uuid) -> Result<TeamEntry, AppError> {
     whole_team_rows(tx, team)?
+        .filter(|rows| !rows.row.deleted)
         .ok_or_else(|| not_found(&format!("team {team}")))?
         .entry()
 }

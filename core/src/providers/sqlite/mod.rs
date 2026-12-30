@@ -18,9 +18,14 @@
 //! - A player removed from a team stays in it, deleted, for the matches
 //!   that tell of them (roster, lineup, event): the others are no longer
 //!   read, as the files leave them out.
-//! - D16: a removed team takes with it its matches against a name, the
-//!   others stay to the other team, against its name (B becoming A when
-//!   it was A); a person removed from the registry (`persons`) keeps only
+//! - A removal is only the flag of what is removed: what it hides is told
+//!   by who reads, and comes back with it. A removed team hides its
+//!   training and the matches no other team plays (`rows::seen_sql`). Of
+//!   the others, B sees those of a removed A as they are, without changing
+//!   them; A has a removed B as a name: scouted both, B's touches count
+//!   but aren't shown, and the sets can't change (`sets`). A removed
+//!   competition or cycle is read as none, its links kept.
+//! - D16: a person removed from the registry (`persons`) keeps only
 //!   its id, out of every team, anonymous in the matches played.
 
 pub mod archive;

@@ -182,6 +182,22 @@ mod tests {
         (team, m)
     }
 
+    /// An eighth player, who never played.
+    async fn on_the_bench(p: &Providers, team: &mut TeamEntry) {
+        p.team_writer
+            .save_player(
+                PlayerInput::New {
+                    name: "bench".into(),
+                    role: RoleEnum::Setter,
+                    number: 8,
+                    details: Default::default(),
+                },
+                team,
+            )
+            .await
+            .unwrap();
+    }
+
     /// The set as replayed: the events and the score.
     fn summary(m: &MatchEntry) -> Vec<(Vec<EventTypeEnum>, u8, u8)> {
         m.sets
@@ -306,9 +322,10 @@ mod tests {
     #[tokio::test]
     async fn a_match_is_updated() {
         let p = sqlite(&database());
-        let (team, m) = scouted_match(&p).await;
+        let (mut team, m) = scouted_match(&p).await;
+        on_the_bench(&p, &mut team).await;
         let date = m.date - Duration::days(3);
-        let roster: Vec<Uuid> = team.players[..6].iter().map(|p| p.id).collect();
+        let roster: Vec<Uuid> = team.players[..7].iter().map(|p| p.id).collect();
         p.match_writer
             .update(
                 &m,
@@ -335,7 +352,7 @@ mod tests {
             ("Arezzo", date, false, 4, "notes"),
         );
         assert_eq!(read.roster, roster);
-        assert_eq!(read.team.active_players().len(), 6);
+        assert_eq!(read.team.active_players().len(), 7);
         assert_eq!(summary(&read), summary(&m));
         let saved = p
             .match_writer
@@ -404,22 +421,7 @@ mod tests {
     async fn a_removed_player_leaves_the_team_unless_a_match_tells_of_them() {
         let p = sqlite(&database());
         let (mut team, m) = scouted_match(&p).await;
-        // the roster tells of every player: only the lineup and the events
-        let roster: Vec<Uuid> = team.players[..6].iter().map(|p| p.id).collect();
-        p.match_writer
-            .update(
-                &m,
-                crate::match_form::MatchInput::against(
-                    m.opponent.clone(),
-                    m.date,
-                    m.home,
-                    m.max_substitutions,
-                    "",
-                    roster,
-                ),
-            )
-            .await
-            .unwrap();
+        // without a roster: only the lineup and the events tell of them
         let bench = p
             .team_writer
             .save_player(
@@ -607,7 +609,8 @@ mod tests {
             ("team_members", 8, 7),
             ("matches", 1, 0),
             ("sets", 1, 0),
-            ("events", 2, 0),
+            // those of a removed set stay, but the one undone before
+            ("events", 2, 1),
         ] {
             let not_removed = format!("SELECT count(*) FROM {table} WHERE deleted = 0");
             assert_eq!(
@@ -787,7 +790,8 @@ mod tests {
         let db = database();
         let p = sqlite(&db);
         let (mut team, m) = scouted_match(&p).await;
-        let roster: Vec<Uuid> = team.players[..6].iter().map(|p| p.id).collect();
+        on_the_bench(&p, &mut team).await;
+        let roster: Vec<Uuid> = team.players[..7].iter().map(|p| p.id).collect();
         p.match_writer
             .update(
                 &m,
@@ -802,7 +806,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let (first, last) = (team.players[0].id, team.players[6].id);
+        let (first, last) = (team.players[0].id, team.players[7].id);
         for id in [first, last] {
             let mut player = team.find_player(id).unwrap().clone();
             player.number += 20;
@@ -828,11 +832,11 @@ mod tests {
             .unwrap();
         let read = p.match_reader.read_single(&team, &m.id).await.unwrap();
         let number = |id: Uuid| read.team.find_player(id).unwrap().number;
-        assert_eq!((number(first), number(last)), (1, 27));
+        assert_eq!((number(first), number(last)), (1, 28));
         // the team itself has the new numbers
         let team = p.team_reader.read_single(&team.id).await.unwrap();
         let number = |id: Uuid| team.find_player(id).unwrap().number;
-        assert_eq!((number(first), number(last)), (21, 27));
+        assert_eq!((number(first), number(last)), (21, 28));
     }
 
     /// A match sees the players of its roster as they were: one removed
@@ -1136,7 +1140,8 @@ mod tests {
     /// the next one makes the match unreadable, not the others.
     #[tokio::test]
     async fn a_gap_in_the_sets_is_unreadable() {
-        let p = sqlite(&database());
+        let db = database();
+        let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
         let ids: Vec<Uuid> = team.players.iter().map(|p| p.id).collect();
         p.set_writer
@@ -1153,7 +1158,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(p.set_reader.read_all(&m).await.unwrap().len(), 2);
-        p.set_writer.remove(&m, 1).await.unwrap();
+        // only the last set can be removed: the gap comes from elsewhere
+        assert!(p.set_writer.remove(&m, 1).await.is_err());
+        db.write(|tx| {
+            tx.execute("UPDATE sets SET deleted = 1 WHERE number = 1", [])
+                .map_err(crate::providers::sqlite::sqlite)
+        })
+        .unwrap();
         assert!(p.set_reader.read_all(&m).await.is_err());
         let matches = p.match_reader.read_all(&team).await.unwrap();
         assert_eq!(matches.len(), 1);

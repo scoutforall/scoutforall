@@ -14,7 +14,7 @@ use crate::{
         Database,
         competitions::competition_row,
         matches::{match_uuid, replayed},
-        rows::{match_rows, team_row},
+        rows::{live_team, match_rows, team_row},
         sets::numbered,
         sqlite,
         teams::read_team,
@@ -71,7 +71,7 @@ struct Details {
 /// The country of team B when it's a team (also when removed since),
 /// whether the match was played on neutral ground, what it's played for
 /// (its competition also when removed since), and team B's sets when both
-/// teams were scouted.
+/// teams were scouted and B isn't removed.
 fn details_of(
     tx: &Transaction,
     team: &TeamEntry,
@@ -94,7 +94,7 @@ fn details_of(
         .flatten();
     let context = MatchContext::new(rows.row.friendly, competition.as_ref(), rows.row.stage);
     let side_b = match (rows.row.scouting, &rows.row.team_b) {
-        (ScoutingMode::Both, TeamRef::Team(b)) => {
+        (ScoutingMode::Both, TeamRef::Team(b)) if live_team(tx, *b)? => {
             let team_b = read_team(tx, b)?;
             rows.entry_of_b(team, &team_b)?
                 .map(|e| {

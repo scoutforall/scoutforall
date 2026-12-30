@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn the_summary_seen_by_b_keeps_the_competition() {
         let league = new_id();
-        let seen = summary("m", 1, 3, Some(league)).seen_by_b(Uuid::nil(), "A".into(), false);
+        let seen = summary("m", 1, 3, Some(league)).seen_by_b(Some(Uuid::nil()), "A".into(), false);
         assert_eq!(seen.competition_id, Some(league));
         assert_eq!(seen.competition(), Some(league));
     }

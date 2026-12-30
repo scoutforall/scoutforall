@@ -13,8 +13,8 @@
 //!   row (`SetWriter::update`) keeps its correction; the one of an event
 //!   undone, or of a set removed, isn't read, but stays for when the event
 //!   comes back.
-//! - The video of a removed match, or of one of another team A, isn't read
-//!   nor saved; it stays, and comes back with its match.
+//! - The video of a removed match, or of one of another team A or of a
+//!   removed one, isn't read nor saved; it stays, and comes back with its match.
 
 use crate::{
     domain::{
@@ -25,7 +25,13 @@ use crate::{
     errors::{AppError, IOError},
     ids::NewId,
     places::{place, place_moved},
-    providers::sqlite::{Database, matches::match_uuid, not_found, rows::set_rows, sqlite},
+    providers::sqlite::{
+        Database,
+        matches::match_uuid,
+        not_found,
+        rows::{seen_sql, set_rows},
+        sqlite,
+    },
     video::{PendingIdentity, Repoint, StoredProfile, VideoProfile, VideoProfiles, VideoUse},
     video_copy::Content,
 };
@@ -52,16 +58,17 @@ impl VideoProfiles for SqliteVideoProfiles {
 
     async fn uses(&self) -> Result<Vec<VideoUse>, AppError> {
         self.0.read(|tx| {
-            tx.prepare(
+            tx.prepare(&format!(
                 "SELECT m.id, a.name, coalesce(b.name, m.team_b_name, ''), m.start, p.path, f.name, f.size
                  FROM match_video_files f
                  JOIN match_video_paths p ON p.file_id = f.id
                  JOIN matches m ON m.id = f.match_id
                  JOIN teams a ON a.id = m.team_a
                  LEFT JOIN teams b ON b.id = m.team_b
-                 WHERE m.deleted = 0 AND f.deleted = 0
+                 WHERE {} AND f.deleted = 0
                  ORDER BY julianday(m.start), m.id, f.position, f.id",
-            )
+                seen_sql("m")
+            ))
             .and_then(|mut statement| {
                 statement
                     .query_map([], |r| {
@@ -112,16 +119,17 @@ impl VideoProfiles for SqliteVideoProfiles {
 
     async fn pending_identities(&self) -> Result<Vec<PendingIdentity>, AppError> {
         self.0.read(|tx| {
-            tx.prepare(
+            tx.prepare(&format!(
                 "SELECT p.path, max(f.size)
                  FROM match_video_files f
                  JOIN match_video_paths p ON p.file_id = f.id
                  JOIN matches m ON m.id = f.match_id
-                 WHERE m.deleted = 0 AND f.deleted = 0
+                 WHERE {} AND f.deleted = 0
                  GROUP BY p.path
                  HAVING max(f.sha256) IS NULL
                  ORDER BY min(julianday(m.start)), p.path",
-            )
+                seen_sql("m")
+            ))
             .and_then(|mut statement| {
                 statement
                     .query_map([], |r| {
@@ -192,11 +200,12 @@ impl VideoProfiles for SqliteVideoProfiles {
     }
 }
 
-/// The id of the match of team A `team_id`, not removed.
+/// The id of the match of team A `team_id`, neither removed.
 fn match_of(tx: &Transaction, team_id: &Uuid, match_id: &str) -> Result<Uuid, AppError> {
     let id = match_uuid(match_id)?;
     tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND team_a = ?2 AND deleted = 0)",
+        "SELECT EXISTS (SELECT 1 FROM matches m JOIN teams a ON a.id = m.team_a
+                        WHERE m.id = ?1 AND m.team_a = ?2 AND m.deleted = 0 AND a.deleted = 0)",
         params![Sql(id), Sql(*team_id)],
         |row| row.get::<_, bool>(0),
     )

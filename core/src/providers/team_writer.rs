@@ -106,6 +106,7 @@ pub trait TeamWriter {
     /// `player_form::removed` leaves them.
     async fn remove_player(&self, player_id: Uuid, team: &mut TeamEntry) -> Result<(), AppError>;
 
-    /// Removes the team with its matches, for good.
+    /// Removes the team: what only it has is no longer seen, nothing of it
+    /// is lost.
     async fn remove(&self, team_id: &Uuid) -> Result<(), AppError>;
 }

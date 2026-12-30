@@ -1625,7 +1625,7 @@ mod tests {
         let mut of_a = MatchScreen::new(core.clone(), a.clone(), m).unwrap();
         assert!(matches!(of_a.key(s, key!(s)), game::Outcome::Stats));
 
-        // removing B: its match stays to A; removing A: one stays, one goes
+        // removing B: its match stays to A; removing A: B sees it as before
         team.key(s, key!(shift - backspace));
         let Mode::Delete(deletion) = &team.mode else {
             unreachable!("the deletion of the team, to confirm")
@@ -1636,7 +1636,7 @@ mod tests {
              statistiche. I suoi giocatori restano nell'anagrafica. Le partite contro altre \
              squadre (1) restano a loro, senza lo scouting di Cascina."
         );
-        let mut team = TeamScreen::new(core.clone(), a).unwrap();
+        let mut team = TeamScreen::new(core.clone(), a.clone()).unwrap();
         team.key(s, key!(shift - delete));
         let Mode::Delete(deletion) = &team.mode else {
             unreachable!("the deletion of the team, to confirm")
@@ -1649,7 +1649,8 @@ mod tests {
         let listed = TeamScreen::new(core, b).unwrap().matches;
         assert!(matches!(
             listed.as_slice(),
-            [MatchListing::Match { opponent, scouted_by: None, .. }] if opponent == "Cortona"
+            [MatchListing::Match { opponent, scouted_by: Some(of), .. }]
+                if opponent == "Cortona" && of == &a
         ));
     }
 
