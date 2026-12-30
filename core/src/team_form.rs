@@ -4,6 +4,7 @@
 
 use crate::{
     localization::Labels,
+    merge,
     providers::team_writer::TeamInput,
     shapes::{
         country::CountryCode,
@@ -11,6 +12,16 @@ use crate::{
         team::TeamEntry,
     },
 };
+
+/// A field of the form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeamPart {
+    Name,
+    Classification,
+    Gender,
+    Country,
+    Year,
+}
 
 /// What the user filled in: the year is text, as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +41,8 @@ pub enum TeamFormError {
     MissingCountry,
     /// not a number of 4 digits
     InvalidYear,
+    /// changed here and, since the form was read, elsewhere
+    Changed(TeamPart),
 }
 
 impl TeamFormError {
@@ -41,6 +54,7 @@ impl TeamFormError {
             MissingGender => labels.gender_is_required,
             MissingCountry => labels.country_is_required,
             InvalidYear => labels.year_must_be_a_four_digit_number,
+            Changed(_) => labels.field_changed,
         }
         .to_string()
     }
@@ -56,6 +70,34 @@ impl TeamForm {
             country: team.country,
             year: team.year.to_string(),
         }
+    }
+
+    /// What was changed in `mine` since the form was `read`, on the team as
+    /// it's `now`; the first field changed in both to different values.
+    pub fn merged<'a>(read: &Self, mine: &'a Self, now: &'a Self) -> Result<Self, TeamFormError> {
+        let lost = TeamFormError::Changed;
+        let name = |f: &Self| f.name.trim().to_string();
+        let year = |f: &Self| parse_year(&f.year).ok_or_else(|| f.year.clone());
+        let from = |part: Option<&'a Self>, field| part.ok_or(lost(field));
+        Ok(Self {
+            name: from(merge::from(read, mine, now, name), TeamPart::Name)?
+                .name
+                .clone(),
+            year: from(merge::from(read, mine, now, year), TeamPart::Year)?
+                .year
+                .clone(),
+            classification: from(
+                merge::from(read, mine, now, |f| f.classification),
+                TeamPart::Classification,
+            )?
+            .classification,
+            gender: from(merge::from(read, mine, now, |f| f.gender), TeamPart::Gender)?.gender,
+            country: from(
+                merge::from(read, mine, now, |f| f.country),
+                TeamPart::Country,
+            )?
+            .country,
+        })
     }
 
     /// The input that creates a team, or updates `existing`, keeping its id

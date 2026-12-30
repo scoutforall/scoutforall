@@ -189,6 +189,8 @@ data class RosterCorrection(
 data class RosterOfB(
     val matchId: String,
     val teamId: String,
+    /** the form as it was read, before any choice */
+    val read: MatchForm,
     val form: MatchForm,
     val players: List<RosterPlayer>,
     val roles: List<RoleChoice>,
@@ -303,7 +305,7 @@ class MatchFormViewModel(
     fun pickCompetition(label: String) {
         val editing = mutableState.value as? MatchFormState.Editing ?: return
         val choice = editing.competitions.firstOrNull { it.label() == label } ?: return
-        change(null) { it.copy(competition = choice.name, competitionId = choice.id) }
+        change(MatchField.COMPETITION) { it.copy(competition = choice.name, competitionId = choice.id) }
     }
 
     /** One change of the roster at a time, each on the one before. */
@@ -470,7 +472,13 @@ class MatchFormViewModel(
                     mutableState.value = editing.copy(clashes = busyWith)
                     return@launch
                 }
-                val id = app.core { it.saveMatch(editing.teamId, matchId, editing.form) }
+                val id = app.core {
+                    when (matchId) {
+                        null -> it.saveMatch(editing.teamId, null, editing.form)
+                        // what was changed since it was read: the rest as it is now
+                        else -> it.editMatch(editing.teamId, matchId, editing.loaded, editing.form)
+                    }
+                }
                 val waiting = editing.form.callupsLater
                 when (editing.form.both && !waiting) {
                     true -> startB(editing, id)
@@ -488,18 +496,19 @@ class MatchFormViewModel(
      * choose and to write. Saved all the same when they can't be read: they
      * can be written later, editing the match. */
     private suspend fun startB(editing: MatchFormState.Editing, id: String): MatchFormState = try {
-        val (b, roster, roles) = app.core { core ->
+        val (b, rosters, roles) = app.core { core ->
             val b = core.matchForm(editing.teamId, id).opponentTeam.orEmpty()
             // only the roster of B is left in the form
-            val form = MatchForm(opponent = "", date = null, home = false, maxSubstitutions = "", both = true)
-            Triple(b, core.rosterOfB(editing.teamId, id, form, null), core.roles())
+            val read = core.rosterFormOfB(editing.teamId, id)
+            Triple(b, read to core.rosterOfB(editing.teamId, id, read, null), core.roles())
         }
+        val (read, roster) = rosters
         editing.copy(
             busy = false,
             invalid = null,
             error = null,
             correcting = null,
-            b = RosterOfB(id, b, roster.form, roster.players, roles),
+            b = RosterOfB(id, b, read, roster.form, roster.players, roles),
         )
     } catch (e: MobileException) {
         MatchFormState.Saved(editing.teamId, id)
@@ -513,7 +522,7 @@ class MatchFormViewModel(
         mutableState.value = editing.copy(busy = true)
         viewModelScope.launch {
             mutableState.value = try {
-                app.core { it.saveRosterOfB(editing.teamId, b.matchId, b.form) }
+                app.core { it.editRosterOfB(editing.teamId, b.matchId, b.read, b.form) }
                 MatchFormState.Saved(editing.teamId, b.matchId)
             } catch (e: MobileException.InvalidMatch) {
                 editing.copy(invalid = e.field to e.reason, error = null)
@@ -689,7 +698,7 @@ private fun MatchFormContent(state: MatchFormState.Editing, model: MatchFormView
             // a name, not a team: it may become one
             if (form.opponent.isNotBlank() && form.opponentTeam == null) {
                 CheckRow(stringResource(R.string.create_opponent), form.createOpponent, onChecked = { create ->
-                    model.change(null) { it.copy(createOpponent = create) }
+                    model.change(MatchField.OPPONENT) { it.copy(createOpponent = create) }
                 })
                 if (form.createOpponent) {
                     CountryChoiceField(
@@ -727,16 +736,18 @@ private fun MatchFormContent(state: MatchFormState.Editing, model: MatchFormView
                     time?.let { t -> model.change(MatchField.DATE) { it.copy(date = rfc3339(onDay(day, t))) } }
                 },
             )
-            CourtChoice(form) { home, neutral -> model.change(null) { it.copy(home = home, neutral = neutral) } }
-            VenueChoice(state.teamId, form.venue, onVenue = { v -> model.change(null) { it.copy(venue = v) } })
+            CourtChoice(form) { home, neutral -> model.change(MatchField.COURT) { it.copy(home = home, neutral = neutral) } }
+            error(MatchField.COURT)?.let { FieldNote(it) }
+            VenueChoice(state.teamId, form.venue, onVenue = { v -> model.change(MatchField.VENUE) { it.copy(venue = v) } })
+            error(MatchField.VENUE)?.let { FieldNote(it) }
             Section(R.string.competition_section)
             val competitions = remember(state.competitions) { state.competitions.map { it.label() } }
             SuggestField(
                 form.competition,
                 stringResource(R.string.competition),
                 competitions,
-                error = null,
-                onChange = { name -> model.change(null) { it.copy(competition = name) } },
+                error(MatchField.COMPETITION),
+                onChange = { name -> model.change(MatchField.COMPETITION) { it.copy(competition = name) } },
                 onPick = model::pickCompetition,
             )
             // a new one: of what format
@@ -745,25 +756,29 @@ private fun MatchFormContent(state: MatchFormState.Editing, model: MatchFormView
                     stringResource(R.string.competition_format),
                     state.formats.map { it.value to it.name },
                     form.competitionFormat ?: state.formats.firstOrNull()?.value,
-                    onSelect = { format -> model.change(null) { it.copy(competitionFormat = format) } },
+                    onSelect = { format -> model.change(MatchField.COMPETITION) { it.copy(competitionFormat = format) } },
                 )
             }
             CheckRow(stringResource(R.string.friendly), form.friendly, onChecked = { friendly ->
-                model.change(null) { it.copy(friendly = friendly) }
+                model.change(MatchField.FRIENDLY) { it.copy(friendly = friendly) }
             })
+            error(MatchField.FRIENDLY)?.let { FieldNote(it) }
             ChoiceField(
                 stringResource(R.string.stage),
                 listOf<Pair<Stage?, String>>(null to NO_CHOICE) + state.stages.map { it.value to it.name },
                 form.stage,
-                onSelect = { stage -> model.change(null) { it.copy(stage = stage) } },
+                onSelect = { stage -> model.change(MatchField.STAGE) { it.copy(stage = stage) } },
             )
+            error(MatchField.STAGE)?.let { FieldNote(it) }
             OutlinedTextField(
                 value = form.round,
-                onValueChange = { round -> model.change(null) { it.copy(round = round) } },
+                onValueChange = { round -> model.change(MatchField.ROUND) { it.copy(round = round) } },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.round)) },
                 placeholder = { Text(stringResource(R.string.round_placeholder)) },
                 singleLine = true,
+                isError = error(MatchField.ROUND) != null,
+                supportingText = noteOf(error(MatchField.ROUND)),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
             )
             OutlinedTextField(
@@ -778,7 +793,7 @@ private fun MatchFormContent(state: MatchFormState.Editing, model: MatchFormView
                 supportingText = noteOf(error(MatchField.MAX_SUBSTITUTIONS)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             )
-            NotesField(form.notes) { notes -> model.change(null) { it.copy(notes = notes) } }
+            NotesField(form.notes, error(MatchField.NOTES)) { notes -> model.change(MatchField.NOTES) { it.copy(notes = notes) } }
         }
         state.error?.let { NoticeDialog(Notice.error(it), model::dismissError) }
         // big and at the bottom, where the thumb is

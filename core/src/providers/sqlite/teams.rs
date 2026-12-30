@@ -5,6 +5,7 @@ use crate::{
     providers::{
         sqlite::{
             Database, not_found,
+            persons::player_now,
             rows::{
                 ASKED_LIVE, live_team, seen_sql, team_ids, team_rows, write_player, write_team,
             },
@@ -107,6 +108,41 @@ impl SqliteTeamWriter {
     }
 }
 
+/// The data of the team, never its players.
+fn update_team(tx: &Transaction, team: &TeamEntry) -> Result<TeamEntry, AppError> {
+    match update_row(
+        tx,
+        "teams",
+        team.id,
+        &[
+            ("name", &team.name),
+            ("year", &team.year),
+            ("classification", &team.classification),
+            ("gender", &team.gender),
+            ("country", &team.country),
+        ],
+    )? {
+        true => forget_team(tx, team.id).and_then(|()| read_team(tx, &team.id)),
+        false => Err(not_found(&format!("team {}", team.id))),
+    }
+}
+
+/// An error when another player of the team as it's now has the number of
+/// `player`: the form was checked before, on the team as it was.
+fn number_free(team: &TeamEntry, player: &PlayerEntry) -> Result<(), AppError> {
+    let taken = team
+        .active_players()
+        .iter()
+        .any(|p| p.id != player.id && p.number == player.number);
+    match taken {
+        true => Err(AppError::Changed(format!(
+            "number {} of team {}",
+            player.number, team.id
+        ))),
+        false => Ok(()),
+    }
+}
+
 #[async_trait]
 impl TeamWriter for SqliteTeamWriter {
     async fn save(&self, input: TeamInput) -> Result<TeamEntry, AppError> {
@@ -132,24 +168,48 @@ impl TeamWriter for SqliteTeamWriter {
                 self.0.write(|tx| write_team(tx, &team, self.0.now()))?;
                 Ok(team)
             }
-            TeamInput::Existing(team) => self.0.write(|tx| {
-                match update_row(
-                    tx,
-                    "teams",
-                    team.id,
-                    &[
-                        ("name", &team.name),
-                        ("year", &team.year),
-                        ("classification", &team.classification),
-                        ("gender", &team.gender),
-                        ("country", &team.country),
-                    ],
-                )? {
-                    true => forget_team(tx, team.id).and_then(|()| read_team(tx, &team.id)),
-                    false => Err(not_found(&format!("team {}", team.id))),
-                }
-            }),
+            TeamInput::Existing(team) => self.0.write(|tx| update_team(tx, &team)),
         }
+    }
+
+    async fn edit(&self, read: &TeamEntry, team: TeamEntry) -> Result<TeamEntry, AppError> {
+        let data = |t: &TeamEntry| {
+            let TeamEntry {
+                id,
+                name,
+                year,
+                classification,
+                gender,
+                country,
+                players: _,
+            } = t;
+            (*id, name.clone(), *year, *classification, *gender, *country)
+        };
+        self.0.write(|tx| {
+            let now = read_team(tx, &team.id)?;
+            match data(&now) == data(read) {
+                true => update_team(tx, &team),
+                false => Err(AppError::Changed(format!("team {}", team.id))),
+            }
+        })
+    }
+
+    async fn edit_player(
+        &self,
+        read: &PlayerEntry,
+        player: PlayerEntry,
+        team: &mut TeamEntry,
+    ) -> Result<PlayerEntry, AppError> {
+        *team = self.0.write(|tx| {
+            let there = read_team(tx, &team.id)?;
+            if player_now(tx, &there, player.id)?.as_ref() != Some(read) {
+                return Err(AppError::Changed(format!("player {}", player.id)));
+            }
+            number_free(&there, &player)?;
+            write_player(tx, team.id, &player, self.0.now())?;
+            read_team(tx, &team.id)
+        })?;
+        Ok(player)
     }
 
     async fn add_players(
@@ -181,12 +241,20 @@ impl TeamWriter for SqliteTeamWriter {
                 role,
                 number,
                 details,
-            } => details.given_to(PlayerEntry {
-                name,
-                role: Some(role),
-                number,
-                ..PlayerEntry::new(self.0.new_id())
-            }),
+            } => {
+                let player = details.given_to(PlayerEntry {
+                    name,
+                    role: Some(role),
+                    number,
+                    ..PlayerEntry::new(self.0.new_id())
+                });
+                *team = self.0.write(|tx| {
+                    number_free(&read_team(tx, &team.id)?, &player)?;
+                    write_player(tx, team.id, &player, self.0.now())?;
+                    read_team(tx, &team.id)
+                })?;
+                return Ok(player);
+            }
             PlayerInput::Existing(existing) => existing,
         };
         *team = self

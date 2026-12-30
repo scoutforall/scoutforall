@@ -30,3 +30,19 @@ pub fn woven<T: PartialEq + Clone>(list: Vec<T>, order: &[T], added: &[T]) -> Ve
             list
         })
 }
+
+/// Of the forms `mine` and `now`, the one `part` is taken from, by the
+/// rule of `merged`; `None` when it changed in both, to different values.
+pub fn from<'a, F, K: PartialEq>(
+    read: &F,
+    mine: &'a F,
+    now: &'a F,
+    part: impl Fn(&F) -> K,
+) -> Option<&'a F> {
+    let (was, here, there) = (part(read), part(mine), part(now));
+    match (here == was, there == was) {
+        (true, _) => Some(now),
+        (false, true) => Some(mine),
+        (false, false) => (here == there).then_some(mine),
+    }
+}

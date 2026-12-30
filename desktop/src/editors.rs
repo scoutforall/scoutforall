@@ -71,7 +71,8 @@ fn roster_columns(width: f32) -> usize {
 const EMPTY: &str = "–";
 
 pub struct TeamEditor {
-    id: Option<String>,
+    /// the team being edited, and its form as it was read
+    saved: Option<(String, TeamForm)>,
     classifications: Vec<ClassificationChoice>,
     genders: Vec<GenderChoice>,
     /// what the logo of the team becomes when it's saved
@@ -164,6 +165,8 @@ pub struct PlayerEditor {
     proposed: Option<String>,
     team_id: String,
     id: Option<String>,
+    /// the form as it was read
+    read: PlayerForm,
     roles: Vec<RoleChoice>,
     /// the persons of the registry offered as a new player's name is
     /// written (D5)
@@ -236,6 +239,8 @@ pub struct MatchEditor {
     team_id: String,
     teams: Vec<(String, String)>,
     id: Option<String>,
+    /// the form as it was read
+    read: MatchForm,
     /// the form as the core keeps it: the roster, the offset of the date,
     /// team B and the competition chosen
     data: MatchForm,
@@ -270,6 +275,8 @@ pub struct MatchEditor {
     /// a match scouted on both sides, saved: the id of the match, and the
     /// team B whose players the score sheet shows
     created: Option<(String, String)>,
+    /// the roster of B as it was read, once `created`
+    read_b: MatchForm,
     /// the number and role of a player of the score sheet being corrected
     correcting: Option<Correction>,
     /// the columns of the score sheet as last drawn, for the arrows
@@ -633,11 +640,11 @@ impl Editor {
             namesake: None,
             same_person: None,
             kind: Kind::Team(TeamEditor {
+                saved: id.clone().map(|id| (id, start.clone())),
                 shown: id
                     .as_ref()
                     .and_then(|id| core.team_logo(id.clone()).ok().flatten())
                     .and_then(|png| ui::TeamLogo::from_png(&png)),
-                id,
                 classifications,
                 genders,
                 logo: LogoEdit::Keep,
@@ -757,6 +764,7 @@ impl Editor {
                 proposed,
                 team_id,
                 id,
+                read: start,
                 roles,
                 existing,
                 offered: vec![],
@@ -997,6 +1005,7 @@ impl Editor {
             Some(id) => core.match_form(team_id.clone(), id.clone())?,
             None => MatchForm::new(new),
         };
+        let read = data.clone();
         let country = country_of(core, &team_id);
         let data = MatchForm {
             opponent_country: country,
@@ -1110,6 +1119,7 @@ impl Editor {
                 team_id,
                 teams,
                 id,
+                read,
                 saved_b: (data.opponent.clone(), data.opponent_team),
                 b_written: false,
                 data,
@@ -1128,6 +1138,7 @@ impl Editor {
                 asked: false,
                 later: false,
                 created: None,
+                read_b: MatchForm::default(),
                 correcting: None,
                 columns: std::cell::Cell::new(ROSTER_COLUMNS),
             })),
@@ -1306,10 +1317,8 @@ impl Editor {
         m.created = Some((id.to_string(), b));
         m.correcting = None;
         // only the roster of B is left in it
-        m.data = MatchForm {
-            both: true,
-            ..MatchForm::default()
-        };
+        m.read_b = core.roster_form_of_b(m.team_id.clone(), id.to_string())?;
+        m.data = m.read_b.clone();
         let roster = core.roster_of_b(m.team_id.clone(), id.to_string(), m.data.clone(), None)?;
         self.set_roster(roster);
         self.show(MatchStep::RosterB);
@@ -1826,7 +1835,10 @@ impl Editor {
         match &self.kind {
             Kind::Team(t) => {
                 let form = team_form_of(core, s, f, &t.classifications, &t.genders)?;
-                let id = core.save_team(t.id.clone(), form)?;
+                let id = match &t.saved {
+                    Some((id, read)) => core.edit_team(id.clone(), read.clone(), form)?,
+                    None => core.save_team(None, form)?,
+                };
                 match &t.logo {
                     LogoEdit::Keep => {}
                     LogoEdit::Remove => core.set_team_logo(id.clone(), None)?,
@@ -1913,8 +1925,24 @@ impl Editor {
                     birth_place: f.text(PLAYER_BIRTH_PLACE),
                     person: p.person.as_ref().map(|person| person.id),
                 };
-                let id =
-                    core.save_player(p.team_id.clone(), p.id.clone(), form, namesake_confirmed)?;
+                let team = p.team_id.clone();
+                let id = match (&p.id, &p.person) {
+                    (Some(id), _) => core.edit_player(
+                        team,
+                        id.clone(),
+                        p.read.clone(),
+                        form,
+                        namesake_confirmed,
+                    )?,
+                    (None, Some(person)) => core.edit_player(
+                        team,
+                        person.id.to_string(),
+                        person.form.clone(),
+                        form,
+                        namesake_confirmed,
+                    )?,
+                    (None, None) => core.save_player(team, None, form, namesake_confirmed)?,
+                };
                 match &p.photo {
                     PhotoEdit::Keep => {}
                     PhotoEdit::Remove => core.set_person_photo(id.clone(), None)?,
@@ -1926,9 +1954,22 @@ impl Editor {
             }
             Kind::Match(m) => match &m.created {
                 Some((id, _)) => core
-                    .save_roster_of_b(m.team_id.clone(), id.clone(), self.match_data(m))
+                    .edit_roster_of_b(
+                        m.team_id.clone(),
+                        id.clone(),
+                        m.read_b.clone(),
+                        self.match_data(m),
+                    )
                     .map(|()| id.clone()),
-                None => core.save_match(m.team_id.clone(), m.id.clone(), self.match_data(m)),
+                None => match &m.id {
+                    Some(id) => core.edit_match(
+                        m.team_id.clone(),
+                        id.clone(),
+                        m.read.clone(),
+                        self.match_data(m),
+                    ),
+                    None => core.save_match(m.team_id.clone(), None, self.match_data(m)),
+                },
             },
         }
     }
@@ -1956,6 +1997,10 @@ impl Editor {
                 PlayerField::Nationality => PLAYER_NATIONALITY,
                 PlayerField::Email => PLAYER_EMAIL,
                 PlayerField::Phone => PLAYER_PHONE,
+                PlayerField::BirthPlace => PLAYER_BIRTH_PLACE,
+                PlayerField::DominantHand => PLAYER_HAND,
+                PlayerField::FederationId => PLAYER_FEDERATION_ID,
+                PlayerField::Notes => PLAYER_NOTES,
             }),
             MobileError::InvalidCompetition { field, .. } => Some(match field {
                 CompetitionField::Name => COMPETITION_NAME,
@@ -1966,6 +2011,13 @@ impl Editor {
                 MatchField::Date => MATCH_DATE,
                 MatchField::MaxSubstitutions => MATCH_SUBSTITUTIONS,
                 MatchField::Roster => MATCH_ROSTER,
+                MatchField::Court => MATCH_COURT,
+                MatchField::Venue => MATCH_VENUE,
+                MatchField::Competition => MATCH_COMPETITION,
+                MatchField::Friendly => MATCH_FRIENDLY,
+                MatchField::Stage => MATCH_STAGE,
+                MatchField::Round => MATCH_ROUND,
+                MatchField::Notes => MATCH_NOTES,
             }),
             _ => None,
         }
@@ -3102,6 +3154,145 @@ mod tests {
             Edited::Saved(id) => id,
             _ => unreachable!("saved, without the players of B"),
         }
+    }
+
+    /// The forms rebuild what they read from their fields: left as they
+    /// are, or with one field written, they take back nothing that another
+    /// window has changed meanwhile; the same field is told under it.
+    #[test]
+    fn a_form_left_open_keeps_the_changes_of_another_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(&dir);
+        let s = strings(LanguageEnum::It);
+        let cortona = team(&core, "Cortona", 8);
+        let player_of = |n: usize| core.team(cortona.clone()).unwrap().players.remove(n);
+        let edited = |e: &mut Editor| matches!(press(e, &core, key!(enter)), Edited::Saved(_));
+
+        // every field of the player filled in, then changed
+        let full = |form: PlayerForm, n: u8| PlayerForm {
+            number: format!("4{n}"),
+            birth_date: format!("2001-02-0{n}"),
+            birth_place: format!("Arezzo {n}"),
+            nationality: CountryCode::known(if n == 1 { "PL" } else { "FR" }),
+            height_cm: format!("18{n}"),
+            dominant_hand: Some(HANDS[usize::from(n) - 1]),
+            federation_id: format!("F{n}"),
+            notes: format!("riga\naltra {n}"),
+            email: format!("p{n}@example.com"),
+            phone_country: CountryCode::known("IT"),
+            phone: format!("33312345{n}7"),
+            ..form
+        };
+        let write = |form: PlayerForm| {
+            let id = player_of(0).id;
+            core.save_player(cortona.clone(), Some(id), form, true)
+                .unwrap()
+        };
+        let id = write(full(player_of(0).form, 1));
+        let form = |id: &str| {
+            let players = core.team(cortona.clone()).unwrap().players;
+            players.into_iter().find(|p| p.id == id).unwrap().form
+        };
+        let open =
+            |id: &str| Editor::player(s, &core, cortona.clone(), Some(id.to_string()), form(id));
+        let (mut same, mut named) = (open(&id), open(&id));
+        let theirs = full(form(&id), 2);
+        core.save_player(cortona.clone(), Some(id.clone()), theirs, true)
+            .unwrap();
+        let theirs = form(&id);
+        assert!(edited(&mut same), "{:?}", same.form.told());
+        assert_eq!(form(&id), theirs);
+        send(&mut named, &core, Input(PLAYER_NAME, "Anna".into()));
+        assert!(edited(&mut named), "{:?}", named.form.told());
+        assert_eq!(
+            form(&id),
+            PlayerForm {
+                name: "Anna".into(),
+                ..theirs
+            }
+        );
+        // the same field
+        let mut late = open(&id);
+        core.save_player(
+            cortona.clone(),
+            Some(id.clone()),
+            PlayerForm {
+                notes: "loro".into(),
+                ..form(&id)
+            },
+            true,
+        )
+        .unwrap();
+        send(&mut late, &core, Input(PLAYER_NOTES, "mia".into()));
+        assert!(!edited(&mut late));
+        assert!(matches!(&late.form.invalid, Some((PLAYER_NOTES, _))));
+        assert_eq!(form(&id).notes, "loro");
+
+        // the match, its start with the seconds the form doesn't show
+        let at = |date: &str| DateTime::parse_from_rfc3339(date).ok();
+        let new = MatchForm {
+            opponent: "Arezzo".into(),
+            date: at("2026-10-24T18:00:37+02:00"),
+            home: true,
+            max_substitutions: "8".into(),
+            competition: "Serie C".into(),
+            notes: "riga\naltra".into(),
+            roster: None,
+            ..MatchForm::default()
+        };
+        let m = core.save_match(cortona.clone(), None, new).unwrap();
+        let read = || core.match_form(cortona.clone(), m.clone()).unwrap();
+        let (mut same, mut rounded) = (
+            edit_match(&core, &cortona, &m),
+            edit_match(&core, &cortona, &m),
+        );
+        let theirs = MatchForm {
+            opponent: "Siena".into(),
+            date: at("2026-10-25T20:30:12+02:00"),
+            home: false,
+            max_substitutions: "6".into(),
+            competition: "Coppa".into(),
+            competition_id: None,
+            friendly: true,
+            stage: core.stages().first().map(|s| s.value),
+            notes: "loro".into(),
+            ..read()
+        };
+        core.save_match(cortona.clone(), Some(m.clone()), theirs)
+            .unwrap();
+        let theirs = read();
+        let through = |e: &mut Editor| {
+            press(e, &core, key!(enter));
+            press(e, &core, key!(enter));
+            edited(e)
+        };
+        assert!(through(&mut same), "{:?}", same.form.told());
+        assert_eq!(read(), theirs);
+        send(&mut rounded, &core, Input(MATCH_ROUND, "3".into()));
+        assert!(through(&mut rounded), "{:?}", rounded.form.told());
+        assert_eq!(
+            read(),
+            MatchForm {
+                round: "3".into(),
+                ..theirs
+            }
+        );
+        // the same field: back on its step
+        let mut late = edit_match(&core, &cortona, &m);
+        core.save_match(
+            cortona.clone(),
+            Some(m.clone()),
+            MatchForm {
+                round: "4".into(),
+                ..read()
+            },
+        )
+        .unwrap();
+        send(&mut late, &core, Input(MATCH_ROUND, "5".into()));
+        assert!(!through(&mut late));
+        assert!(matches!(&late.form.invalid, Some((MATCH_ROUND, _))));
+        assert_eq!(step(&late), MatchStep::Competition);
+        assert_eq!(read().round, "4");
     }
 
     /// More players than a score sheet takes: `l` on it saves the match all

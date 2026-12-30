@@ -1,5 +1,5 @@
 use crate::{
-    domain::ScoutingMode,
+    domain::{Match, ScoutingMode},
     errors::AppError,
     match_form::{MatchInput, RosterNumber},
     shapes::{
@@ -16,7 +16,21 @@ pub trait MatchWriter {
     /// when new.
     async fn create(&self, team: &TeamEntry, input: MatchInput) -> Result<MatchEntry, AppError>;
 
+    /// `update`, if the match is still as read: `m` with its roster, `row`
+    /// as `SqliteMatchReader::details` tells it; `AppError::Changed` when it
+    /// isn't.
+    async fn edit(&self, m: &MatchEntry, row: &Match, input: MatchInput) -> Result<(), AppError>;
+
     async fn update(&self, m: &MatchEntry, input: MatchInput) -> Result<(), AppError>;
+
+    /// `save_roster_of_b`, if the roster is still as `read` (empty, none
+    /// yet): `AppError::Changed` when it isn't.
+    async fn edit_roster_of_b(
+        &self,
+        m: &MatchEntry,
+        read: &[RosterNumber],
+        numbers: &[RosterNumber],
+    ) -> Result<(), AppError>;
 
     /// The roster of team B of the match, a team: these players with
     /// these numbers and roles, in place of the saved one.

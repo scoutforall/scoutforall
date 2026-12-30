@@ -5,6 +5,7 @@
 use crate::{
     dvw::import::normalized,
     localization::Labels,
+    merge,
     providers::team_writer::{PlayerDetails, PlayerInput},
     shapes::{
         country::CountryCode,
@@ -42,6 +43,23 @@ pub struct PlayerForm {
     pub person: Option<Uuid>,
 }
 
+/// A field of the form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerPart {
+    Name,
+    Role,
+    Number,
+    BirthDate,
+    BirthPlace,
+    Nationality,
+    Height,
+    DominantHand,
+    FederationId,
+    Notes,
+    Email,
+    Phone,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerFormError {
     EmptyName,
@@ -58,6 +76,8 @@ pub enum PlayerFormError {
     InvalidEmail,
     /// not a phone number of the country chosen
     InvalidPhone,
+    /// changed here and, since the form was read, elsewhere
+    Changed(PlayerPart),
 }
 
 impl PlayerFormError {
@@ -72,6 +92,7 @@ impl PlayerFormError {
             InvalidHeight => labels.invalid_height,
             InvalidEmail => labels.invalid_email,
             InvalidPhone => labels.invalid_phone,
+            Changed(_) => labels.field_changed,
         }
         .to_string()
     }
@@ -100,6 +121,64 @@ impl PlayerForm {
             federation_id: player.federation_id.clone(),
             person: None,
         }
+    }
+
+    /// What was changed in `mine` since the form was `read`, on the player
+    /// as it's `now`; the first field changed in both to different values.
+    /// Compared as they are saved: the spaces around, the zeros before a
+    /// number and the way a phone is written don't tell.
+    pub fn merged(read: &Self, mine: &Self, now: &Self) -> Result<Self, PlayerFormError> {
+        let from = |part: PlayerPart, key: fn(&Self) -> String| {
+            merge::from(read, mine, now, key).ok_or(PlayerFormError::Changed(part))
+        };
+        let phone = from(PlayerPart::Phone, |f| {
+            let phone = f.phone.trim();
+            parse_phone(phone, f.phone_country).unwrap_or_else(|| phone.to_string())
+        })?;
+        Ok(Self {
+            name: from(PlayerPart::Name, |f| f.name.trim().to_string())?
+                .name
+                .clone(),
+            role: merge::merged(&read.role, mine.role, now.role)
+                .ok_or(PlayerFormError::Changed(PlayerPart::Role))?,
+            number: from(PlayerPart::Number, |f| {
+                let written = || f.number.trim().to_string();
+                parse_number(&f.number).map_or_else(written, |n| n.to_string())
+            })?
+            .number
+            .clone(),
+            birth_date: from(PlayerPart::BirthDate, |f| f.birth_date.trim().to_string())?
+                .birth_date
+                .clone(),
+            birth_place: from(PlayerPart::BirthPlace, |f| f.birth_place.trim().to_string())?
+                .birth_place
+                .clone(),
+            nationality: merge::merged(&read.nationality, mine.nationality, now.nationality)
+                .ok_or(PlayerFormError::Changed(PlayerPart::Nationality))?,
+            height_cm: from(PlayerPart::Height, |f| f.height_cm.trim().to_string())?
+                .height_cm
+                .clone(),
+            dominant_hand: merge::merged(
+                &read.dominant_hand,
+                mine.dominant_hand,
+                now.dominant_hand,
+            )
+            .ok_or(PlayerFormError::Changed(PlayerPart::DominantHand))?,
+            federation_id: from(PlayerPart::FederationId, |f| {
+                f.federation_id.trim().to_string()
+            })?
+            .federation_id
+            .clone(),
+            notes: from(PlayerPart::Notes, |f| f.notes.trim().to_string())?
+                .notes
+                .clone(),
+            email: from(PlayerPart::Email, |f| f.email.trim().to_string())?
+                .email
+                .clone(),
+            phone_country: phone.phone_country,
+            phone: phone.phone.clone(),
+            person: mine.person,
+        })
     }
 
     /// The input that adds a player to `team`, or updates `existing`,

@@ -8,13 +8,19 @@ mod tests {
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::{CompetitionFormat, Home, ScoutingMode, Stage, TeamRef},
-        match_form::{CompetitionInput, MatchForm, MatchFormError, MatchInput, Opponent},
+        errors::AppError,
+        match_form::{
+            CompetitionInput, MatchForm, MatchFormError, MatchInput, Opponent, RosterNumber,
+        },
         providers::{
             match_reader::MatchReader,
             match_writer::MatchWriter,
-            sqlite::{Database, competitions::SqliteCompetitions, rows::match_rows},
+            sqlite::{
+                Database, competitions::SqliteCompetitions, persons::SqlitePersons,
+                rows::match_rows,
+            },
             team_reader::TeamReader,
-            team_writer::{TeamInput, TeamWriter},
+            team_writer::{PlayerDetails, PlayerInput, TeamInput, TeamWriter},
         },
         shapes::{
             country::CountryCode,
@@ -95,6 +101,100 @@ mod tests {
     fn form_of(p: &Sqlite, team: &TeamEntry, m: &MatchEntry) -> MatchForm {
         let (row, competition) = p.match_reader.details(team, &m.id).unwrap();
         MatchForm::of(m, &row, competition.as_ref())
+    }
+
+    /// What `edit`, `edit_player` and `edit_roster_of_b` save on isn't what
+    /// was read any more: checked in the transaction, nothing is written.
+    #[tokio::test]
+    async fn an_edit_of_what_changed_since_is_refused() {
+        fn changed<T>(done: Result<T, AppError>) -> bool {
+            matches!(done, Err(AppError::Changed(_)))
+        }
+        let p = Sqlite::new();
+        let (a, b) = two_teams(&p).await;
+        let w = &p.team_writer;
+
+        let named = |name: &str| TeamEntry {
+            name: name.into(),
+            ..a.clone()
+        };
+        w.edit(&a, named("Cortonese")).await.unwrap();
+        assert!(changed(w.edit(&a, named("Cortona")).await));
+
+        // the player as the registry tells them, in the team and out of it
+        let persons = SqlitePersons::new(p.db.clone());
+        let first = a.players.first().unwrap().id;
+        let read = |team: &TeamEntry| persons.player(&team.id, first).unwrap().unwrap();
+        let mut a = p.team_reader.read_single(&a.id).await.unwrap();
+        let mut b = b;
+        let (in_a, out_of_b) = (read(&a), read(&b));
+        assert_eq!((in_a.deleted, out_of_b.deleted), (false, true));
+        let noted = |p: &PlayerEntry, number: u8, notes: &str| PlayerEntry {
+            number,
+            notes: notes.into(),
+            deleted: false,
+            ..p.clone()
+        };
+        let one = noted(&in_a, 1, "knee");
+        w.edit_player(&in_a, one.clone(), &mut a).await.unwrap();
+        assert!(changed(w.edit_player(&in_a, one.clone(), &mut a).await));
+        let into_b = noted(&out_of_b, 1, "");
+        assert!(changed(w.edit_player(&out_of_b, into_b, &mut b).await));
+        assert_eq!(read(&a).notes, "knee");
+        // a number taken since, for one there and for a new one
+        let now = read(&a);
+        assert!(changed(
+            w.edit_player(&now, noted(&now, 2, ""), &mut a).await
+        ));
+        let new = PlayerInput::New {
+            name: "new".into(),
+            role: RoleEnum::Setter,
+            number: 2,
+            details: PlayerDetails::default(),
+        };
+        assert!(changed(w.save_player(new, &mut a).await));
+        assert_eq!(a.active_players().len(), 7);
+
+        // the match: a field of its row, then its roster
+        let roster = |but: usize| -> Vec<Uuid> {
+            let all = a.players.iter().enumerate();
+            all.filter(|(n, _)| *n != but).map(|(_, p)| p.id).collect()
+        };
+        let with = |notes: &str, roster: Vec<Uuid>| MatchInput {
+            scouting: ScoutingMode::Both,
+            notes: notes.into(),
+            roster,
+            ..input(Opponent::Team(b.id))
+        };
+        let m = p
+            .match_writer
+            .create(&a, with("", roster(9)))
+            .await
+            .unwrap();
+        let m = p.match_reader.read_single(&a, &m.id).await.unwrap();
+        let was = p.match_reader.details(&a, &m.id).unwrap().0;
+        let w = &p.match_writer;
+        w.edit(&m, &was, with("a", roster(9))).await.unwrap();
+        assert!(changed(w.edit(&m, &was, with("b", roster(9))).await));
+        let was = p.match_reader.details(&a, &m.id).unwrap().0;
+        assert_eq!(was.notes, "a");
+        w.edit(&m, &was, with("a", roster(3))).await.unwrap();
+        assert!(changed(w.edit(&m, &was, with("a", roster(9))).await));
+
+        // the roster of B
+        let of_b = |number: u8| RosterNumber {
+            player: first,
+            number,
+            role: None,
+        };
+        let edit = |read: Vec<RosterNumber>, number: u8| {
+            let m = m.clone();
+            async move { w.edit_roster_of_b(&m, &read, &[of_b(number)]).await }
+        };
+        edit(vec![], 5).await.unwrap();
+        assert!(changed(edit(vec![], 6).await));
+        assert!(changed(edit(vec![of_b(4)], 6).await));
+        edit(vec![of_b(5)], 6).await.unwrap();
     }
 
     #[tokio::test]

@@ -3,11 +3,11 @@
 use crate::{
     domain::{Person, sql::Sql},
     errors::AppError,
-    providers::sqlite::{Database, not_found, sqlite},
-    shapes::enums::RoleEnum,
+    providers::sqlite::{Database, not_found, sqlite, teams::read_team},
+    shapes::{enums::RoleEnum, player::PlayerEntry, team::TeamEntry},
 };
 use chrono::NaiveDate;
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction};
 use uuid::Uuid;
 
 pub struct SqlitePersons(Database);
@@ -29,6 +29,42 @@ pub struct PersonTeam {
 pub struct PersonChoice {
     pub person: Person,
     pub teams: Vec<PersonTeam>,
+}
+
+/// See `SqlitePersons::player`.
+pub(crate) fn player_now(
+    tx: &Transaction,
+    team: &TeamEntry,
+    player: Uuid,
+) -> Result<Option<PlayerEntry>, AppError> {
+    match team.find_player(player).filter(|p| !p.deleted) {
+        Some(there) => Ok(Some(there.clone())),
+        None => tx
+            .query_row(
+                "SELECT name, birth_date, height_cm, notes, nationality, dominant_hand,
+                     federation_id, email, phone, birth_place
+                 FROM persons WHERE id = ?1 AND deleted = 0",
+                [Sql(player)],
+                |r| {
+                    Ok(PlayerEntry {
+                        name: r.get(0)?,
+                        deleted: true,
+                        birth_date: r.get::<_, Option<Sql<NaiveDate>>>(1)?.map(|d| d.0),
+                        height_cm: r.get(2)?,
+                        notes: r.get(3)?,
+                        nationality: r.get(4)?,
+                        dominant_hand: r.get(5)?,
+                        federation_id: r.get(6)?,
+                        email: r.get(7)?,
+                        phone: r.get(8)?,
+                        birth_place: r.get(9)?,
+                        ..PlayerEntry::new(player)
+                    })
+                },
+            )
+            .optional()
+            .map_err(sqlite),
+    }
 }
 
 impl SqlitePersons {
@@ -80,6 +116,14 @@ impl SqlitePersons {
                 })
                 .collect()
         })
+    }
+
+    /// The player of the team as it's now; one who isn't in it any more, or
+    /// never was, as the person of the registry: `deleted`, without number
+    /// or role. `None` for one removed from the registry too, or unknown.
+    pub fn player(&self, team: &Uuid, player: Uuid) -> Result<Option<PlayerEntry>, AppError> {
+        self.0
+            .read(|tx| player_now(tx, &read_team(tx, team)?, player))
     }
 
     /// The teams not removed the person plays in, the most recent first.
