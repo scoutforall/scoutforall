@@ -2667,11 +2667,11 @@ PR;3;C;O;Rigore;;;;;";
 
         impl Providers {
             fn new() -> Self {
-                let db = Database::new(
-                    crate::db::open_in_memory().expect("a database"),
-                    sequence(),
-                    crate::tests::clock::utc_now(),
-                );
+                Self::on(crate::db::open_in_memory().expect("a database"))
+            }
+
+            fn on(connection: rusqlite::Connection) -> Self {
+                let db = Database::new(connection, sequence(), crate::tests::clock::utc_now());
                 Self {
                     team_reader: SqliteTeamReader::new(db.clone()),
                     team_writer: SqliteTeamWriter::new(db.clone()),
@@ -3310,6 +3310,64 @@ PR;3;C;O;Rigore;;;;;";
                     }
                 }
             }
+        }
+
+        /// Another connection takes the write lock as soon as the match is
+        /// told finished, and keeps it: the import, saved by then, doesn't
+        /// wait for it nor fail.
+        #[tokio::test]
+        async fn a_saved_import_needs_no_more_writes() {
+            struct Locks(Mutex<rusqlite::Connection>);
+
+            #[async_trait::async_trait]
+            impl FinishedMatches for Locks {
+                async fn finished(
+                    &self,
+                    _team_id: Uuid,
+                    _match_id: String,
+                    _at: chrono::DateTime<chrono::Utc>,
+                ) {
+                    self.0
+                        .lock()
+                        .expect("the connection")
+                        .execute_batch("BEGIN IMMEDIATE")
+                        .expect("the write lock");
+                }
+            }
+
+            let dir = tempfile::tempdir().expect("a directory");
+            let path = dir.path().join("test.db");
+            let ours = crate::db::open(&path).expect("a database");
+            // refused at once, not after the seconds the app waits
+            ours.busy_timeout(std::time::Duration::ZERO)
+                .expect("no wait");
+            let p = Providers::on(ours);
+            let other = Locks(Mutex::new(
+                crate::db::open(&path).expect("the same database"),
+            ));
+            let (team, b, plan) = planned_against(
+                &three_sets_won().text(),
+                Side::Home,
+                new_team(),
+                crate::dvw::import::OpponentChoice::Name,
+            );
+            let saved = save_import(
+                &team,
+                &b,
+                &plan,
+                &p.team_writer,
+                &p.match_reader,
+                &p.match_writer,
+                &p.set_writer,
+                &other,
+                crate::tests::clock::now(),
+            )
+            .await
+            .expect("saved");
+            assert_eq!(saved.sets.len(), 3);
+            assert_eq!(p.matches(), 1);
+            // the lock was there
+            assert!(p.db.write(|_| Ok(())).is_err());
         }
 
         /// Team B changed by the form to a name, the match scouted only on

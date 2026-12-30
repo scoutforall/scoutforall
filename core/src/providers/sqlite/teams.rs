@@ -140,6 +140,10 @@ impl TeamWriter for SqliteTeamWriter {
         team_id: &Uuid,
         players: &[PlayerEntry],
     ) -> Result<TeamEntry, AppError> {
+        // nobody to add: only read, without waiting for who is writing
+        if players.is_empty() {
+            return self.0.read(|tx| read_team(tx, team_id));
+        }
         self.0.write(|tx| {
             read_team(tx, team_id)?;
             players
