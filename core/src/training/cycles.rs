@@ -3,7 +3,10 @@
 //! from its children; the window of a child sits inside its parent's. Pure:
 //! the provider reads, this says what fits and what to propose.
 
-use crate::localization::Labels;
+use crate::{
+    localization::Labels,
+    training::form::{TrainingPart, part_from, trimmed},
+};
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
 use uuid::Uuid;
 
@@ -165,6 +168,8 @@ pub enum CycleFormError {
     InvalidWeeks,
     /// missing, or before the start
     InvalidEnd,
+    /// it changed elsewhere since it was read
+    Changed(TrainingPart),
 }
 
 impl CycleFormError {
@@ -172,6 +177,7 @@ impl CycleFormError {
         match self {
             CycleFormError::InvalidStart | CycleFormError::InvalidEnd => labels.invalid_date,
             CycleFormError::InvalidWeeks => labels.invalid_weeks,
+            CycleFormError::Changed(_) => labels.field_changed,
         }
         .to_string()
     }
@@ -195,6 +201,30 @@ impl CycleForm {
             notes: cycle.notes.clone(),
             parent: cycle.parent_id,
         }
+    }
+
+    /// What was changed in `mine` since it was `read`, on the cycle as it's
+    /// `now`; the first part changed in both, if any. Its days are one
+    /// part: a start moved there and a length changed here are days nobody
+    /// chose.
+    pub fn merged(read: &Self, mine: &Self, now: &Self) -> Result<Self, CycleFormError> {
+        use TrainingPart::*;
+        let all = (read, mine, now);
+        let merged = || {
+            let days = part_from(all, Window, |f| (f.start, trimmed(&f.weeks), f.end))?;
+            Ok(Self {
+                title: part_from(all, Title, |f| trimmed(&f.title))?.title.clone(),
+                start: days.start,
+                weeks: days.weeks.clone(),
+                end: days.end,
+                objectives: part_from(all, Objectives, |f| trimmed(&f.objectives))?
+                    .objectives
+                    .clone(),
+                notes: part_from(all, Notes, |f| trimmed(&f.notes))?.notes.clone(),
+                parent: part_from(all, Parent, |f| f.parent)?.parent,
+            })
+        };
+        merged().map_err(CycleFormError::Changed)
     }
 
     /// The input of the writer; the texts are trimmed. The first error, in

@@ -194,6 +194,12 @@ class CompetitionFormViewModel(private val app: Scout4AllApplication, private va
         s.copy(form = edit(s.form), invalid = s.invalid?.takeIf { it.first != field }, error = null)
     }
 
+    // the name and the season say together whether it's already there
+    fun changeSeason(season: String) {
+        change(CompetitionField.NAME) { it.copy(season = season) }
+        change(CompetitionField.SEASON) { it }
+    }
+
     fun pickCountry(choice: CountryChoice?) {
         change(CompetitionField.COUNTRY) { it.copy(country = choice?.value) }
         update { it.copy(country = choice) }
@@ -205,7 +211,7 @@ class CompetitionFormViewModel(private val app: Scout4AllApplication, private va
         mutableState.value = editing.copy(busy = true)
         viewModelScope.launch {
             mutableState.value = try {
-                app.core { it.saveCompetition(id, editing.form) }
+                app.core { it.editCompetition(id, editing.loaded, editing.form) }
                 CompetitionFormState.Saved
             } catch (e: MobileException.InvalidCompetition) {
                 editing.copy(invalid = e.field to e.reason, error = null)
@@ -280,32 +286,37 @@ private fun CompetitionFormContent(state: CompetitionFormState.Editing, model: C
             )
             OutlinedTextField(
                 value = form.season,
-                onValueChange = { season -> model.change(CompetitionField.NAME) { it.copy(season = season) } },
+                onValueChange = { season -> model.changeSeason(season) },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.season)) },
                 placeholder = { Text(stringResource(R.string.season_placeholder)) },
                 singleLine = true,
+                isError = error(CompetitionField.SEASON) != null,
+                supportingText = noteOf(error(CompetitionField.SEASON)),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
             ChoiceField(
                 stringResource(R.string.competition_format),
                 state.formats.map { it.value to it.name },
                 form.format,
-                onSelect = { format -> model.change(null) { it.copy(format = format) } },
+                onSelect = { format -> model.change(CompetitionField.FORMAT) { it.copy(format = format) } },
+                error = error(CompetitionField.FORMAT),
             )
             ChoiceField(
                 stringResource(R.string.gender),
                 listOf<Pair<GenderEnum?, String>>(null to NO_CHOICE) + state.genders.map { it.value to it.name },
                 form.gender,
-                onSelect = { gender -> model.change(null) { it.copy(gender = gender) } },
+                onSelect = { gender -> model.change(CompetitionField.GENDER) { it.copy(gender = gender) } },
+                error = error(CompetitionField.GENDER),
             )
             CountryField(countryLabel, state.country, error(CompetitionField.COUNTRY)) { choosingCountry = true }
             if (form.country != null) {
                 TextButton(onClick = { model.pickCountry(null) }) { Text(stringResource(R.string.none)) }
             }
             CheckRow(stringResource(R.string.friendly_default), form.friendly, onChecked = { friendly ->
-                model.change(null) { it.copy(friendly = friendly) }
+                model.change(CompetitionField.FRIENDLY) { it.copy(friendly = friendly) }
             })
+            error(CompetitionField.FRIENDLY)?.let { FieldNote(it) }
         }
         state.error?.let { NoticeDialog(Notice.error(it), model::dismissError) }
         Button(

@@ -88,4 +88,26 @@ class CompetitionsTest {
         rule.assertInvalid(string(R.string.name))
         assertEquals("Serie A1", core { it.competitionForm(id) }.name)
     }
+
+    /** Another window renames it while the form is open: what is changed
+     * here is saved, its name stays; changed in both, told under it. */
+    @Test
+    fun aCompetitionKeepsWhatAnotherWindowChanged() {
+        matchIn("Coppa", "Conegliano")
+        val id = core { it.competitions() }.single().id
+        val season = core { it.competitionForm(id) }.season
+        var saved = 0
+        rule.setContent { Scout4AllTheme { CompetitionFormScreen(id, onBack = {}, onSaved = { saved++ }) } }
+        rule.waitForText(string(R.string.edit_competition))
+        core { it.competitionForm(id).let { read -> it.editCompetition(id, read, read.copy(name = "Girone", season = "2027/2028")) } }
+        rule.type(string(R.string.season), "2030/2031")
+        rule.save()
+        rule.assertInvalid(string(R.string.season))
+        rule.type(string(R.string.season), season)
+        rule.onNode(hasText(string(R.string.friendly_default)) and hasClickAction()).performClick()
+        rule.save()
+        rule.waitFor { saved == 1 }
+        val form = core { it.competitionForm(id) }
+        assertEquals(listOf("Girone", "2027/2028", true), listOf(form.name, form.season, form.friendly))
+    }
 }

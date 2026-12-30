@@ -148,6 +148,8 @@ const TEAM_COUNTRY: usize = 4;
 /// A competition (D12), only edited.
 pub struct CompetitionEditor {
     id: uuid::Uuid,
+    /// the form as it was read: what differs was changed here
+    read: CompetitionForm,
     formats: Vec<FormatChoice>,
     genders: Vec<GenderChoice>,
 }
@@ -686,6 +688,7 @@ impl Editor {
             same_person: None,
             kind: Kind::Competition(CompetitionEditor {
                 id,
+                read: start,
                 formats,
                 genders,
             }),
@@ -1878,7 +1881,8 @@ impl Editor {
                         Some(form::Value::Check { on: true, .. })
                     ),
                 };
-                core.save_competition(c.id, form).map(|()| c.id.to_string())
+                core.edit_competition(c.id, c.read.clone(), form)
+                    .map(|()| c.id.to_string())
             }
             Kind::Player(p) => {
                 let nationality =
@@ -2004,7 +2008,11 @@ impl Editor {
             }),
             MobileError::InvalidCompetition { field, .. } => Some(match field {
                 CompetitionField::Name => COMPETITION_NAME,
+                CompetitionField::Format => COMPETITION_FORMAT,
+                CompetitionField::Season => COMPETITION_SEASON,
+                CompetitionField::Gender => COMPETITION_GENDER,
                 CompetitionField::Country => COMPETITION_COUNTRY,
+                CompetitionField::Friendly => COMPETITION_FRIENDLY,
             }),
             MobileError::InvalidMatch { field, .. } => Some(match field {
                 MatchField::Opponent => MATCH_OPPONENT,
@@ -3988,5 +3996,50 @@ mod tests {
         assert_eq!(parse_date("2026-11-02", "", was), None);
         assert_eq!(date_text(was, DATE_FORMAT), "2026-10-24");
         assert_eq!(date_text(was, TIME_FORMAT), "18:00");
+    }
+
+    /// Two windows on the same competition: each writes its own fields, and a
+    /// field changed in both is told under it.
+    #[test]
+    fn a_competition_edited_in_two_windows_keeps_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(&dir);
+        let team = team(&core, "Cortona", 7);
+        let form = MatchForm {
+            opponent: "Arezzo".into(),
+            competition: "Coppa".into(),
+            ..core.new_match_form(
+                chrono::DateTime::parse_from_rfc3339("2030-03-04T18:00:00+01:00").unwrap(),
+            )
+        };
+        core.save_match(team, None, form).unwrap();
+        let id = core.competition_listings().unwrap()[0].id;
+        let s = strings(LanguageEnum::It);
+        let open = || Editor::competition(&core, s, id).unwrap();
+        let (mut one, mut other, mut late) = (open(), open(), open());
+        let write = |e: &mut Editor, field: usize, text: &str| {
+            send(e, &core, Input(field, text.into()));
+            press(e, &core, key!(enter))
+        };
+        assert!(matches!(
+            write(&mut one, COMPETITION_NAME, "Girone"),
+            Edited::Saved(_)
+        ));
+        assert!(matches!(
+            write(&mut other, COMPETITION_SEASON, "2030/2031"),
+            Edited::Saved(_)
+        ));
+        let saved = core.competition_form(id).unwrap();
+        assert_eq!(
+            (saved.name.as_str(), saved.season.as_str()),
+            ("Girone", "2030/2031")
+        );
+        assert!(matches!(
+            write(&mut late, COMPETITION_NAME, "Finale"),
+            Edited::Stay
+        ));
+        let (field, why) = late.form.invalid.clone().unwrap();
+        assert_eq!(field, COMPETITION_NAME);
+        assert!(why.starts_with("Questo campo è cambiato"), "{why}");
     }
 }

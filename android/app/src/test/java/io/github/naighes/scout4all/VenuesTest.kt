@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
@@ -142,5 +143,28 @@ class VenuesTest {
         }
         assertEquals(listOf("Zagabria", "Arezzo", "Terontola"), core { it.venues() }.map { it.name })
         assertNull(core { it.venue(a) }.latitude)
+    }
+
+    /** Another window changes the gym while its form is open, and the system
+     * makes the screen again: what was read stays with what was written. */
+    @Test
+    fun aGymKeepsWhatAnotherWindowChanged() {
+        val id = core { it.saveVenue(null, it.newVenueDraft().copy(name = "Terontola")) }.id
+        val saved = mutableListOf<Unit>()
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent { Scout4AllTheme { VenueFormScreen(id, onBack = {}, onSaved = { saved += Unit }) } }
+        rule.waitForText(string(R.string.venue_name))
+        rule.type(string(R.string.venue_address), "Via Dante 2")
+        core { it.venueDraft(id).let { read -> it.editVenue(id, read, read.copy(address = "Via Roma 1", notes = "Chiavi al bar")) } }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.waitForText(string(R.string.venue_name))
+        rule.save()
+        rule.assertInvalid(string(R.string.venue_address))
+        rule.type(string(R.string.venue_address), "")
+        rule.type(string(R.string.venue_name), "Palasport")
+        rule.save()
+        rule.waitFor({ "not saved" }) { saved.isNotEmpty() }
+        val v = core { it.venueDraft(id) }
+        assertEquals(listOf("Palasport", "Via Roma 1", "Chiavi al bar"), listOf(v.name, v.address, v.notes))
     }
 }

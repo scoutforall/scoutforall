@@ -2,8 +2,9 @@
 //! created in the form of a match, edited and removed in their list.
 
 use crate::{
+    competition_form::CompetitionForm,
     domain::{Competition, sql::Sql},
-    errors::AppError,
+    errors::{AppError, FormError},
     providers::sqlite::{Database, not_found, rows::seen_sql, sqlite, update_row},
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
@@ -76,6 +77,25 @@ pub(crate) fn insert_competition(tx: &Transaction, c: &Competition) -> Result<()
     .map_err(sqlite)
 }
 
+fn write_competition(tx: &Transaction, c: &Competition) -> Result<(), AppError> {
+    match update_row(
+        tx,
+        "competitions",
+        c.id,
+        &[
+            ("name", &c.name),
+            ("format", &c.format),
+            ("season", &c.season),
+            ("gender", &c.gender),
+            ("country", &c.country),
+            ("friendly", &c.friendly),
+        ],
+    )? {
+        false => Err(not_found(&format!("competition {}", c.id))),
+        _ => Ok(()),
+    }
+}
+
 pub struct SqliteCompetitions(Database);
 
 impl SqliteCompetitions {
@@ -124,23 +144,27 @@ impl SqliteCompetitions {
     /// keep their own `friendly`. A competition removed or not there is
     /// not written.
     pub fn update(&self, c: &Competition) -> Result<(), AppError> {
+        self.0.write(|tx| write_competition(tx, c))
+    }
+
+    /// Saves what was changed in `form` since it was `read`, on the
+    /// competition as it's now; the same field changed elsewhere, or a form
+    /// not valid: `AppError::Form`, nothing saved.
+    pub fn edit(
+        &self,
+        id: Uuid,
+        read: &CompetitionForm,
+        form: &CompetitionForm,
+    ) -> Result<(), AppError> {
         self.0.write(|tx| {
-            match update_row(
-                tx,
-                "competitions",
-                c.id,
-                &[
-                    ("name", &c.name),
-                    ("format", &c.format),
-                    ("season", &c.season),
-                    ("gender", &c.gender),
-                    ("country", &c.country),
-                    ("friendly", &c.friendly),
-                ],
-            )? {
-                false => Err(not_found(&format!("competition {}", c.id))),
-                _ => Ok(()),
-            }
+            let now = competition_row(tx, id)?
+                .filter(|c| !c.deleted)
+                .ok_or_else(|| not_found(&format!("competition {id}")))?;
+            let others = competition_rows(tx)?;
+            let edited = CompetitionForm::merged(read, form, &CompetitionForm::of(&now))
+                .and_then(|form| form.validate(&now, &others))
+                .map_err(FormError::Competition)?;
+            write_competition(tx, &edited)
         })
     }
 

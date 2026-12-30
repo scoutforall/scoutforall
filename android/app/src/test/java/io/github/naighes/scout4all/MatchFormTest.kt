@@ -366,7 +366,7 @@ class MatchFormTest {
             it.saveMatch(team, null, MatchForm("Pisa", "2026-10-25T18:00:00+02:00", true, "6", competition = "Torneo di Natale"))
         }
         val torneo = core { it.competitions() }.single()
-        core { it.saveCompetition(torneo.id, it.competitionForm(torneo.id).copy(friendly = true)) }
+        core { it.competitionForm(torneo.id).let { read -> it.editCompetition(torneo.id, read, read.copy(friendly = true)) } }
         show()
         rule.type(string(R.string.opponent), "Cortona")
         rule.type(string(R.string.competition), "torneo di natale")

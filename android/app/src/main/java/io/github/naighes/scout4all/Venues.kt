@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -515,10 +516,34 @@ fun VenueFormScreen(id: String?, onBack: () -> Unit, onSaved: () -> Unit) {
     }
 }
 
+private val VenueDraftSaver = listSaver<VenueDraft, Any>(
+    save = { listOf(it.name, it.address, it.mapUrl, it.latitude, it.longitude, it.notes, it.pinned) },
+    restore = {
+        VenueDraft(
+            name = it[0] as String,
+            address = it[1] as String,
+            mapUrl = it[2] as String,
+            latitude = it[3] as String,
+            longitude = it[4] as String,
+            notes = it[5] as String,
+            pinned = it[6] as Boolean,
+        )
+    },
+)
+
+/** The fields of a gym that tell what is wrong under themselves. */
+private val VENUE_FIELDS = arrayOf(
+    TrainingField.VENUE_NAME, TrainingField.ADDRESS, TrainingField.MAP_LINK, TrainingField.COORDINATES,
+    TrainingField.NOTES, TrainingField.PINNED,
+)
+
 @Composable
 private fun VenueFields(id: String?, draft: VenueDraft, modifier: Modifier, onChanged: () -> Unit, onSaved: () -> Unit) {
     val app = LocalContext.current.applicationContext as Scout4AllApplication
     val scope = rememberCoroutineScope()
+    // the draft as it was read, kept with what was written on it: what
+    // differs was changed here
+    val read = rememberSaveable(saver = VenueDraftSaver) { draft }
     var name by rememberSaveable { mutableStateOf(draft.name) }
     var address by rememberSaveable { mutableStateOf(draft.address) }
     var link by rememberSaveable { mutableStateOf(draft.mapUrl) }
@@ -554,14 +579,15 @@ private fun VenueFields(id: String?, draft: VenueDraft, modifier: Modifier, onCh
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             VenueText(R.string.venue_name, name, ErrorFor(failure, TrainingField.VENUE_NAME), KeyboardCapitalization.Words) { edit { name = it } }
-            VenueText(R.string.venue_address, address, null, KeyboardCapitalization.Sentences) { edit { address = it } }
+            VenueText(R.string.venue_address, address, ErrorFor(failure, TrainingField.ADDRESS), KeyboardCapitalization.Sentences) { edit { address = it } }
             VenueText(R.string.venue_map_link, link, ErrorFor(failure, TrainingField.MAP_LINK), KeyboardCapitalization.None) { edit { link = it } }
             VenueText(R.string.venue_latitude, latitude, ErrorFor(failure, TrainingField.COORDINATES), KeyboardCapitalization.None) { edit { latitude = it } }
             VenueText(R.string.venue_longitude, longitude, ErrorFor(failure, TrainingField.COORDINATES), KeyboardCapitalization.None) { edit { longitude = it } }
-            VenueText(R.string.notes, notes, null, KeyboardCapitalization.Sentences) { edit { notes = it } }
+            VenueText(R.string.notes, notes, ErrorFor(failure, TrainingField.NOTES), KeyboardCapitalization.Sentences) { edit { notes = it } }
             CheckRow(stringResource(R.string.venue_pinned), pinned, onChecked = { edit { pinned = it } })
+            ErrorFor(failure, TrainingField.PINNED)?.let { FieldNote(it) }
         }
-        FailureDialog(failure.elsewhere(TrainingField.VENUE_NAME, TrainingField.MAP_LINK, TrainingField.COORDINATES)) { failure = null }
+        FailureDialog(failure.elsewhere(*VENUE_FIELDS)) { failure = null }
         Button(
             onClick = {
                 busy = true
@@ -576,7 +602,8 @@ private fun VenueFields(id: String?, draft: VenueDraft, modifier: Modifier, onCh
                                     lon = c.longitude.toString()
                                 }
                             }
-                            it.saveVenue(id, VenueDraft(name, address, link, lat, lon, notes, pinned))
+                            val written = VenueDraft(name, address, link, lat, lon, notes, pinned)
+                            if (id == null) it.saveVenue(null, written) else it.editVenue(id, read, written)
                         }
                         onSaved()
                         null

@@ -7,7 +7,7 @@
 use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
-    errors::{AppError, TrainingError},
+    errors::{AppError, FormError, TrainingError},
     providers::{
         sqlite::{
             not_found,
@@ -23,7 +23,7 @@ use crate::{
     },
     training::{
         SessionInput, SessionStatus,
-        cycles::{Child, Cycle, CycleInput, Level, Span, Window},
+        cycles::{Child, Cycle, CycleForm, CycleInput, Level, Span, Window},
         duplicate::{DuplicateCycleInput, MAX_CYCLE_COPIES},
         overlap::{Slot, clashes},
     },
@@ -392,6 +392,92 @@ fn insert_cycle(
     Ok(id)
 }
 
+/// The cycle `current` as the input says (`TrainingCycles::update_cycle`).
+fn write_cycle(
+    tx: &Transaction,
+    current: &Cycle,
+    input: &CycleInput,
+    detach_children: bool,
+) -> Result<Cycle, AppError> {
+    let (level, id) = (current.level, &current.id);
+    let window = window_of(level, input)?;
+    let parent_id = input.parent_id.filter(|_| level.parent().is_some());
+    // two devices may have made cycles one on the other: what doesn't
+    // move them can still be saved
+    let moved = current.window != window;
+    match moved || current.parent_id != parent_id {
+        true => check_cycle(
+            tx,
+            level,
+            &current.team_id,
+            Some(id),
+            &window,
+            parent_id.as_ref(),
+        ),
+        false => Ok(()),
+    }?;
+    let outside: Vec<Child> = match moved {
+        true => child_rows(tx, level, "{col} = ?1", id)?
+            .into_iter()
+            .filter(|c| !window.contains(&c.window))
+            .collect(),
+        false => vec![],
+    };
+    match (outside.is_empty(), detach_children) {
+        (false, false) => Err(TrainingError::ChildrenOutside(outside).into()),
+        _ => detach(tx, level, &outside),
+    }?;
+    // a removed parent isn't in the input: its link stays, unless the
+    // window goes out of it (`training::kept_microcycle`)
+    let parent_id = match parent_id {
+        Some(chosen) => Some(chosen),
+        None => removed_parent(tx, Some(level), id)?
+            .filter(|parent| parent.window.contains(&window))
+            .map(|parent| parent.id),
+    };
+    match (level, input.span) {
+        (Level::Program, Span::Until(_)) => update_row(
+            tx,
+            table(level),
+            *id,
+            &[
+                ("title", &input.title),
+                ("start_date", &Sql(window.start)),
+                ("end_date", &Sql(window.last())),
+                ("notes", &input.notes),
+            ],
+        ),
+        (Level::Mesocycle, Span::Weeks(weeks)) => update_row(
+            tx,
+            table(level),
+            *id,
+            &[
+                ("program_id", &parent_id.map(Sql)),
+                ("title", &input.title),
+                ("start_date", &Sql(window.start)),
+                ("weeks", &weeks),
+                ("objectives", &input.objectives),
+                ("notes", &input.notes),
+            ],
+        ),
+        (Level::Microcycle, Span::Weeks(weeks)) => update_row(
+            tx,
+            table(level),
+            *id,
+            &[
+                ("mesocycle_id", &parent_id.map(Sql)),
+                ("title", &input.title),
+                ("start_date", &Sql(window.start)),
+                ("weeks", &weeks),
+                ("objectives", &input.objectives),
+                ("notes", &input.notes),
+            ],
+        ),
+        _ => Err(TrainingError::InvalidWindow.into()),
+    }?;
+    read_cycle(tx, level, id)
+}
+
 #[async_trait]
 impl TrainingCycles for SqliteTraining {
     async fn cycles(&self, team_id: &Uuid, level: Level) -> Result<Vec<Cycle>, AppError> {
@@ -486,82 +572,24 @@ impl TrainingCycles for SqliteTraining {
     ) -> Result<Cycle, AppError> {
         self.db().write(|tx| {
             let current = read_cycle(tx, level, id)?;
-            let window = window_of(level, &input)?;
-            let parent_id = input.parent_id.filter(|_| level.parent().is_some());
-            // two devices may have made cycles one on the other: what doesn't
-            // move them can still be saved
-            let moved = current.window != window;
-            match moved || current.parent_id != parent_id {
-                true => check_cycle(
-                    tx,
-                    level,
-                    &current.team_id,
-                    Some(id),
-                    &window,
-                    parent_id.as_ref(),
-                ),
-                false => Ok(()),
-            }?;
-            let outside: Vec<Child> = match moved {
-                true => child_rows(tx, level, "{col} = ?1", id)?
-                    .into_iter()
-                    .filter(|c| !window.contains(&c.window))
-                    .collect(),
-                false => vec![],
-            };
-            match (outside.is_empty(), detach_children) {
-                (false, false) => Err(TrainingError::ChildrenOutside(outside).into()),
-                _ => detach(tx, level, &outside),
-            }?;
-            // a removed parent isn't in the input: its link stays, unless the
-            // window goes out of it (`training::kept_microcycle`)
-            let parent_id = match parent_id {
-                Some(chosen) => Some(chosen),
-                None => removed_parent(tx, Some(level), id)?
-                    .filter(|parent| parent.window.contains(&window))
-                    .map(|parent| parent.id),
-            };
-            match (level, input.span) {
-                (Level::Program, Span::Until(_)) => update_row(
-                    tx,
-                    table(level),
-                    *id,
-                    &[
-                        ("title", &input.title),
-                        ("start_date", &Sql(window.start)),
-                        ("end_date", &Sql(window.last())),
-                        ("notes", &input.notes),
-                    ],
-                ),
-                (Level::Mesocycle, Span::Weeks(weeks)) => update_row(
-                    tx,
-                    table(level),
-                    *id,
-                    &[
-                        ("program_id", &parent_id.map(Sql)),
-                        ("title", &input.title),
-                        ("start_date", &Sql(window.start)),
-                        ("weeks", &weeks),
-                        ("objectives", &input.objectives),
-                        ("notes", &input.notes),
-                    ],
-                ),
-                (Level::Microcycle, Span::Weeks(weeks)) => update_row(
-                    tx,
-                    table(level),
-                    *id,
-                    &[
-                        ("mesocycle_id", &parent_id.map(Sql)),
-                        ("title", &input.title),
-                        ("start_date", &Sql(window.start)),
-                        ("weeks", &weeks),
-                        ("objectives", &input.objectives),
-                        ("notes", &input.notes),
-                    ],
-                ),
-                _ => Err(TrainingError::InvalidWindow.into()),
-            }?;
-            read_cycle(tx, level, id)
+            write_cycle(tx, &current, &input, detach_children)
+        })
+    }
+
+    async fn edit_cycle(
+        &self,
+        level: Level,
+        id: &Uuid,
+        read: &CycleForm,
+        form: &CycleForm,
+        detach_children: bool,
+    ) -> Result<Cycle, AppError> {
+        self.db().write(|tx| {
+            let current = read_cycle(tx, level, id)?;
+            let input = CycleForm::merged(read, form, &CycleForm::of(&current))
+                .and_then(|form| form.validate(level))
+                .map_err(FormError::Cycle)?;
+            write_cycle(tx, &current, &input, detach_children)
         })
     }
 

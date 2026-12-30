@@ -148,7 +148,7 @@ pub fn delete_session(core: &Scout4All, id: &str, scope: SeriesScope) -> Result<
 /// The question to ask before deleting the session: one when it's in a
 /// series with other planned sessions.
 pub fn deletion_question(core: &Scout4All, id: &str) -> Option<ScopeQuestion> {
-    core.asks_series_scope(id.to_string(), None)
+    core.asks_series_scope(id.to_string(), None, None)
         .unwrap_or(false)
         .then(ScopeQuestion::default)
 }

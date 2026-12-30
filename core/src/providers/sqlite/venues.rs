@@ -6,7 +6,7 @@ use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
     dvw::import::normalized,
-    errors::AppError,
+    errors::{AppError, FormError},
     providers::sqlite::training::{SESSION_COLUMNS, read_session, session_from_row},
     providers::sqlite::{Database, not_found, sqlite, update_row},
     training::{
@@ -15,7 +15,7 @@ use crate::{
         duplicate::{DuplicateCycleInput, DuplicateInput},
         overlap::Slot,
         series::SeriesInput,
-        venue::{Occupation, Venue, VenueClash, VenueInput, clashes_in, shared},
+        venue::{Occupation, Venue, VenueClash, VenueForm, VenueInput, clashes_in, shared},
     },
 };
 use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime};
@@ -189,6 +189,26 @@ pub(crate) fn occupations(
     Ok(found)
 }
 
+fn write_venue(tx: &Transaction, id: &Uuid, input: &VenueInput) -> Result<Venue, AppError> {
+    match update_row(
+        tx,
+        "venues",
+        *id,
+        &[
+            ("name", &input.name),
+            ("address", &input.address),
+            ("map_url", &input.map_url),
+            ("latitude", &input.coordinates.map(|(lat, _)| lat)),
+            ("longitude", &input.coordinates.map(|(_, lon)| lon)),
+            ("notes", &input.notes),
+            ("pinned", &input.pinned),
+        ],
+    )? {
+        false => Err(not_found(&format!("venue {id}"))),
+        _ => read_venue(tx, id),
+    }
+}
+
 impl SqliteVenues {
     pub fn new(db: Database) -> Self {
         Self(db)
@@ -245,24 +265,19 @@ impl SqliteVenues {
     }
 
     pub fn update(&self, id: &Uuid, input: VenueInput) -> Result<Venue, AppError> {
+        self.0.write(|tx| write_venue(tx, id, &input))
+    }
+
+    /// Saves what was changed in `form` since it was `read`, on the gym as
+    /// it's now; the same part changed elsewhere: `AppError::Form`, nothing
+    /// saved.
+    pub fn edit(&self, id: &Uuid, read: &VenueForm, form: &VenueForm) -> Result<Venue, AppError> {
         self.0.write(|tx| {
-            match update_row(
-                tx,
-                "venues",
-                *id,
-                &[
-                    ("name", &input.name),
-                    ("address", &input.address),
-                    ("map_url", &input.map_url),
-                    ("latitude", &input.coordinates.map(|(lat, _)| lat)),
-                    ("longitude", &input.coordinates.map(|(_, lon)| lon)),
-                    ("notes", &input.notes),
-                    ("pinned", &input.pinned),
-                ],
-            )? {
-                false => Err(not_found(&format!("venue {id}"))),
-                _ => read_venue(tx, id),
-            }
+            let now = VenueForm::of(&read_venue(tx, id)?);
+            let input = VenueForm::merged(read, form, &now)
+                .and_then(VenueForm::validate)
+                .map_err(FormError::Venue)?;
+            write_venue(tx, id, &input)
         })
     }
 

@@ -20,7 +20,7 @@ use scout4all_core::{
     assets::{LogoBackdrop, LogoTone},
     benchmark::{Measure, band, grade},
     build_config::{self, CONTACTS, PRIVACY_URL, REPORTS_EMAIL, REPOSITORY_URL},
-    competition_form::{CompetitionForm, CompetitionFormError},
+    competition_form::{CompetitionForm, CompetitionFormError, CompetitionPart},
     db,
     detail::{Breakdown, FUNDAMENTALS, ServePath, Tone, by_player, by_rotation_in},
     domain::{Competition, CompetitionFormat, Match, ScoutingMode, Side as ScoutSide, Stage},
@@ -35,7 +35,7 @@ use scout4all_core::{
         },
         model::{DvwFile, MatchDate as DvwDate, Side},
     },
-    errors::{AppError, IOError, TrainingError},
+    errors::{AppError, FormError, IOError, TrainingError},
     event_edit::{Correcting, EditField, EventEdit},
     example,
     legacy::{
@@ -703,6 +703,14 @@ impl From<AppError> for MobileError {
             AppError::Training(TrainingError::ChildrenOutside(_)) => {
                 MobileError::ChildrenOutside { reason }
             }
+            AppError::Form(FormError::Competition(e)) => MobileError::InvalidCompetition {
+                field: e.into(),
+                reason,
+            },
+            AppError::Form(e) => match training::form_field(&e) {
+                Some(field) => MobileError::InvalidTraining { field, reason },
+                None => MobileError::Failed { reason },
+            },
             _ => MobileError::Failed { reason },
         }
     }
@@ -793,7 +801,11 @@ impl From<PlayerFormError> for PlayerField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum CompetitionField {
     Name,
+    Format,
+    Season,
+    Gender,
     Country,
+    Friendly,
 }
 
 impl From<CompetitionFormError> for CompetitionField {
@@ -802,6 +814,14 @@ impl From<CompetitionFormError> for CompetitionField {
             CompetitionFormError::EmptyName | CompetitionFormError::AlreadyThere => {
                 CompetitionField::Name
             }
+            CompetitionFormError::Changed(part) => match part {
+                CompetitionPart::Name => CompetitionField::Name,
+                CompetitionPart::Format => CompetitionField::Format,
+                CompetitionPart::Season => CompetitionField::Season,
+                CompetitionPart::Gender => CompetitionField::Gender,
+                CompetitionPart::Country => CompetitionField::Country,
+                CompetitionPart::Friendly => CompetitionField::Friendly,
+            },
         }
     }
 }
@@ -5103,17 +5123,17 @@ impl Scout4All {
         Ok(CompetitionForm::of(&self.competition(id)?))
     }
 
-    /// Saves the competition as edited: its matches keep their own
-    /// friendly.
-    pub fn save_competition(&self, id: Uuid, form: CompetitionForm) -> Result<(), MobileError> {
-        let existing = self.competition(id)?;
-        let edited = form
-            .validate(&existing, &self.competitions.read_all()?)
-            .map_err(|e| MobileError::InvalidCompetition {
-                field: e.into(),
-                reason: e.message(self.language.labels()),
-            })?;
-        Ok(self.competitions.update(&edited)?)
+    /// Saves what was changed in `form` since it was `read`, on the
+    /// competition as it's now: its matches keep their own friendly. The
+    /// same field changed elsewhere meanwhile is an error of that field,
+    /// and nothing is saved.
+    pub fn edit_competition(
+        &self,
+        id: Uuid,
+        read: CompetitionForm,
+        form: CompetitionForm,
+    ) -> Result<(), MobileError> {
+        Ok(self.competitions.edit(id, &read, &form)?)
     }
 
     /// Removes the competition: its matches stay, without it.
@@ -9796,8 +9816,9 @@ pub(crate) mod tests {
         let (coppa, serie_c) = (listed[0].id, listed[1].id);
 
         let form = app.competition_form(coppa).unwrap();
-        let taken = app.save_competition(
+        let taken = app.edit_competition(
             coppa,
+            form.clone(),
             CompetitionForm {
                 name: "serie c".into(),
                 ..form.clone()
@@ -9808,15 +9829,30 @@ pub(crate) mod tests {
             Err(MobileError::InvalidCompetition { field: CompetitionField::Name, ref reason })
                 if reason.contains("stagione")
         ));
-        app.save_competition(
+        app.edit_competition(
             coppa,
+            form.clone(),
             CompetitionForm {
                 name: "Coppa Toscana".into(),
                 format: CompetitionFormat::Cup,
-                ..form
+                ..form.clone()
             },
         )
         .unwrap();
+        // the form as it was read before that: its name is another now
+        let late = app.edit_competition(
+            coppa,
+            form.clone(),
+            CompetitionForm {
+                format: CompetitionFormat::Tournament,
+                ..form
+            },
+        );
+        assert!(matches!(
+            late,
+            Err(MobileError::InvalidCompetition { field: CompetitionField::Format, ref reason })
+                if reason == FIELD_CHANGED
+        ));
         let edited = app.competition_form(coppa).unwrap();
         assert_eq!(
             (edited.name.as_str(), edited.format),

@@ -281,7 +281,7 @@ fun SessionScreen(
     fun askDeletion() {
         scope.launch {
             val series = try {
-                app.core { it.asksSeriesScope(sessionId, null) }
+                app.core { it.asksSeriesScope(sessionId, null, null) }
             } catch (_: MobileException) {
                 false
             }
@@ -524,13 +524,14 @@ fun rememberMicrocycles(teamId: String, day: LocalDate, current: String?): List<
 
 /** The microcycle of a session: one of those that hold its day, or none. */
 @Composable
-fun MicrocycleChoice(options: List<CycleRecord>, selected: String?, onSelect: (String?) -> Unit) {
+fun MicrocycleChoice(options: List<CycleRecord>, selected: String?, error: String? = null, onSelect: (String?) -> Unit) {
     if (options.isEmpty() && selected == null) return
     ChoiceField(
         stringResource(R.string.tr_microcycle),
         listOf<Pair<String?, String>>(null to NO_CHOICE) + options.map { o -> o.id to listOf(o.title, windowText(o.firstDay, o.lastDay)).filter { it.isNotBlank() }.joinToString(" · ") },
         selected,
         onSelect = onSelect,
+        error = error,
     )
 }
 

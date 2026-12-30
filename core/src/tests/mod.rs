@@ -42,6 +42,7 @@ mod dvw_import_tests;
 mod dvw_tests;
 mod dvw_translate_tests;
 mod edit_event_tests;
+mod edited_forms_tests;
 mod event_validation_tests;
 mod example_tests;
 mod faces_tests;

@@ -2,10 +2,13 @@ use thiserror::Error;
 use zip::result::ZipError;
 
 use crate::{
+    competition_form::CompetitionFormError,
     localization::Labels,
     training::{
-        cycles::{Child, Window},
+        cycles::{Child, CycleFormError, Window},
+        form::{ActivityFormError, SessionFormError},
         overlap::{Slot, SlotKind},
+        venue::VenueFormError,
     },
 };
 
@@ -27,6 +30,43 @@ pub enum AppError {
     /// saved
     #[error("changed since it was read: {0}")]
     Changed(String),
+
+    #[error("form error: {0:?}")]
+    Form(FormError),
+}
+
+/// A form not saved, with what was changed in it brought on what is saved
+/// now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormError {
+    Competition(CompetitionFormError),
+    Venue(VenueFormError),
+    Session(SessionFormError),
+    Activity(ActivityFormError),
+    Cycle(CycleFormError),
+    /// the attendance of the person changed elsewhere too
+    Attendance {
+        name: String,
+    },
+}
+
+impl FormError {
+    pub fn message(&self, labels: &Labels) -> String {
+        match self {
+            FormError::Competition(e) => e.message(labels),
+            FormError::Venue(e) => e.message(labels),
+            FormError::Session(e) => e.message(labels),
+            FormError::Activity(e) => e.message(labels),
+            FormError::Cycle(e) => e.message(labels),
+            FormError::Attendance { name } => format!("{name}: {}", labels.field_changed),
+        }
+    }
+}
+
+impl From<FormError> for AppError {
+    fn from(e: FormError) -> Self {
+        AppError::Form(e)
+    }
 }
 
 #[derive(Debug, Error)]
@@ -144,6 +184,7 @@ impl AppError {
         match self {
             AppError::IO(e) => e.message(labels),
             AppError::Training(e) => e.message(labels),
+            AppError::Form(e) => e.message(labels),
             AppError::Match(MatchError::SetChanged(_)) => labels.set_changed.to_string(),
             other => other.to_string(),
         }

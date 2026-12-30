@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -63,6 +64,7 @@ import io.github.naighes.scout4all.core.SeriesBand
 import io.github.naighes.scout4all.core.SeriesConflictRecord
 import io.github.naighes.scout4all.core.SeriesDraft
 import io.github.naighes.scout4all.core.SessionDraft
+import io.github.naighes.scout4all.core.SessionStatus
 import io.github.naighes.scout4all.core.TrainingField
 import io.github.naighes.scout4all.core.VenueClashRecord
 import kotlinx.coroutines.launch
@@ -72,6 +74,48 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.TextStyle
 import java.util.Locale
+
+/** The fields of a session that tell what is wrong under themselves. */
+private val SESSION_FIELDS = arrayOf(
+    TrainingField.START, TrainingField.DURATION, TrainingField.ACTUAL_DURATION, TrainingField.VENUE, TrainingField.TITLE,
+    TrainingField.MICROCYCLE, TrainingField.OBJECTIVES, TrainingField.NOTES, TrainingField.FINAL_REMARKS,
+)
+
+private val ACTIVITY_FIELDS = arrayOf(
+    TrainingField.NAME, TrainingField.DESCRIPTION, TrainingField.PLANNED, TrainingField.ACTUAL, TrainingField.NOTES, TrainingField.STATUS,
+)
+
+private val SessionDraftSaver = listSaver<SessionDraft, Any?>(
+    save = { listOf(it.start, it.duration, it.actualDuration, it.venue, it.title, it.objectives, it.notes, it.finalRemarks, it.microcycle, it.status) },
+    restore = {
+        SessionDraft(
+            start = it[0] as String?,
+            duration = it[1] as String,
+            actualDuration = it[2] as String,
+            venue = it[3] as String?,
+            title = it[4] as String,
+            objectives = it[5] as String,
+            notes = it[6] as String,
+            finalRemarks = it[7] as String,
+            microcycle = it[8] as String?,
+            status = it[9] as SessionStatus,
+        )
+    },
+)
+
+private val ActivityDraftSaver = listSaver<ActivityDraft, Any>(
+    save = { listOf(it.name, it.description, it.planned, it.actual, it.notes, it.status) },
+    restore = {
+        ActivityDraft(
+            name = it[0] as String,
+            description = it[1] as String,
+            planned = it[2] as String,
+            actual = it[3] as String,
+            notes = it[4] as String,
+            status = it[5] as ActivityStatus,
+        )
+    },
+)
 
 /** What an entry of a series may miss, each on its field. */
 private enum class EntryField { DAY, TIME, DURATION, UNTIL }
@@ -173,6 +217,9 @@ private fun SessionFields(
 ) {
     val app = LocalContext.current.applicationContext as Scout4AllApplication
     val scope = rememberCoroutineScope()
+    // the draft as it was read, kept with what was written on it: what
+    // differs was changed here
+    val read = rememberSaveable(saver = SessionDraftSaver) { draft }
     // a new session: in the next hour; the form of the core has no day
     val first = remember {
         draft.start?.let(LocalDateTime::parse)
@@ -210,7 +257,7 @@ private fun SessionFields(
         wrong = null
         onChanged()
     }
-    fun current(): SessionDraft = draft.copy(
+    fun current(): SessionDraft = read.copy(
         start = day?.let { d -> time?.let { t -> "${d}T${t.format(HOUR_MINUTE)}" } },
         duration = duration,
         actualDuration = actual,
@@ -228,10 +275,8 @@ private fun SessionFields(
         scope.launch {
             failure = try {
                 val saved = app.core {
-                    when {
-                        sessionId != null && range != SeriesScope.THIS -> it.saveSessionInSeries(sessionId, written, range)
-                        else -> it.saveSession(teamId, sessionId, written)
-                    }
+                    if (sessionId == null) it.saveSession(teamId, null, written)
+                    else it.editSession(sessionId, read, written, range)
                 }
                 onSaved(saved.id)
                 null
@@ -255,12 +300,15 @@ private fun SessionFields(
                     }.orEmpty()
                 }
                 val asks = busyWith.isEmpty() && sessionId != null &&
-                    app.core { it.asksSeriesScope(sessionId, written) }
+                    app.core { it.asksSeriesScope(sessionId, read, written) }
                 when {
                     busyWith.isNotEmpty() -> clashes = busyWith
                     asks -> asking = written
                     else -> {
-                        val saved = app.core { it.saveSession(teamId, sessionId, written) }
+                        val saved = app.core {
+                            if (sessionId == null) it.saveSession(teamId, null, written)
+                            else it.editSession(sessionId, read, written, SeriesScope.THIS)
+                        }
                         onSaved(saved.id)
                     }
                 }
@@ -385,6 +433,7 @@ private fun SessionFields(
             TimeField(stringResource(R.string.tr_time), time, onTime = { t -> edit { time = t } }, error = noteFor(EntryField.TIME))
             NumberField(R.string.tr_session_duration, duration, noteFor(EntryField.DURATION) ?: ErrorFor(failure, TrainingField.DURATION)) { edit { duration = it } }
             VenueChoice(teamId, venue, onVenue = { v -> edit { venue = v } })
+            ErrorFor(failure, TrainingField.VENUE)?.let { FieldNote(it) }
             if (series) {
                 DayField(stringResource(R.string.tr_until), until, onDay = { d -> edit { until = d } }, error = noteFor(EntryField.UNTIL), busy = busyDays)
             } else {
@@ -394,21 +443,23 @@ private fun SessionFields(
                     Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.tr_session_title)) },
                     singleLine = true,
+                    isError = ErrorFor(failure, TrainingField.TITLE) != null,
+                    supportingText = noteOf(ErrorFor(failure, TrainingField.TITLE)),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
                 )
-                MicrocycleChoice(options, micro) { id ->
+                MicrocycleChoice(options, micro, ErrorFor(failure, TrainingField.MICROCYCLE)) { id ->
                     edit {
                         touched = true
                         micro = id
                     }
                 }
-                Lines(R.string.tr_objectives, objectives) { edit { objectives = it } }
-                NotesField(notes) { edit { notes = it } }
-                Lines(R.string.tr_final_remarks, remarks) { edit { remarks = it } }
+                Lines(R.string.tr_objectives, objectives, ErrorFor(failure, TrainingField.OBJECTIVES)) { edit { objectives = it } }
+                NotesField(notes, ErrorFor(failure, TrainingField.NOTES)) { edit { notes = it } }
+                Lines(R.string.tr_final_remarks, remarks, ErrorFor(failure, TrainingField.FINAL_REMARKS)) { edit { remarks = it } }
                 NumberField(R.string.tr_session_actual, actual, ErrorFor(failure, TrainingField.ACTUAL_DURATION)) { edit { actual = it } }
             }
         }
-        FailureDialog(failure.elsewhere(TrainingField.START, TrainingField.DURATION, TrainingField.ACTUAL_DURATION)) { failure = null }
+        FailureDialog(failure.elsewhere(*SESSION_FIELDS)) { failure = null }
         // big and at the bottom, where the thumb is
         if (series) {
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -512,11 +563,13 @@ internal fun NumberField(label: Int, value: String, error: String?, onChange: (S
 )
 
 @Composable
-internal fun Lines(label: Int, value: String, onChange: (String) -> Unit) = OutlinedTextField(
+internal fun Lines(label: Int, value: String, error: String? = null, onChange: (String) -> Unit) = OutlinedTextField(
     value,
     onChange,
     Modifier.fillMaxWidth(),
     label = { Text(stringResource(label)) },
+    isError = error != null,
+    supportingText = noteOf(error),
     minLines = 2,
     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
 )
@@ -600,6 +653,9 @@ private fun ActivityFields(
 ) {
     val app = LocalContext.current.applicationContext as Scout4AllApplication
     val scope = rememberCoroutineScope()
+    // the draft as it was read, kept with what was written on it: what
+    // differs was changed here
+    val read = rememberSaveable(draft, saver = ActivityDraftSaver) { draft }
     var name by rememberSaveable(draft) { mutableStateOf(draft.name) }
     var description by rememberSaveable(draft) { mutableStateOf(draft.description) }
     var planned by rememberSaveable(draft) { mutableStateOf(draft.planned) }
@@ -633,12 +689,14 @@ private fun ActivityFields(
                 { edit { description = it } },
                 Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.tr_activity_description)) },
+                isError = ErrorFor(failure, TrainingField.DESCRIPTION) != null,
+                supportingText = noteOf(ErrorFor(failure, TrainingField.DESCRIPTION)),
                 minLines = 2,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             )
             NumberField(R.string.tr_activity_planned, planned, ErrorFor(failure, TrainingField.PLANNED)) { edit { planned = it } }
             NumberField(R.string.tr_activity_actual, actual, ErrorFor(failure, TrainingField.ACTUAL)) { edit { actual = it } }
-            NotesField(notes) { edit { notes = it } }
+            NotesField(notes, ErrorFor(failure, TrainingField.NOTES)) { edit { notes = it } }
             ChoiceField(
                 stringResource(R.string.tr_status),
                 listOf(
@@ -648,20 +706,19 @@ private fun ActivityFields(
                 ),
                 status,
                 onSelect = { edit { status = it } },
+                error = ErrorFor(failure, TrainingField.STATUS),
             )
         }
-        FailureDialog(failure.elsewhere(TrainingField.NAME, TrainingField.PLANNED, TrainingField.ACTUAL)) { failure = null }
+        FailureDialog(failure.elsewhere(*ACTIVITY_FIELDS)) { failure = null }
         Button(
             onClick = {
                 busy = true
                 scope.launch {
                     failure = try {
                         app.core {
-                            it.saveActivity(
-                                sessionId,
-                                activityId,
-                                draft.copy(name = name, description = description, planned = planned, actual = actual, notes = notes, status = status),
-                            )
+                            val written = ActivityDraft(name = name, description = description, planned = planned, actual = actual, notes = notes, status = status)
+                            if (activityId == null) it.saveActivity(sessionId, null, written)
+                            else it.editActivity(activityId, read, written)
                         }
                         onDone()
                         null
