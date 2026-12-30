@@ -25,6 +25,7 @@ pub mod local_archives;
 pub mod localization;
 pub mod logging;
 pub mod match_form;
+pub mod merge;
 pub mod names;
 pub mod overview;
 pub mod places;

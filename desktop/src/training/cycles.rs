@@ -113,6 +113,8 @@ pub struct CycleEditor {
     team_id: String,
     level: Level,
     id: Option<String>,
+    /// the draft as it was read: what differs was changed here
+    read: CycleDraft,
     children: Vec<String>,
     /// the cycles of the choice after the empty one: id and name
     parents: Vec<(String, String)>,
@@ -193,15 +195,19 @@ impl CycleEditor {
         };
         let mut form = Form::new(title, fields);
         form.busy = super::forms::busy_days(core, &team_id);
-        Ok(CycleEditor {
+        let mut editor = CycleEditor {
             form,
             team_id,
             level,
             id,
+            read: draft,
             children,
             parents,
             detach: false,
-        })
+        };
+        // as the form gives it back: a choice it doesn't offer isn't a change
+        editor.read = editor.draft();
+        Ok(editor)
     }
 
     fn parent(&self) -> Option<String> {
@@ -238,14 +244,23 @@ impl CycleEditor {
     }
 
     fn save(&mut self, core: &Scout4All, s: &Strings) -> Edited {
-        let saved = core.save_cycle(
-            self.team_id.clone(),
-            self.level,
-            self.id.clone(),
-            self.draft(),
-            self.children.clone(),
-            self.detach,
-        );
+        let saved = match &self.id {
+            Some(id) => core.edit_cycle(
+                self.level,
+                id.clone(),
+                self.read.clone(),
+                self.draft(),
+                self.detach,
+            ),
+            None => core.save_cycle(
+                self.team_id.clone(),
+                self.level,
+                None,
+                self.draft(),
+                self.children.clone(),
+                self.detach,
+            ),
+        };
         match saved {
             Ok(cycle) => Edited::Saved(cycle.id),
             Err(e) => {
@@ -254,6 +269,10 @@ impl CycleEditor {
                     (MobileError::InvalidTraining { field, .. }, _) => self.form.reject(
                         match field {
                             TrainingField::Start => START,
+                            TrainingField::Title => TITLE,
+                            TrainingField::Objectives => OBJECTIVES,
+                            TrainingField::Notes => NOTES,
+                            TrainingField::Parent => PARENT,
                             _ => SPAN,
                         },
                         e.to_string(),
@@ -1705,5 +1724,54 @@ mod tests {
         tab.key(s(), key!(left));
         assert_eq!(tab.level, Level::Mesocycle);
         assert!(matches!(tab.key(s(), BACK_KEY), Leave::Back));
+    }
+
+    /// Two windows on the same cycle: each writes its own fields, and a
+    /// field changed in both is told under it.
+    #[test]
+    fn a_cycle_edited_in_two_windows_keeps_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, team) = app(&dir);
+        let level = Level::Program;
+        let draft = CycleDraft {
+            start: Some("2030-03-04".into()),
+            end: Some("2030-05-04".into()),
+            ..core.new_cycle_draft()
+        };
+        let id = core
+            .save_cycle(team.clone(), level, None, draft, vec![], false)
+            .unwrap()
+            .id;
+        let open = || {
+            CycleEditor::new(
+                &core,
+                s(),
+                team.clone(),
+                level,
+                Some(id.clone()),
+                None,
+                vec![],
+            )
+            .unwrap()
+        };
+        let (mut one, mut other, mut late) = (open(), open(), open());
+        let write = |editor: &mut CycleEditor, field: usize, text: &str| {
+            editor.update(&core, s(), FormMessage::Input(field, text.into()));
+            editor.save(&core, s())
+        };
+        assert!(matches!(write(&mut one, TITLE, "Carico"), Edited::Saved(_)));
+        assert!(matches!(
+            write(&mut other, SPAN, "2030-06-04"),
+            Edited::Saved(_)
+        ));
+        let saved = core.cycle_draft(level, id.clone()).unwrap();
+        assert_eq!(
+            (saved.title.as_str(), saved.end.as_deref()),
+            ("Carico", Some("2030-06-04"))
+        );
+        assert!(matches!(write(&mut late, TITLE, "Scarico"), Edited::Stay));
+        let (field, why) = late.form.invalid.clone().unwrap();
+        assert_eq!(field, TITLE);
+        assert!(why.starts_with("Questo campo è cambiato"), "{why}");
     }
 }

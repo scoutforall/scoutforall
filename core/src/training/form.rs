@@ -4,6 +4,7 @@
 
 use crate::{
     localization::Labels,
+    merge,
     training::{
         Activity, ActivityHit, ActivityInput, ActivityStatus, DEFAULT_SESSION_MINUTES,
         SessionInput, SessionStatus, TrainingSession,
@@ -11,6 +12,47 @@ use crate::{
 };
 use chrono::NaiveDateTime;
 use uuid::Uuid;
+
+/// What of a form of the training (or of a gym) changed elsewhere since it
+/// was read, to something else than here: the field to tell it under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrainingPart {
+    Start,
+    Duration,
+    ActualDuration,
+    Venue,
+    Title,
+    Objectives,
+    Notes,
+    FinalRemarks,
+    Microcycle,
+    Status,
+    Name,
+    Description,
+    Planned,
+    Actual,
+    /// the days of a cycle, its start and its length together
+    Window,
+    Parent,
+    Address,
+    MapLink,
+    Coordinates,
+    Pinned,
+}
+
+/// Of the forms `mine` and `now` the one `part` is taken from
+/// (`merge::from`), or that it changed in both.
+pub(crate) fn part_from<'a, F, K: PartialEq>(
+    (read, mine, now): (&F, &'a F, &'a F),
+    part: TrainingPart,
+    key: impl Fn(&F) -> K,
+) -> Result<&'a F, TrainingPart> {
+    merge::from(read, mine, now, key).ok_or(part)
+}
+
+pub(crate) fn trimmed(text: &str) -> String {
+    text.trim().to_string()
+}
 
 /// What the user filled in: the durations are text, as typed; the start is
 /// missing when the user interface couldn't read it. The actual duration
@@ -54,6 +96,8 @@ pub enum SessionFormError {
     InvalidDuration,
     /// filled in, and not a number of minutes, at least 1
     InvalidActualDuration,
+    /// it changed elsewhere since it was read
+    Changed(TrainingPart),
 }
 
 impl SessionFormError {
@@ -62,6 +106,7 @@ impl SessionFormError {
         match self {
             InvalidStart => labels.invalid_date,
             InvalidDuration | InvalidActualDuration => labels.invalid_duration,
+            Changed(_) => labels.field_changed,
         }
         .to_string()
     }
@@ -85,6 +130,36 @@ impl SessionForm {
             microcycle: session.microcycle_id,
             status: session.status,
         }
+    }
+
+    /// What was changed in `mine` since it was `read`, on the session as
+    /// it's `now`; the first part changed in both, if any.
+    pub fn merged(read: &Self, mine: &Self, now: &Self) -> Result<Self, SessionFormError> {
+        use TrainingPart::*;
+        let all = (read, mine, now);
+        let merged = || {
+            Ok(Self {
+                start: part_from(all, Start, |f| f.start)?.start,
+                duration: part_from(all, Duration, |f| trimmed(&f.duration))?
+                    .duration
+                    .clone(),
+                actual_duration: part_from(all, ActualDuration, |f| trimmed(&f.actual_duration))?
+                    .actual_duration
+                    .clone(),
+                venue: part_from(all, Venue, |f| f.venue)?.venue,
+                title: part_from(all, Title, |f| trimmed(&f.title))?.title.clone(),
+                objectives: part_from(all, Objectives, |f| trimmed(&f.objectives))?
+                    .objectives
+                    .clone(),
+                notes: part_from(all, Notes, |f| trimmed(&f.notes))?.notes.clone(),
+                final_remarks: part_from(all, FinalRemarks, |f| trimmed(&f.final_remarks))?
+                    .final_remarks
+                    .clone(),
+                microcycle: part_from(all, Microcycle, |f| f.microcycle)?.microcycle,
+                status: part_from(all, Status, |f| f.status)?.status,
+            })
+        };
+        merged().map_err(SessionFormError::Changed)
     }
 
     /// The input of the writer; the texts are trimmed. The first error, in
@@ -144,6 +219,8 @@ pub enum ActivityFormError {
     InvalidPlanned,
     /// filled in, and not a number of minutes, at least 1
     InvalidActual,
+    /// it changed elsewhere since it was read
+    Changed(TrainingPart),
 }
 
 impl ActivityFormError {
@@ -153,6 +230,7 @@ impl ActivityFormError {
             ActivityFormError::InvalidPlanned | ActivityFormError::InvalidActual => {
                 labels.invalid_duration
             }
+            ActivityFormError::Changed(_) => labels.field_changed,
         }
         .to_string()
     }
@@ -175,6 +253,30 @@ impl ActivityForm {
             notes: activity.notes.clone(),
             status: activity.status,
         }
+    }
+
+    /// What was changed in `mine` since it was `read`, on the activity as
+    /// it's `now`; the first part changed in both, if any.
+    pub fn merged(read: &Self, mine: &Self, now: &Self) -> Result<Self, ActivityFormError> {
+        use TrainingPart::*;
+        let all = (read, mine, now);
+        let merged = || {
+            Ok(Self {
+                name: part_from(all, Name, |f| trimmed(&f.name))?.name.clone(),
+                description: part_from(all, Description, |f| trimmed(&f.description))?
+                    .description
+                    .clone(),
+                planned: part_from(all, Planned, |f| trimmed(&f.planned))?
+                    .planned
+                    .clone(),
+                actual: part_from(all, Actual, |f| trimmed(&f.actual))?
+                    .actual
+                    .clone(),
+                notes: part_from(all, Notes, |f| trimmed(&f.notes))?.notes.clone(),
+                status: part_from(all, Status, |f| f.status)?.status,
+            })
+        };
+        merged().map_err(ActivityFormError::Changed)
     }
 
     /// The form of a copy: its own activity, planned, with the name, the

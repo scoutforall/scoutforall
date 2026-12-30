@@ -29,8 +29,8 @@ fn some_id(row: &Row, i: usize) -> rusqlite::Result<Option<Uuid>> {
 }
 
 /// Whether a match of team `?1`, as A or as B, tells of the person in
-/// `person`: its roster, a lineup of a set, an event of its side. The removed matches, sets and
-/// events don't.
+/// `person`: its roster, a lineup of a set, an event of its side. The
+/// removed matches, sets (with their events) and events don't.
 fn tells_of_sql(person: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM match_roster r JOIN matches m ON m.id = r.match_id
@@ -43,11 +43,48 @@ fn tells_of_sql(person: &str) -> String {
                     AND l.deleted = 0 AND m.deleted = 0 AND s.deleted = 0
                     AND {person} IN (l.p1, l.p2, l.p3, l.p4, l.p5, l.p6, l.libero,
                                      l.fallback_libero, l.setter))
-         OR EXISTS (SELECT 1 FROM events e JOIN matches m ON m.id = e.match_id
+         OR EXISTS (SELECT 1 FROM events e
+                    JOIN matches m ON m.id = e.match_id
+                    JOIN sets s ON s.match_id = e.match_id AND s.number = e.set_number
                     WHERE ((m.team_a = ?1 AND e.side = 'a') OR (m.team_b = ?1 AND e.side = 'b'))
-                    AND m.deleted = 0 AND e.deleted = 0
+                    AND m.deleted = 0 AND e.deleted = 0 AND s.deleted = 0
                     AND {person} IN (e.player, e.target_player))"
     )
+}
+
+/// Whether the match `m` (the name of its table in the query) is seen: not
+/// removed, and one of its teams isn't either. What a removed team hides
+/// comes from here, never from its matches: they aren't written with it.
+pub(crate) fn seen_sql(m: &str) -> String {
+    format!(
+        "({m}.deleted = 0 AND EXISTS (SELECT 1 FROM teams seen
+             WHERE seen.id IN ({m}.team_a, {m}.team_b) AND seen.deleted = 0))"
+    )
+}
+
+/// The rows of the training of a team not removed: a removed team hides its
+/// own.
+pub(crate) const OF_LIVE_TEAM: &str = "team_id IN (SELECT id FROM teams WHERE deleted = 0)";
+
+/// Whether the team asked for, `?1`, isn't removed.
+pub(crate) const ASKED_LIVE: &str = "?1 IN (SELECT id FROM teams WHERE deleted = 0)";
+
+/// Whether the match is seen (`seen_sql`).
+pub(crate) fn seen(tx: &Transaction, match_id: Uuid) -> Result<bool, AppError> {
+    tx.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM matches m WHERE m.id = ?1 AND {})",
+            seen_sql("m")
+        ),
+        [Sql(match_id)],
+        |row| row.get(0),
+    )
+    .map_err(sqlite)
+}
+
+/// Whether the team is here, not removed.
+pub(crate) fn live_team(tx: &Transaction, team: Uuid) -> Result<bool, AppError> {
+    Ok(team_row(tx, team)?.is_some_and(|t| !t.deleted))
 }
 
 /// The team, deleted or not.
@@ -84,7 +121,7 @@ pub(crate) fn team_ids(tx: &Transaction) -> Result<Vec<String>, AppError> {
         .map_err(sqlite)
 }
 
-/// The team not removed, with its members by number: the removed
+/// The team, removed or not, with its members by number: the removed
 /// ones only when a match tells of them.
 pub(crate) fn team_rows(tx: &Transaction, team: Uuid) -> Result<Option<TeamRows>, AppError> {
     team_rows_where(
@@ -94,19 +131,19 @@ pub(crate) fn team_rows(tx: &Transaction, team: Uuid) -> Result<Option<TeamRows>
     )
 }
 
-/// The team not removed, with all its members by number, also the
+/// The team, removed or not, with all its members by number, also the
 /// removed ones no match here tells of (one in an archive may).
 pub(crate) fn whole_team_rows(tx: &Transaction, team: Uuid) -> Result<Option<TeamRows>, AppError> {
     team_rows_where(tx, team, "1")
 }
 
-/// The team not removed, with its members chosen by `members`.
+/// The team, removed or not, with its members chosen by `members`.
 fn team_rows_where(
     tx: &Transaction,
     team: Uuid,
     members: &str,
 ) -> Result<Option<TeamRows>, AppError> {
-    let Some(row) = team_row(tx, team)?.filter(|t| !t.deleted) else {
+    let Some(row) = team_row(tx, team)? else {
         return Ok(None);
     };
     let sql = format!(
@@ -254,15 +291,19 @@ pub(crate) fn write_player(
     forget_team(tx, team)
 }
 
-/// The ids of the matches of team A not removed, as written.
+/// The ids of the matches of team A not removed, as written; none of a
+/// removed team, as below.
 pub(crate) fn match_ids(tx: &Transaction, team: Uuid) -> Result<Vec<String>, AppError> {
-    tx.prepare("SELECT id FROM matches WHERE team_a = ?1 AND deleted = 0 ORDER BY start, id")
-        .and_then(|mut statement| {
-            statement
-                .query_map([Sql(team)], |row| row.get(0))?
-                .collect::<Result<_, _>>()
-        })
-        .map_err(sqlite)
+    tx.prepare(&format!(
+        "SELECT id FROM matches WHERE team_a = ?1 AND deleted = 0 AND {ASKED_LIVE}
+         ORDER BY start, id"
+    ))
+    .and_then(|mut statement| {
+        statement
+            .query_map([Sql(team)], |row| row.get(0))?
+            .collect::<Result<_, _>>()
+    })
+    .map_err(sqlite)
 }
 
 /// The matches not removed in which `team` is B: id, team A and court.
@@ -270,10 +311,11 @@ pub(crate) fn matches_as_b(
     tx: &Transaction,
     team: Uuid,
 ) -> Result<Vec<(String, Uuid, Home)>, AppError> {
-    tx.prepare(
-        "SELECT id, team_a, home FROM matches WHERE team_b = ?1 AND deleted = 0
-         ORDER BY start, id",
-    )
+    tx.prepare(&format!(
+        "SELECT id, team_a, home FROM matches
+         WHERE team_b = ?1 AND deleted = 0 AND {ASKED_LIVE}
+         ORDER BY start, id"
+    ))
     .and_then(|mut statement| {
         statement
             .query_map([Sql(team)], |row| {
@@ -290,11 +332,11 @@ pub(crate) fn matches_scouted_as_b(
     tx: &Transaction,
     team: Uuid,
 ) -> Result<Vec<(String, Uuid, Home)>, AppError> {
-    tx.prepare(
+    tx.prepare(&format!(
         "SELECT id, team_a, home FROM matches
-         WHERE team_b = ?1 AND scouting = 'both' AND deleted = 0
-         ORDER BY start, id",
-    )
+         WHERE team_b = ?1 AND scouting = 'both' AND deleted = 0 AND {ASKED_LIVE}
+         ORDER BY start, id"
+    ))
     .and_then(|mut statement| {
         statement
             .query_map([Sql(team)], |row| {
@@ -311,11 +353,12 @@ pub(crate) fn matches_both(
     tx: &Transaction,
     team: Uuid,
 ) -> Result<Vec<(String, Uuid, Home)>, AppError> {
-    tx.prepare(
+    tx.prepare(&format!(
         "SELECT id, team_b, home FROM matches
          WHERE team_a = ?1 AND scouting = 'both' AND team_b IS NOT NULL AND deleted = 0
-         ORDER BY start, id",
-    )
+           AND {ASKED_LIVE}
+         ORDER BY start, id"
+    ))
     .and_then(|mut statement| {
         statement
             .query_map([Sql(team)], |row| {

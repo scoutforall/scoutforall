@@ -7,10 +7,12 @@
 use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
-    errors::{AppError, TrainingError},
+    errors::{AppError, FormError, TrainingError},
     providers::{
         sqlite::{
-            not_found, sqlite,
+            not_found,
+            rows::OF_LIVE_TEAM,
+            sqlite,
             training::{
                 SqliteTraining, copy_activities, insert_session, match_slots, read_session,
                 session_slots,
@@ -21,14 +23,14 @@ use crate::{
     },
     training::{
         SessionInput, SessionStatus,
-        cycles::{Child, Cycle, CycleInput, Level, Span, Window},
+        cycles::{Child, Cycle, CycleForm, CycleInput, Level, Span, Window},
         duplicate::{DuplicateCycleInput, MAX_CYCLE_COPIES},
         overlap::{Slot, clashes},
     },
 };
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDate, NaiveDateTime};
-use rusqlite::{Row, Transaction, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
 fn table(level: Level) -> &'static str {
@@ -40,15 +42,21 @@ fn table(level: Level) -> &'static str {
 }
 
 /// The columns of every level in one shape: id, team, parent, title, start,
-/// weeks, last day, objectives, notes.
+/// weeks, last day, objectives, notes. The parent is read only if not
+/// removed: the link of one removed stays in the row, to come back with it
+/// (`removed_parent`).
 fn columns(level: Level) -> &'static str {
     match level {
         Level::Program => "id, team_id, NULL, title, start_date, NULL, end_date, '', notes",
         Level::Mesocycle => {
-            "id, team_id, program_id, title, start_date, weeks, NULL, objectives, notes"
+            "id, team_id,
+             (SELECT p.id FROM training_programs p WHERE p.id = program_id AND p.deleted = 0),
+             title, start_date, weeks, NULL, objectives, notes"
         }
         Level::Microcycle => {
-            "id, team_id, mesocycle_id, title, start_date, weeks, NULL, objectives, notes"
+            "id, team_id,
+             (SELECT p.id FROM mesocycles p WHERE p.id = mesocycle_id AND p.deleted = 0),
+             title, start_date, weeks, NULL, objectives, notes"
         }
     }
 }
@@ -88,7 +96,7 @@ fn cycle_from_row(level: Level, row: &Row) -> rusqlite::Result<Cycle> {
 pub(crate) fn read_cycle(tx: &Transaction, level: Level, id: &Uuid) -> Result<Cycle, AppError> {
     tx.query_row(
         &format!(
-            "SELECT {} FROM {} WHERE id = ?1 AND deleted = 0",
+            "SELECT {} FROM {} WHERE id = ?1 AND deleted = 0 AND {OF_LIVE_TEAM}",
             columns(level),
             table(level)
         ),
@@ -101,9 +109,39 @@ pub(crate) fn read_cycle(tx: &Transaction, level: Level, id: &Uuid) -> Result<Cy
     })
 }
 
+/// The removed cycle that what `id` is (a cycle of `level`, a session when
+/// none) is still linked to: not shown, it comes back with its links.
+pub(crate) fn removed_parent(
+    tx: &Transaction,
+    level: Option<Level>,
+    id: &Uuid,
+) -> Result<Option<Cycle>, AppError> {
+    let parent = match level {
+        Some(level) => level.parent(),
+        None => Some(Level::Microcycle),
+    };
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    let (child_table, col) = link(parent);
+    tx.query_row(
+        &format!(
+            "SELECT {} FROM {} WHERE deleted = 1
+             AND id = (SELECT child.{col} FROM {child_table} child WHERE child.id = ?1)",
+            columns(parent),
+            table(parent)
+        ),
+        [Sql(*id)],
+        |row| cycle_from_row(parent, row),
+    )
+    .optional()
+    .map_err(sqlite)
+}
+
 fn team_cycles(tx: &Transaction, team_id: &Uuid, level: Level) -> Result<Vec<Cycle>, AppError> {
     tx.prepare(&format!(
-        "SELECT {} FROM {} WHERE team_id = ?1 AND deleted = 0 ORDER BY start_date, id",
+        "SELECT {} FROM {} WHERE team_id = ?1 AND deleted = 0 AND {OF_LIVE_TEAM}
+         ORDER BY start_date, id",
         columns(level),
         table(level)
     ))
@@ -354,6 +392,92 @@ fn insert_cycle(
     Ok(id)
 }
 
+/// The cycle `current` as the input says (`TrainingCycles::update_cycle`).
+fn write_cycle(
+    tx: &Transaction,
+    current: &Cycle,
+    input: &CycleInput,
+    detach_children: bool,
+) -> Result<Cycle, AppError> {
+    let (level, id) = (current.level, &current.id);
+    let window = window_of(level, input)?;
+    let parent_id = input.parent_id.filter(|_| level.parent().is_some());
+    // two devices may have made cycles one on the other: what doesn't
+    // move them can still be saved
+    let moved = current.window != window;
+    match moved || current.parent_id != parent_id {
+        true => check_cycle(
+            tx,
+            level,
+            &current.team_id,
+            Some(id),
+            &window,
+            parent_id.as_ref(),
+        ),
+        false => Ok(()),
+    }?;
+    let outside: Vec<Child> = match moved {
+        true => child_rows(tx, level, "{col} = ?1", id)?
+            .into_iter()
+            .filter(|c| !window.contains(&c.window))
+            .collect(),
+        false => vec![],
+    };
+    match (outside.is_empty(), detach_children) {
+        (false, false) => Err(TrainingError::ChildrenOutside(outside).into()),
+        _ => detach(tx, level, &outside),
+    }?;
+    // a removed parent isn't in the input: its link stays, unless the
+    // window goes out of it (`training::kept_microcycle`)
+    let parent_id = match parent_id {
+        Some(chosen) => Some(chosen),
+        None => removed_parent(tx, Some(level), id)?
+            .filter(|parent| parent.window.contains(&window))
+            .map(|parent| parent.id),
+    };
+    match (level, input.span) {
+        (Level::Program, Span::Until(_)) => update_row(
+            tx,
+            table(level),
+            *id,
+            &[
+                ("title", &input.title),
+                ("start_date", &Sql(window.start)),
+                ("end_date", &Sql(window.last())),
+                ("notes", &input.notes),
+            ],
+        ),
+        (Level::Mesocycle, Span::Weeks(weeks)) => update_row(
+            tx,
+            table(level),
+            *id,
+            &[
+                ("program_id", &parent_id.map(Sql)),
+                ("title", &input.title),
+                ("start_date", &Sql(window.start)),
+                ("weeks", &weeks),
+                ("objectives", &input.objectives),
+                ("notes", &input.notes),
+            ],
+        ),
+        (Level::Microcycle, Span::Weeks(weeks)) => update_row(
+            tx,
+            table(level),
+            *id,
+            &[
+                ("mesocycle_id", &parent_id.map(Sql)),
+                ("title", &input.title),
+                ("start_date", &Sql(window.start)),
+                ("weeks", &weeks),
+                ("objectives", &input.objectives),
+                ("notes", &input.notes),
+            ],
+        ),
+        _ => Err(TrainingError::InvalidWindow.into()),
+    }?;
+    read_cycle(tx, level, id)
+}
+
 #[async_trait]
 impl TrainingCycles for SqliteTraining {
     async fn cycles(&self, team_id: &Uuid, level: Level) -> Result<Vec<Cycle>, AppError> {
@@ -389,7 +513,13 @@ impl TrainingCycles for SqliteTraining {
     async fn free_children(&self, level: Level, id: &Uuid) -> Result<Vec<Child>, AppError> {
         self.db().read(|tx| {
             let parent = read_cycle(tx, level, id)?;
-            child_rows(tx, level, "team_id = ?1 AND {col} IS NULL", &parent.team_id).map(|free| {
+            // free also under a removed one, where it's still linked
+            let free = format!(
+                "team_id = ?1 AND NOT EXISTS (SELECT 1 FROM {} p
+                                              WHERE p.id = {{col}} AND p.deleted = 0)",
+                table(level)
+            );
+            child_rows(tx, level, &free, &parent.team_id).map(|free| {
                 free.into_iter()
                     .filter(|c| parent.window.contains(&c.window))
                     .collect()
@@ -442,74 +572,24 @@ impl TrainingCycles for SqliteTraining {
     ) -> Result<Cycle, AppError> {
         self.db().write(|tx| {
             let current = read_cycle(tx, level, id)?;
-            let window = window_of(level, &input)?;
-            let parent_id = input.parent_id.filter(|_| level.parent().is_some());
-            // two devices may have made cycles one on the other: what doesn't
-            // move them can still be saved
-            let moved = current.window != window;
-            match moved || current.parent_id != parent_id {
-                true => check_cycle(
-                    tx,
-                    level,
-                    &current.team_id,
-                    Some(id),
-                    &window,
-                    parent_id.as_ref(),
-                ),
-                false => Ok(()),
-            }?;
-            let outside: Vec<Child> = match moved {
-                true => child_rows(tx, level, "{col} = ?1", id)?
-                    .into_iter()
-                    .filter(|c| !window.contains(&c.window))
-                    .collect(),
-                false => vec![],
-            };
-            match (outside.is_empty(), detach_children) {
-                (false, false) => Err(TrainingError::ChildrenOutside(outside).into()),
-                _ => detach(tx, level, &outside),
-            }?;
-            match (level, input.span) {
-                (Level::Program, Span::Until(_)) => update_row(
-                    tx,
-                    table(level),
-                    *id,
-                    &[
-                        ("title", &input.title),
-                        ("start_date", &Sql(window.start)),
-                        ("end_date", &Sql(window.last())),
-                        ("notes", &input.notes),
-                    ],
-                ),
-                (Level::Mesocycle, Span::Weeks(weeks)) => update_row(
-                    tx,
-                    table(level),
-                    *id,
-                    &[
-                        ("program_id", &parent_id.map(Sql)),
-                        ("title", &input.title),
-                        ("start_date", &Sql(window.start)),
-                        ("weeks", &weeks),
-                        ("objectives", &input.objectives),
-                        ("notes", &input.notes),
-                    ],
-                ),
-                (Level::Microcycle, Span::Weeks(weeks)) => update_row(
-                    tx,
-                    table(level),
-                    *id,
-                    &[
-                        ("mesocycle_id", &parent_id.map(Sql)),
-                        ("title", &input.title),
-                        ("start_date", &Sql(window.start)),
-                        ("weeks", &weeks),
-                        ("objectives", &input.objectives),
-                        ("notes", &input.notes),
-                    ],
-                ),
-                _ => Err(TrainingError::InvalidWindow.into()),
-            }?;
-            read_cycle(tx, level, id)
+            write_cycle(tx, &current, &input, detach_children)
+        })
+    }
+
+    async fn edit_cycle(
+        &self,
+        level: Level,
+        id: &Uuid,
+        read: &CycleForm,
+        form: &CycleForm,
+        detach_children: bool,
+    ) -> Result<Cycle, AppError> {
+        self.db().write(|tx| {
+            let current = read_cycle(tx, level, id)?;
+            let input = CycleForm::merged(read, form, &CycleForm::of(&current))
+                .and_then(|form| form.validate(level))
+                .map_err(FormError::Cycle)?;
+            write_cycle(tx, &current, &input, detach_children)
         })
     }
 
@@ -535,11 +615,8 @@ impl TrainingCycles for SqliteTraining {
             read_cycle(tx, level, id)?;
             match with_children {
                 true => remove_tree(tx, level, id),
-                false => {
-                    let held = child_rows(tx, level, "{col} = ?1", id)?;
-                    detach(tx, level, &held)?;
-                    mark_removed(tx, level, id)
-                }
+                // what it holds stays linked, and is read as free
+                false => mark_removed(tx, level, id),
             }
         })
     }

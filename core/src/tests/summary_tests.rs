@@ -39,7 +39,7 @@ mod tests {
         match_reader: Box<dyn MatchReader + Send + Sync>,
         match_writer: Box<dyn MatchWriter + Send + Sync>,
         set_reader: Box<dyn SetReader + Send + Sync>,
-        set_writer: Box<dyn SetWriter + Send + Sync>,
+        set_writer: SqliteSetWriter,
     }
 
     fn database() -> Database {
@@ -57,7 +57,7 @@ mod tests {
             match_reader: Box::new(SqliteMatchReader::new(db.clone(), language.clone())),
             match_writer: Box::new(SqliteMatchWriter::new(db.clone())),
             set_reader: Box::new(SqliteSetReader::new(db.clone(), language.clone())),
-            set_writer: Box::new(SqliteSetWriter::new(db.clone(), language)),
+            set_writer: SqliteSetWriter::new(db.clone(), language),
         }
     }
 
@@ -130,7 +130,7 @@ mod tests {
             .unwrap();
         for set in &m.sets {
             create_set(p, &new, set).await;
-            p.set_writer.update(&new, set).await.unwrap();
+            p.set_writer.update_now(&new, set).await.unwrap();
         }
         new
     }
@@ -341,7 +341,7 @@ mod tests {
                 again
                     .each(async |p, m| {
                         p.set_writer
-                            .append_event(m, set.set_number, event)
+                            .append_event_now(m, set.set_number, event)
                             .await
                             .unwrap()
                     })
@@ -373,7 +373,7 @@ mod tests {
         again
             .each(async |p, m| {
                 p.set_writer
-                    .remove_last_event(m, last.set_number)
+                    .remove_last_event_now(m, last.set_number)
                     .await
                     .unwrap();
             })
@@ -387,7 +387,7 @@ mod tests {
         again
             .each(async |p, m| {
                 p.set_writer
-                    .append_event(m, last.set_number, point)
+                    .append_event_now(m, last.set_number, point)
                     .await
                     .unwrap()
             })
@@ -400,7 +400,7 @@ mod tests {
             ..last.clone()
         };
         again
-            .each(async |p, m| p.set_writer.update(m, &half).await.unwrap())
+            .each(async |p, m| p.set_writer.update_now(m, &half).await.unwrap())
             .await;
         assert!(again.cached());
         assert_eq!(
@@ -421,7 +421,7 @@ mod tests {
         again
             .each(async |p, m| {
                 create_set(p, m, last).await;
-                p.set_writer.update(m, last).await.unwrap();
+                p.set_writer.update_now(m, last).await.unwrap();
             })
             .await;
         assert!(again.check("scouted again").await.unwrap().finished);
@@ -465,7 +465,7 @@ mod tests {
             again
                 .each(async |p, m| {
                     create_set(p, m, set).await;
-                    p.set_writer.update(m, set).await.unwrap();
+                    p.set_writer.update_now(m, set).await.unwrap();
                 })
                 .await;
         }

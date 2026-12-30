@@ -352,7 +352,7 @@ mod tests {
             flags: EventFlags::default(),
             attack: Default::default(),
         };
-        p.set_writer.append_event(&m, 1, &attack).await.unwrap();
+        p.set_writer.append_event_now(&m, 1, &attack).await.unwrap();
         assert_eq!(
             saved_rows(&p, &m),
             (
@@ -379,7 +379,7 @@ mod tests {
             ],
         );
         of_v1(&p, &m);
-        let removed = p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        let removed = p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         assert_eq!(
             removed.map(|e| (e.event_type, e.eval)),
             Some((B, Some(Exclamative)))
@@ -396,7 +396,7 @@ mod tests {
         let p = Sqlite::new();
         let (_, m) = block_of_v1(&p).await;
         let set = reader(&p).read_all(&m).await.unwrap().remove(0);
-        p.set_writer.update(&m, &set).await.unwrap();
+        p.set_writer.update_now(&m, &set).await.unwrap();
         assert_eq!(
             saved_rows(&p, &m),
             (
@@ -468,7 +468,7 @@ mod tests {
             flags: EventFlags::default(),
             attack: Default::default(),
         };
-        p.set_writer.append_event(&m, 1, &serve).await.unwrap();
+        p.set_writer.append_event_now(&m, 1, &serve).await.unwrap();
         assert_eq!(
             saved_rows(&p, &m),
             (
@@ -486,7 +486,7 @@ mod tests {
     async fn undo_in_a_set_of_v3_skips_the_touches_left_out() {
         let p = Sqlite::new();
         let (_, m) = block_of_v3(&p).await;
-        let removed = p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        let removed = p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         assert_eq!(
             removed.map(|e| (e.event_type, e.eval)),
             Some((A, Some(Perfect)))
@@ -1498,7 +1498,7 @@ mod tests {
         let (a, b, m, start_a, start_b) = on_both_sides(&p).await;
         let touches = rallies(&a, &b);
         p.set_writer
-            .update_sides(&m, &start_a, Some(&start_b), &touches)
+            .update_sides_now(&m, &start_a, Some(&start_b), &touches)
             .await
             .unwrap();
         let sides = reader(&p).read_sides(&m).unwrap();
@@ -1530,7 +1530,7 @@ mod tests {
         let told = [&saved[0], &saved[2], &saved[3]].map(|id| Some(id.clone()));
         assert_eq!(of_a, told);
         p.set_writer
-            .update_sides(&m, &start_a, Some(&start_b), &touches)
+            .update_sides_now(&m, &start_a, Some(&start_b), &touches)
             .await
             .unwrap();
         assert_eq!(ids(&p), saved);
@@ -1546,7 +1546,7 @@ mod tests {
         let (a, b, m, start_a, start_b) = on_both_sides(&p).await;
         let touches = rallies(&a, &b);
         p.set_writer
-            .update_sides(&m, &start_a, Some(&start_b), &touches)
+            .update_sides_now(&m, &start_a, Some(&start_b), &touches)
             .await
             .unwrap();
         let rows =
@@ -1583,13 +1583,13 @@ mod tests {
         let touches = [touch(Side::B, A, b.players[1].id, Perfect)];
         let saved = p
             .set_writer
-            .update_sides(&m, &start_a, Some(&start_b), &touches)
+            .update_sides_now(&m, &start_a, Some(&start_b), &touches)
             .await;
         assert!(saved.is_err(), "{saved:?}");
         assert!(ids(&p).is_empty());
         let without_b = p
             .set_writer
-            .update_sides(&m, &start_a, None, &touches)
+            .update_sides_now(&m, &start_a, None, &touches)
             .await;
         assert!(without_b.is_err(), "{without_b:?}");
     }
@@ -1602,19 +1602,19 @@ mod tests {
         let (a, b, m, start_a, start_b) = on_both_sides(&p).await;
         let touches = rallies(&a, &b);
         p.set_writer
-            .update_sides(&m, &start_a, Some(&start_b), &touches)
+            .update_sides_now(&m, &start_a, Some(&start_b), &touches)
             .await
             .unwrap();
         let read = p.match_reader.read_single(&a, &m.id).await.unwrap();
         let set = &read.sets[0];
-        assert!(p.set_writer.update(&m, set).await.is_err());
+        assert!(p.set_writer.update_now(&m, set).await.is_err());
         assert!(
             p.set_writer
-                .append_event(&m, 1, &touches[0].1)
+                .append_event_now(&m, 1, &touches[0].1)
                 .await
                 .is_err()
         );
-        assert!(p.set_writer.remove_last_event(&m, 1).await.is_err());
+        assert!(p.set_writer.remove_last_event_now(&m, 1).await.is_err());
         assert_eq!(ids(&p).len(), touches.len());
     }
 
@@ -1628,7 +1628,7 @@ mod tests {
             p.match_writer.save_scouting(&m, scouting).await.unwrap();
         }
         p.set_writer
-            .update_sides(&m, &start_a, Some(&start_b), &rallies(&a, &b))
+            .update_sides_now(&m, &start_a, Some(&start_b), &rallies(&a, &b))
             .await
             .unwrap();
         let before = ids(&p);
@@ -1963,5 +1963,60 @@ mod tests {
         let mut none = MatchForm::default();
         none.start_from(&[], &of_b.team, Some(&of_b));
         assert_eq!(none, MatchForm::default());
+    }
+
+    /// Every write of a set from a copy older than the one saved: refused,
+    /// and nothing changes.
+    #[tokio::test]
+    async fn a_set_is_not_written_from_an_old_copy() {
+        use crate::{
+            errors::{AppError, MatchError},
+            providers::set_writer::SetRead,
+        };
+        fn changed<T>(result: Result<T, AppError>) -> bool {
+            matches!(result, Err(AppError::Match(MatchError::SetChanged(_))))
+        }
+        let p = Sqlite::new();
+        let (a, _, m) = set_one(&p, false).await;
+        let w = &p.set_writer;
+        let serve = touch(Side::A, S, a.players[0].id, Perfect).1;
+        w.append_event_now(&m, 1, &serve).await.unwrap();
+        let read_now = || async {
+            let m = p.match_reader.read_single(&a, &m.id).await.unwrap();
+            m.sets[0].clone()
+        };
+        let old = read_now().await;
+        w.append_event_now(&m, 1, &serve).await.unwrap();
+        let now = read_now().await;
+        let mut swapped = old.clone();
+        swapped.initial_positions.swap(1, 2);
+        for read in [SetRead::A(&old), SetRead::Missing] {
+            assert!(changed(w.append_event(&m, 1, read, &serve).await));
+            assert!(changed(w.remove_last_event(&m, 1, read).await));
+            assert!(changed(w.update(&m, read, &swapped).await));
+            assert!(changed(w.update_sides(&m, read, &old, None, &[]).await));
+        }
+        assert_eq!(read_now().await, now);
+        w.update(&m, SetRead::A(&now), &old).await.unwrap();
+        assert_eq!(read_now().await, old);
+
+        let p = Sqlite::new();
+        let (_, _, m, start_a, start_b) = on_both_sides(&p).await;
+        let w = &p.set_writer;
+        w.create_both(&m, &start_a, &start_b).await.unwrap();
+        let read = SetRead::Both {
+            a: &start_a,
+            b: &start_b,
+            touches: &[],
+        };
+        let sets = reader(&p);
+        let serve = touch(Side::A, S, start_a.initial_positions[0], Perfect).1;
+        w.append_touch(&m, 1, read, Side::A, &serve).await.unwrap();
+        let now = sets.read_touches(&m, 1).unwrap();
+        assert!(changed(w.append_touch(&m, 1, read, Side::A, &serve).await));
+        assert!(changed(w.remove_last_touch(&m, 1, read).await));
+        let whole = w.update_sides(&m, read, &start_a, Some(&start_b), &[]);
+        assert!(changed(whole.await));
+        assert_eq!(sets.read_touches(&m, 1).unwrap(), now);
     }
 }

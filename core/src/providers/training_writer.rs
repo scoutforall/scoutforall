@@ -1,9 +1,10 @@
 use crate::{
     errors::AppError,
     training::{
-        Activity, ActivityInput, AttendanceInput, Move, SessionInput, SessionStatus,
-        TrainingSession,
+        Activity, ActivityInput, AttendanceInput, AttendanceSheet, Move, SessionInput,
+        SessionStatus, TrainingSession,
         duplicate::DuplicateInput,
+        form::{ActivityForm, SessionForm},
         series::{SeriesInput, SeriesOutcome, SeriesScope},
     },
 };
@@ -25,6 +26,18 @@ pub trait TrainingWriter {
         session_id: &Uuid,
         input: SessionInput,
     ) -> Result<TrainingSession, AppError>;
+
+    /// What was changed in `form` since it was `read`, on the session as
+    /// it's now (`SessionForm::merged`), as `update_session` or, with a
+    /// wider `scope`, `update_session_in_series`. The same part changed
+    /// elsewhere: `AppError::Form`, nothing written.
+    async fn edit_session(
+        &self,
+        session_id: &Uuid,
+        read: &SessionForm,
+        form: &SessionForm,
+        scope: SeriesScope,
+    ) -> Result<Vec<TrainingSession>, AppError>;
 
     /// Repeats the bands of each input between its dates: real sessions,
     /// planned, with no objectives, activities or attendance; each input is
@@ -101,6 +114,15 @@ pub trait TrainingWriter {
         input: ActivityInput,
     ) -> Result<Activity, AppError>;
 
+    /// What was changed in `form` since it was `read`, on the activity as
+    /// it's now; as `edit_session`.
+    async fn edit_activity(
+        &self,
+        activity_id: &Uuid,
+        read: &ActivityForm,
+        form: &ActivityForm,
+    ) -> Result<Activity, AppError>;
+
     /// Marks the activity removed (D7); the others keep their order.
     async fn remove_activity(&self, activity_id: &Uuid) -> Result<(), AppError>;
 
@@ -115,5 +137,15 @@ pub trait TrainingWriter {
         &self,
         session_id: &Uuid,
         rows: Vec<AttendanceInput>,
+    ) -> Result<(), AppError>;
+
+    /// What was changed in `rows` since the sheet was `read`, player by
+    /// player, on the attendance as it's now; as `edit_session`. One not
+    /// written yet is exactly `rows`.
+    async fn edit_attendance(
+        &self,
+        session_id: &Uuid,
+        read: &AttendanceSheet,
+        rows: &[AttendanceInput],
     ) -> Result<(), AppError>;
 }

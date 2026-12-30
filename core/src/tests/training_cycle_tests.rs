@@ -9,7 +9,7 @@ mod tests {
         errors::{AppError, TrainingError},
         localization::labels,
         providers::{
-            sqlite::training::SqliteTraining,
+            sqlite::{sqlite, training::SqliteTraining},
             team_writer::{TeamInput, TeamWriter},
             training_cycles::TrainingCycles,
             training_reader::TrainingReader,
@@ -29,6 +29,7 @@ mod tests {
             },
             duplicate::DuplicateInput,
             form::SessionForm,
+            series::SeriesScope,
         },
     };
     use chrono::{NaiveDate, NaiveDateTime};
@@ -713,6 +714,119 @@ mod tests {
             .unwrap();
         assert_eq!(t.session(&s.id).await.unwrap().microcycle_id, None);
         assert!(t.cycle(Level::Mesocycle, &meso.id).await.is_err());
+    }
+
+    fn sql(p: &Sqlite, text: &str) {
+        p.db.write(|tx| tx.execute_batch(text).map_err(sqlite))
+            .unwrap();
+    }
+
+    /// The link of a removed cycle stays in what it held, hidden: saved as
+    /// it is it comes back with the cycle; lost when another is chosen, or
+    /// when the day goes out of it, in the edit of a series too.
+    #[tokio::test]
+    async fn the_link_of_a_removed_cycle_stays_until_moved_out_of_it() {
+        let p = Sqlite::new();
+        let t = SqliteTraining::new(p.db.clone());
+        let team = team(&p, "A").await;
+        let micro = make(&t, &team, Level::Microcycle, weeks(None, day(11, 2), 1)).await;
+        let with = async |d: u32| {
+            let input = session(at(11, d, 18), Some(micro.id));
+            t.create_session(&team.id, input).await.unwrap().id
+        };
+        let (kept, moved, chosen) = (with(2).await, with(3).await, with(4).await);
+        let (first, second) = (with(5).await, with(7).await);
+        let series = new_id();
+        sql(
+            &p,
+            &format!(
+                "UPDATE training_sessions SET series_id = '{series}'
+                 WHERE id IN ('{first}', '{second}')"
+            ),
+        );
+        t.remove_cycle(Level::Microcycle, &micro.id, false)
+            .await
+            .unwrap();
+        // free, to go in another one
+        let other = make(&t, &team, Level::Microcycle, weeks(None, day(11, 2), 2)).await;
+        let free = t.free_children(Level::Microcycle, &other.id).await.unwrap();
+        assert_eq!(free.len(), 5);
+
+        let noted = SessionInput {
+            notes: "a note".into(),
+            ..session(at(11, 2, 19), None)
+        };
+        let read = t.update_session(&kept, noted).await.unwrap();
+        assert_eq!(read.microcycle_id, None);
+        t.update_session(&moved, session(at(11, 10, 18), None))
+            .await
+            .unwrap();
+        t.add_children(Level::Microcycle, &other.id, vec![chosen])
+            .await
+            .unwrap();
+        // the day changes only for the one edited, the time for both
+        t.update_session_in_series(&first, session(at(11, 9, 19), None), SeriesScope::All)
+            .await
+            .unwrap();
+
+        sql(
+            &p,
+            &format!(
+                "UPDATE microcycles SET deleted = 1 WHERE id = '{}';
+                 UPDATE microcycles SET deleted = 0 WHERE id = '{}'",
+                other.id, micro.id
+            ),
+        );
+        let of = async |id: Uuid| t.session(&id).await.unwrap().microcycle_id;
+        assert_eq!(of(kept).await, Some(micro.id));
+        assert_eq!(of(moved).await, None);
+        assert_eq!(of(chosen).await, None);
+        assert_eq!(of(first).await, None);
+        assert_eq!(of(second).await, Some(micro.id));
+        let start = t.session(&second).await.unwrap().start;
+        assert_eq!(start, at(11, 7, 19));
+    }
+
+    /// The same for a cycle under a removed one.
+    #[tokio::test]
+    async fn a_cycle_keeps_its_removed_parent_until_out_of_it() {
+        let p = Sqlite::new();
+        let t = SqliteTraining::new(p.db.clone());
+        let team = team(&p, "A").await;
+        let meso = make(&t, &team, Level::Mesocycle, weeks(None, day(11, 2), 2)).await;
+        let parent = Some(meso.id);
+        let micro = make(&t, &team, Level::Microcycle, weeks(parent, day(11, 2), 1)).await;
+        let bring = |deleted: u8| {
+            sql(
+                &p,
+                &format!(
+                    "UPDATE mesocycles SET deleted = {deleted} WHERE id = '{}'",
+                    meso.id
+                ),
+            )
+        };
+        let save = async |start: NaiveDate| {
+            t.update_cycle(Level::Microcycle, &micro.id, weeks(None, start, 1), false)
+                .await
+                .unwrap()
+                .parent_id
+        };
+        let read = async || {
+            t.cycle(Level::Microcycle, &micro.id)
+                .await
+                .unwrap()
+                .parent_id
+        };
+        t.remove_cycle(Level::Mesocycle, &meso.id, false)
+            .await
+            .unwrap();
+        assert_eq!(save(day(11, 9)).await, None);
+        bring(0);
+        assert_eq!(read().await, parent);
+        bring(1);
+        assert_eq!(save(day(11, 16)).await, None);
+        bring(0);
+        assert_eq!(read().await, None);
     }
 
     #[tokio::test]

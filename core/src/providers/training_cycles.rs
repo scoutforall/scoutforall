@@ -1,7 +1,7 @@
 use crate::{
     errors::AppError,
     training::{
-        cycles::{Child, Cycle, CycleInput, Level},
+        cycles::{Child, Cycle, CycleForm, CycleInput, Level},
         duplicate::DuplicateCycleInput,
     },
 };
@@ -53,6 +53,18 @@ pub trait TrainingCycles {
         level: Level,
         id: &Uuid,
         input: CycleInput,
+        detach: bool,
+    ) -> Result<Cycle, AppError>;
+
+    /// `update_cycle` with what was changed in `form` since it was `read`,
+    /// on the cycle as it's now. The same part changed elsewhere:
+    /// `AppError::Form`, nothing written.
+    async fn edit_cycle(
+        &self,
+        level: Level,
+        id: &Uuid,
+        read: &CycleForm,
+        form: &CycleForm,
         detach: bool,
     ) -> Result<Cycle, AppError>;
 

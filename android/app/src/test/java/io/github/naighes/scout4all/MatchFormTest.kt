@@ -107,6 +107,28 @@ class MatchFormTest {
         assertEquals("12", core { it.matchForm(team, match) }.maxSubstitutions)
     }
 
+    /** Open here while another window changes the match: the round written
+     * here is saved with the notes written there; the same field changed in
+     * both brings back to it. */
+    @Test
+    fun aFormLeftOpenKeepsTheChangesOfAnotherWindow() {
+        val match = startFirstSet(team)
+        fun read() = core { it.matchForm(team, match) }
+        show(match)
+        core { it.saveMatch(team, match, read().copy(notes = "away kit", maxSubstitutions = "10")) }
+        rule.type(string(R.string.round), "Final")
+        rule.type(string(R.string.max_substitutions), "12")
+        rule.goOn()
+        rule.save()
+        rule.assertInvalid(string(R.string.max_substitutions))
+        assertEquals("", read().round)
+        rule.type(string(R.string.max_substitutions), "10")
+        rule.goOn()
+        rule.save()
+        rule.waitFor { saved.size == 1 }
+        assertEquals(listOf("Final", "away kit", "10"), listOf(read().round, read().notes, read().maxSubstitutions))
+    }
+
     /** A team offered as the opponent has its initials, without a logo. */
     @Test
     fun theOpponentsAreOfferedWithTheirPictures() {
@@ -344,7 +366,7 @@ class MatchFormTest {
             it.saveMatch(team, null, MatchForm("Pisa", "2026-10-25T18:00:00+02:00", true, "6", competition = "Torneo di Natale"))
         }
         val torneo = core { it.competitions() }.single()
-        core { it.saveCompetition(torneo.id, it.competitionForm(torneo.id).copy(friendly = true)) }
+        core { it.competitionForm(torneo.id).let { read -> it.editCompetition(torneo.id, read, read.copy(friendly = true)) } }
         show()
         rule.type(string(R.string.opponent), "Cortona")
         rule.type(string(R.string.competition), "torneo di natale")

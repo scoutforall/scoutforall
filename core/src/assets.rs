@@ -364,7 +364,7 @@ pub(crate) fn logo_of_team(db: &Connection, team_id: &str) -> Result<Option<Imag
 }
 
 /// The logo of the team `team_id` plays against in the match, if the
-/// opponent is a team with one.
+/// opponent is a team, not removed, with one.
 pub fn opponent_logo(
     db: &Database,
     match_id: &str,
@@ -376,7 +376,7 @@ pub fn opponent_logo(
                 "SELECT t.logo_asset_id FROM matches m
                  JOIN teams t
                    ON t.id = CASE m.team_a WHEN ?2 THEN m.team_b ELSE m.team_a END
-                 WHERE m.id = ?1",
+                 WHERE m.id = ?1 AND t.deleted = 0",
                 [match_id, team_id],
                 |row| row.get(0),
             )

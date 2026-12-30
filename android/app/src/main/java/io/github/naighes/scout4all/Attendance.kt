@@ -172,7 +172,8 @@ fun AttendanceScreen(teamId: String, sessionId: String, onBack: () -> Unit) {
                 onClick = {
                     scope.launch {
                         try {
-                            app.core { it.saveAttendance(sessionId, rows.toList()) }
+                            // what was changed since it was read: the rest as it is now
+                            sheet?.let { read -> app.core { it.editAttendance(sessionId, read, rows.toList()) } }
                             onBack()
                         } catch (e: MobileException) {
                             error = e.reason

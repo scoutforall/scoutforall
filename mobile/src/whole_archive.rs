@@ -210,15 +210,15 @@ mod tests {
         );
     }
 
-    /// A match left to a removed team, which only a change by hand can do:
-    /// no file that couldn't be imported is made.
+    /// A touch of an unknown skill, which only a change by hand can do: no
+    /// file that couldn't be imported is made.
     #[test]
     fn an_archive_that_could_not_be_imported_is_not_exported() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _, _) = imported(&dir);
         rusqlite::Connection::open(dir.path().join("scout4all.db"))
             .unwrap()
-            .execute("UPDATE teams SET deleted = 1", [])
+            .execute("UPDATE events SET event_type = '?'", [])
             .unwrap();
 
         let refused = app.export_local_archive().map(|e| e.file_name);

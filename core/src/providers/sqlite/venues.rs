@@ -6,7 +6,7 @@ use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
     dvw::import::normalized,
-    errors::AppError,
+    errors::{AppError, FormError},
     providers::sqlite::training::{SESSION_COLUMNS, read_session, session_from_row},
     providers::sqlite::{Database, not_found, sqlite, update_row},
     training::{
@@ -15,7 +15,7 @@ use crate::{
         duplicate::{DuplicateCycleInput, DuplicateInput},
         overlap::Slot,
         series::SeriesInput,
-        venue::{Occupation, Venue, VenueClash, VenueInput, clashes_in, shared},
+        venue::{Occupation, Venue, VenueClash, VenueForm, VenueInput, clashes_in, shared},
     },
 };
 use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime};
@@ -151,29 +151,27 @@ pub(crate) fn occupations(
         .map_err(sqlite)?;
     let matches: Vec<Occupation> = tx
         .prepare(
-            "SELECT m.venue_id, m.id, m.team_a, ta.name, m.team_b, tb.name, m.start,
+            // the teams not removed: of a match seen, one at least
+            "SELECT m.venue_id, m.id, ta.id, ta.name, tb.id, tb.name, m.start,
                     m.duration_min
-             FROM matches m JOIN teams ta ON ta.id = m.team_a
+             FROM matches m LEFT JOIN teams ta ON ta.id = m.team_a AND ta.deleted = 0
                   LEFT JOIN teams tb ON tb.id = m.team_b AND tb.deleted = 0
-             WHERE m.deleted = 0 AND ta.deleted = 0 AND m.venue_id IS NOT NULL
-               AND (?1 IS NULL OR m.venue_id = ?1)
+             WHERE m.deleted = 0 AND (ta.id IS NOT NULL OR tb.id IS NOT NULL)
+               AND m.venue_id IS NOT NULL AND (?1 IS NULL OR m.venue_id = ?1)
                AND NOT EXISTS (SELECT 1 FROM sets s WHERE s.match_id = m.id AND s.deleted = 0)",
         )
         .map_err(sqlite)?
         .query_map(params![venue.map(|v| Sql(*v))], |row| {
-            let b = match (
-                row.get::<_, Option<Sql<Uuid>>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-            ) {
-                (Some(id), Some(name)) => Some((id.0, name)),
-                _ => None,
+            let team = |id: usize| -> rusqlite::Result<Option<(Uuid, String)>> {
+                Ok(row
+                    .get::<_, Option<Sql<Uuid>>>(id)?
+                    .map(|team| team.0)
+                    .zip(row.get::<_, Option<String>>(id + 1)?))
             };
             Ok(Occupation {
                 venue: row.get::<_, Sql<Uuid>>(0)?.0,
                 item: row.get::<_, Sql<Uuid>>(1)?.0,
-                teams: std::iter::once((row.get::<_, Sql<Uuid>>(2)?.0, row.get(3)?))
-                    .chain(b)
-                    .collect(),
+                teams: team(2)?.into_iter().chain(team(4)?).collect(),
                 slot: Slot::match_of(
                     row.get::<_, Sql<DateTime<FixedOffset>>>(6)?.0.naive_local(),
                     row.get(7)?,
@@ -189,6 +187,26 @@ pub(crate) fn occupations(
     }));
     found.sort_by_key(|o| (o.slot.start, o.slot.minutes));
     Ok(found)
+}
+
+fn write_venue(tx: &Transaction, id: &Uuid, input: &VenueInput) -> Result<Venue, AppError> {
+    match update_row(
+        tx,
+        "venues",
+        *id,
+        &[
+            ("name", &input.name),
+            ("address", &input.address),
+            ("map_url", &input.map_url),
+            ("latitude", &input.coordinates.map(|(lat, _)| lat)),
+            ("longitude", &input.coordinates.map(|(_, lon)| lon)),
+            ("notes", &input.notes),
+            ("pinned", &input.pinned),
+        ],
+    )? {
+        false => Err(not_found(&format!("venue {id}"))),
+        _ => read_venue(tx, id),
+    }
 }
 
 impl SqliteVenues {
@@ -247,24 +265,19 @@ impl SqliteVenues {
     }
 
     pub fn update(&self, id: &Uuid, input: VenueInput) -> Result<Venue, AppError> {
+        self.0.write(|tx| write_venue(tx, id, &input))
+    }
+
+    /// Saves what was changed in `form` since it was `read`, on the gym as
+    /// it's now; the same part changed elsewhere: `AppError::Form`, nothing
+    /// saved.
+    pub fn edit(&self, id: &Uuid, read: &VenueForm, form: &VenueForm) -> Result<Venue, AppError> {
         self.0.write(|tx| {
-            match update_row(
-                tx,
-                "venues",
-                *id,
-                &[
-                    ("name", &input.name),
-                    ("address", &input.address),
-                    ("map_url", &input.map_url),
-                    ("latitude", &input.coordinates.map(|(lat, _)| lat)),
-                    ("longitude", &input.coordinates.map(|(_, lon)| lon)),
-                    ("notes", &input.notes),
-                    ("pinned", &input.pinned),
-                ],
-            )? {
-                false => Err(not_found(&format!("venue {id}"))),
-                _ => read_venue(tx, id),
-            }
+            let now = VenueForm::of(&read_venue(tx, id)?);
+            let input = VenueForm::merged(read, form, &now)
+                .and_then(VenueForm::validate)
+                .map_err(FormError::Venue)?;
+            write_venue(tx, id, &input)
         })
     }
 

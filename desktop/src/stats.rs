@@ -809,8 +809,25 @@ impl StatsScreen {
             .map(|locked| (locked.player.clone(), locked.filters.clone()))
     }
 
+    /// The statistics of B `team_b`, opened from its page; with team A
+    /// `team_id` removed, only B's: no other side to show, nor the video.
+    pub fn seen_by_b(
+        core: Arc<Scout4All>,
+        team_id: String,
+        match_id: String,
+        team_b: String,
+    ) -> Result<StatsScreen, MobileError> {
+        let details = core.match_details(team_b.clone(), match_id.clone())?;
+        if details.scouted_by.is_none_or(|a| !a.removed) {
+            return Self::new(core, team_id, match_id).map(|screen| screen.of_b(team_b));
+        }
+        let name = core.team(team_b.clone())?.name;
+        let title = format!("{name} – {}", details.opponent);
+        Ok(StatsScreen::with(core, team_id, Source::Match(match_id), title).of_b(team_b))
+    }
+
     /// Opened from the page of team B `team_b`: the statistics of B.
-    pub fn of_b(mut self, team_b: String) -> Self {
+    fn of_b(mut self, team_b: String) -> Self {
         self.of_b = Some(team_b);
         self.sided(MatchSide::B, false);
         self
@@ -4874,13 +4891,34 @@ pub(crate) mod tests {
             page.update(s, crate::game::Message::Stats),
             crate::game::Outcome::StatsOfB(a) if a == both.team_id
         ));
-        let screen = StatsScreen::new(core.clone(), both.team_id, both.match_id)
+        let of_b = || {
+            StatsScreen::seen_by_b(
+                core.clone(),
+                both.team_id.clone(),
+                both.match_id.clone(),
+                b.clone(),
+            )
             .unwrap()
-            .of_b(b.clone());
+        };
+        let screen = of_b();
         assert_eq!(
             (screen.side, screen.title().as_str(), screen.of_b.as_deref()),
             (MatchSide::B, "Visiting – Home", Some(b.as_str()))
         );
         assert_eq!(aces(&screen), Some((a_against, a_aces)));
+
+        // A removed: B's stay, alone
+        core.delete_team(both.team_id.clone()).unwrap();
+        let mut screen = of_b();
+        assert_eq!(aces(&screen), Some((a_against, a_aces)));
+        // the arrows change the set, never the side
+        for k in [key!(right), key!(left)] {
+            assert_eq!(
+                (screen.side, screen.title().as_str(), screen.compare),
+                (MatchSide::B, "Visiting – Home", false)
+            );
+            assert!(screen.error.is_none() && !screen.watchable());
+            screen.key(k);
+        }
     }
 }

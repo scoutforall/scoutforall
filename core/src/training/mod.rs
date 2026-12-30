@@ -3,6 +3,7 @@
 //! user wrote, so that daylight saving time moves nothing.
 
 pub mod agenda;
+pub mod attendance;
 pub mod cycles;
 pub mod duplicate;
 pub mod form;

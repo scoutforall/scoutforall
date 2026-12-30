@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
@@ -30,6 +31,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import io.github.naighes.scout4all.core.ArchivePreview
+import io.github.naighes.scout4all.core.SeriesScope
 import org.junit.Assert.assertEquals
 import org.robolectric.Shadows.shadowOf
 import org.junit.Assert.assertTrue
@@ -840,5 +842,94 @@ class TrainingScreensTest {
         )
         rule.waitForText("${string(R.string.tr_planned_time)}: 3:00")
         rule.waitForText("${string(R.string.tr_actual_time)}: 1:30")
+    }
+
+    /** Another window changes the session while its form is open, and the
+     * system makes the screen again: what was read stays with what was
+     * written, the same field changed in both is told under it. */
+    @Test
+    fun aSessionKeepsWhatAnotherWindowChanged() {
+        val s = session()
+        val saved = mutableListOf<String>()
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent { Scout4AllTheme { SessionFormScreen(team, s, onBack = {}, onSaved = { saved += it }) } }
+        rule.waitForText(string(R.string.tr_session_duration))
+        rule.type(string(R.string.tr_session_title), "Battuta")
+        core { it.sessionDraft(s).let { read -> it.editSession(s, read, read.copy(title = "Muro", notes = "Palloni nuovi"), SeriesScope.THIS) } }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.waitForText(string(R.string.tr_session_duration))
+        rule.save()
+        rule.assertInvalid(string(R.string.tr_session_title))
+        rule.type(string(R.string.tr_session_title), "Ricezione")
+        rule.type(string(R.string.tr_session_duration), "75")
+        rule.save()
+        rule.waitFor({ "not saved" }) { saved.isNotEmpty() }
+        val now = core { it.sessionDraft(s) }
+        assertEquals(listOf("Muro", "Palloni nuovi", "75"), listOf(now.title, now.notes, now.duration))
+    }
+
+    @Test
+    fun anActivityKeepsWhatAnotherWindowChanged() {
+        val s = session()
+        val id = activity(s, "Battuta")
+        var done = false
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent { Scout4AllTheme { ActivityFormScreen(team, s, id, onBack = {}, onDone = { done = true }) } }
+        rule.waitForText(string(R.string.tr_activity_planned))
+        rule.type(string(R.string.tr_activity_planned), "30")
+        core { it.activityDraft(s, id).let { read -> it.editActivity(id, read, read.copy(planned = "40", actual = "35")) } }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.waitForText(string(R.string.tr_activity_planned))
+        rule.save()
+        rule.assertInvalid(string(R.string.tr_activity_planned))
+        rule.type(string(R.string.tr_activity_planned), "20")
+        rule.type(string(R.string.name), "Battuta al salto")
+        rule.save()
+        rule.waitFor({ "not saved" }) { done }
+        val now = core { it.activityDraft(s, id) }
+        assertEquals(listOf("Battuta al salto", "40", "35"), listOf(now.name, now.planned, now.actual))
+    }
+
+    @Test
+    fun aCycleKeepsWhatAnotherWindowChanged() {
+        val monday = testDay().minusDays((testDay().dayOfWeek.value - 1).toLong())
+        val id = core {
+            it.saveCycle(team, Level.MICROCYCLE, null, it.newCycleDraft().copy(title = "Carico", start = monday.toString(), weeks = "1"), emptyList(), false)
+        }.id
+        val saved = mutableListOf<String>()
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent { Scout4AllTheme { CycleFormScreen(team, Level.MICROCYCLE, id, onBack = {}, onSaved = { saved += it }) } }
+        rule.waitForText(string(R.string.tr_cycle_weeks))
+        rule.type(string(R.string.tr_session_title), "Scarico")
+        core { it.cycleDraft(Level.MICROCYCLE, id).let { read -> it.editCycle(Level.MICROCYCLE, id, read, read.copy(title = "Forza", weeks = "2"), false) } }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.waitForText(string(R.string.tr_cycle_weeks))
+        rule.save()
+        rule.assertInvalid(string(R.string.tr_session_title))
+        rule.type(string(R.string.tr_session_title), "Carico")
+        rule.type(string(R.string.notes), "Pesi")
+        rule.save()
+        rule.waitFor({ "not saved" }) { saved.isNotEmpty() }
+        val now = core { it.cycleDraft(Level.MICROCYCLE, id) }
+        assertEquals(listOf("Forza", "2", "Pesi"), listOf(now.title, now.weeks, now.notes))
+    }
+
+    /** The attendance opened here and written elsewhere: both stay. */
+    @Test
+    fun theAttendanceKeepsWhatAnotherWindowChanged() {
+        val s = session()
+        val back = mutableListOf<Unit>()
+        rule.setContent { Scout4AllTheme { AttendanceScreen(team, s, onBack = { back += Unit }) } }
+        rule.waitForText("Alessia Orro")
+        val read = core { it.sessionAttendance(s) }
+        val second = read.rows[1]
+        core { it.editAttendance(s, read, read.rows.map { r -> if (r == second) r.copy(status = AttendanceStatus.ABSENT) else r }) }
+        rule.onAllNodes(hasText(string(R.string.tr_present)) and hasClickAction()).onFirst().performClick()
+        rule.waitForText(string(R.string.tr_late))
+        rule.save()
+        rule.waitFor({ "not saved" }) { back.isNotEmpty() }
+        val now = core { it.sessionAttendance(s) }.rows.associate { it.personId to it.status }
+        assertEquals(AttendanceStatus.LATE, now[read.rows.first().personId])
+        assertEquals(AttendanceStatus.ABSENT, now[second.personId])
     }
 }

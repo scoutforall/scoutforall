@@ -11,7 +11,7 @@ mod tests {
         parse,
         text::embedded_utf8,
     };
-    use crate::tests::ids::{new_id, sequence};
+    use crate::tests::ids::new_id;
     use chrono::{NaiveDate, NaiveTime};
 
     /// DataVolley 3.7.3, UTF-8: a youth final in Slovenia.
@@ -554,7 +554,7 @@ mod tests {
                         )
                     })
                     .collect();
-                match team_plan(&file, side, new_team(), &sequence()) {
+                match team_plan(&file, side, new_team(), &std::collections::HashSet::new()) {
                     Ok(plan) => {
                         println!(
                             "{name}\t{side:?}\t{:?}\t{:?}\t{}\t{}\tliberos {:?}\tsimilar {similar:?}\t{:?}",
@@ -576,8 +576,12 @@ mod tests {
                         let offset = chrono::FixedOffset::east_opt(0).unwrap();
                         let when = match_date(&file, day, offset);
                         // B a team, when its side is a team: the match on both sides
-                        let opponent = match team_plan(&file, side.other(), new_team(), &sequence())
-                        {
+                        let opponent = match team_plan(
+                            &file,
+                            side.other(),
+                            new_team(),
+                            &std::collections::HashSet::new(),
+                        ) {
                             Ok(b) => crate::dvw::import::OpponentPlan::Team(Box::new(b)),
                             Err(_) => crate::dvw::import::OpponentPlan::Name(String::new()),
                         };

@@ -18,14 +18,20 @@
 //! - A player removed from a team stays in it, deleted, for the matches
 //!   that tell of them (roster, lineup, event): the others are no longer
 //!   read, as the files leave them out.
-//! - D16: a removed team takes with it its matches against a name, the
-//!   others stay to the other team, against its name (B becoming A when
-//!   it was A); a person removed from the registry (`persons`) keeps only
+//! - A removal is only the flag of what is removed: what it hides is told
+//!   by who reads, and comes back with it. A removed team hides its
+//!   training and the matches no other team plays (`rows::seen_sql`). Of
+//!   the others, B sees those of a removed A as they are, without changing
+//!   them; A has a removed B as a name: scouted both, B's touches count
+//!   but aren't shown, and the sets can't change (`sets`). A removed
+//!   competition or cycle is read as none, its links kept.
+//! - D16: a person removed from the registry (`persons`) keeps only
 //!   its id, out of every team, anonymous in the matches played.
 
 pub mod archive;
 pub mod archive_assets;
 pub mod competitions;
+pub mod dvw_import;
 pub mod legacy_archive;
 pub mod matches;
 pub mod persons;
@@ -125,6 +131,28 @@ impl Database {
         tx.commit().map_err(sqlite)?;
         Ok(value)
     }
+}
+
+/// The first of the ids `make` gives, counted from 0, no row of the table
+/// has, removed or not (`ids::first_free`).
+pub(crate) fn free_id(
+    tx: &Transaction,
+    table: &str,
+    make: impl Fn(u32) -> Uuid,
+) -> Result<Uuid, AppError> {
+    (0..=u32::MAX)
+        .map(make)
+        .map(|id| {
+            tx.query_row(
+                &format!("SELECT NOT EXISTS (SELECT 1 FROM {table} WHERE id = ?1)"),
+                [Sql(id)],
+                |row| row.get::<_, bool>(0),
+            )
+            .map(|free| free.then_some(id))
+            .map_err(sqlite)
+        })
+        .find_map(Result::transpose)
+        .unwrap_or_else(|| Err(not_found(&format!("a free id of {table}"))))
 }
 
 /// Writes `values` in the row `id`, not removed, of the table; nothing when

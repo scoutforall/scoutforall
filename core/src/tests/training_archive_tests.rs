@@ -15,11 +15,16 @@ mod tests {
                     Contents, Kind, MANIFEST, Preview, Subject, export, import, manifest, preview,
                 },
                 teams::{SqliteTeamReader, SqliteTeamWriter, TeamRemoval},
+                training::SqliteTraining,
             },
+            team_reader::TeamReader,
             team_writer::{TeamInput, TeamWriter},
+            training_cycles::TrainingCycles,
+            training_reader::TrainingReader,
         },
         shapes::{player::PlayerEntry, team::TeamEntry},
         tests::sqlite_archive_tests::tests::{database, en, execute, rows},
+        training::cycles::Level,
     };
     use serde_json::Value as Json;
     use std::collections::BTreeMap;
@@ -314,11 +319,49 @@ mod tests {
         let e = import(&empty, &archive, &en()).unwrap_err();
         assert!(message(e).contains(EN.import_team_first));
         let before = rows(&empty);
-        // a team removed here is not here either
+        assert_eq!(rows(&empty), before);
+    }
+
+    /// A team removed here comes back with its training alone, as with its
+    /// matches: what it hid is told apart from what's added.
+    #[tokio::test]
+    async fn a_removed_team_comes_back_with_its_training() {
+        let (db, t) = trained().await;
+        let archive = export(&db, Subject::Training(t.id), crate::tests::clock::now()).unwrap();
         let there = with_team(&db, &t).await;
         execute(&there, "UPDATE teams SET deleted = 1");
-        assert!(import(&there, &archive, &en()).is_err());
-        assert_eq!(rows(&empty), before);
+        let imported = import(&there, &archive, &en()).unwrap();
+        assert_eq!(imported.training.sessions.added, 2);
+        assert_eq!((imported.back.teams, imported.back.sessions), (1, 0));
+        let teams = SqliteTeamReader::new(there.clone());
+        assert!(teams.read_single(&t.id).await.is_ok());
+        // removed where the training was: nothing to add, all of it is back
+        let before = rows(&db);
+        SqliteTeamWriter::new(db.clone())
+            .remove(&t.id)
+            .await
+            .unwrap();
+        let imported = import(&db, &archive, &en()).unwrap();
+        assert_eq!(imported.training.sessions.added, 0);
+        assert_eq!((imported.back.teams, imported.back.sessions), (1, 2));
+        assert_eq!(rows(&db), before);
+    }
+
+    /// A cycle removed here without what it held: exported and imported
+    /// again its session is the same, not another one kept.
+    #[tokio::test]
+    async fn a_session_of_a_removed_cycle_is_the_same() {
+        let (db, t) = trained().await;
+        execute(
+            &db,
+            &format!("UPDATE microcycles SET deleted = 1 WHERE id = '{MICRO}'"),
+        );
+        let archive = export(&db, Subject::Training(t.id), crate::tests::clock::now()).unwrap();
+        let before = rows(&db);
+        let imported = import(&db, &archive, &en()).unwrap();
+        assert_eq!(imported.training.sessions.same, 2);
+        assert_eq!(imported.training.sessions.kept_local, 0);
+        assert_eq!(rows(&db), before);
     }
 
     #[tokio::test]
@@ -575,20 +618,22 @@ mod tests {
             .remove(&t.id)
             .await
             .unwrap();
-        let live: i64 = db
-            .read(|tx| {
-                tx.query_row(
-                    "SELECT (SELECT count(*) FROM training_sessions WHERE deleted = 0)
-                          + (SELECT count(*) FROM microcycles WHERE deleted = 0)
-                          + (SELECT count(*) FROM mesocycles WHERE deleted = 0)
-                          + (SELECT count(*) FROM training_programs WHERE deleted = 0)",
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(crate::providers::sqlite::sqlite)
-            })
-            .unwrap();
-        assert_eq!(live, 0);
+        // only the team is written: its training is no longer read
+        let training = SqliteTraining::new(db.clone());
+        let session: Uuid = S1.parse().unwrap();
+        let micro: Uuid = MICRO.parse().unwrap();
+        assert!(training.sessions(&t.id).await.unwrap().is_empty());
+        assert!(training.session(&session).await.is_err());
+        assert!(training.activities(&session).await.unwrap().is_empty());
+        assert!(training.cycle(Level::Microcycle, &micro).await.is_err());
+        let cycles = training.cycles(&t.id, Level::Program).await.unwrap();
+        assert!(cycles.is_empty());
+        assert_eq!(reader.removal(&t.id).unwrap(), TeamRemoval::default());
         assert!(export(&db, Subject::Training(t.id), crate::tests::clock::now()).is_err());
+        // and all of it comes back with the team
+        execute(&db, "UPDATE teams SET deleted = 0");
+        assert_eq!(training.sessions(&t.id).await.unwrap().len(), 2);
+        assert_eq!(training.activities(&session).await.unwrap().len(), 2);
+        assert!(training.cycle(Level::Microcycle, &micro).await.is_ok());
     }
 }

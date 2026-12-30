@@ -27,11 +27,11 @@
 //!   saved, or left out by the current rules) isn't moved; the anchor
 //!   keeps its time.
 
-use crate::ids::NewId;
+use crate::ids::{self, NewId};
 use crate::{
     domain::{
         LegacyId, Person, TeamRef,
-        adapters::{EventRefs, MatchRows, TeamRows, VideoRows},
+        adapters::{EventRefs, MatchRows, SetRows, TeamRows, VideoRows},
     },
     errors::{AppError, IOError},
     legacy::folder::{LegacyTeam, NotRead},
@@ -146,13 +146,17 @@ pub fn match_rows(
                 roster,
                 ..m.clone()
             };
-            MatchRows::of(
+            let rows = MatchRows::of(
                 &entry,
                 id,
                 TeamRef::Name(m.opponent.clone()),
                 legacy,
                 new_id,
-            )
+            )?;
+            Ok(MatchRows {
+                sets: rows.sets.into_iter().map(SetRows::placed).collect(),
+                ..rows
+            })
         }
     }
 }
@@ -223,7 +227,8 @@ pub struct FolderRows {
 }
 
 /// The rows of the teams of a data folder (see `folder::read_folder`) and
-/// of their matches, each with a new id.
+/// of their matches, each with the id where it was gives
+/// (`ids::legacy_match`).
 pub fn folder_rows(teams: &[LegacyTeam], new_id: &NewId) -> Result<FolderRows, AppError> {
     let entries: Vec<TeamEntry> = teams.iter().map(|t| t.team.clone()).collect();
     let matches = teams
@@ -235,7 +240,14 @@ pub fn folder_rows(teams: &[LegacyTeam], new_id: &NewId) -> Result<FolderRows, A
                     id: m.id.clone(),
                     team: team.id,
                 };
-                match_rows(team, &m, new_id(), Some(legacy), new_id).map_err(|e| NotRead {
+                match_rows(
+                    team,
+                    &m,
+                    ids::legacy_match(team.id, &m.id),
+                    Some(legacy),
+                    new_id,
+                )
+                .map_err(|e| NotRead {
                     folder: layout::match_folder(&team.id, &m.id),
                     reason: e.to_string(),
                 })

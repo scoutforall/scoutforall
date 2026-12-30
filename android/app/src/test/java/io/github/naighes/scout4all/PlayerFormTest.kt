@@ -118,6 +118,42 @@ class PlayerFormTest {
         assertEquals(listOf(81), players().map { it.number.toInt() })
     }
 
+    /** Open here while another window changes the player: only what is
+     * written here is saved, the same field changed in both is told under
+     * it, and who was removed doesn't come back. */
+    @Test
+    fun aFormLeftOpenKeepsTheChangesOfAnotherWindow() {
+        val id = core { it.savePlayer(team, null, PlayerForm("Paola Egonu", RoleEnum.OPPOSITE_HITTER, "18")) }
+        fun elsewhere(edit: (PlayerForm) -> PlayerForm) =
+            core { it.savePlayer(team, id, edit(players().single().form)) }
+        show(id)
+        elsewhere { it.copy(notes = "knee", number = "19") }
+        rule.type(string(R.string.height), "193")
+        rule.type(string(R.string.notes), "ankle")
+        rule.save()
+        rule.assertInvalid(string(R.string.notes))
+        assertEquals("", players().single().form.heightCm)
+        // as it is there now: no conflict left
+        rule.type(string(R.string.notes), "knee")
+        rule.assertValid(string(R.string.notes))
+        rule.save()
+        rule.waitFor { done == 1 }
+        val saved = players().single().form
+        assertEquals(listOf("knee", "19", "193"), listOf(saved.notes, saved.number, saved.heightCm))
+    }
+
+    @Test
+    fun aFormLeftOpenDoesNotBringAPlayerBack() {
+        val id = core { it.savePlayer(team, null, PlayerForm("Paola Egonu", RoleEnum.OPPOSITE_HITTER, "18")) }
+        show(id)
+        core { it.removePlayer(team, id) }
+        rule.type(string(R.string.height), "193")
+        rule.save()
+        rule.waitForText("This player was removed from the team in the meantime: close without saving and add them again if needed.")
+        assertEquals(0, players().size)
+        assertEquals(0, done)
+    }
+
     @Test
     fun aPlayerRemovedAfterAsking() {
         val id = core { it.savePlayer(team, null, PlayerForm("Paola Egonu", RoleEnum.OPPOSITE_HITTER, "18")) }

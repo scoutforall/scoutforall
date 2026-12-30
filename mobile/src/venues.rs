@@ -14,6 +14,7 @@ use scout4all_core::{
     training::{
         agenda::Period,
         duplicate::{DuplicateCycleInput, DuplicateInput},
+        form::TrainingPart,
         overlap::{DEFAULT_MATCH_MINUTES, SlotKind},
         venue::{
             Occupation, Venue, VenueClash, VenueForm, VenueFormError, VenueInput, geo_uri, web_url,
@@ -179,8 +180,10 @@ pub struct VenueDay {
     pub occupations: Vec<OccupationRecord>,
 }
 
-fn venue_field(e: VenueFormError) -> TrainingField {
+pub(crate) fn venue_field(e: VenueFormError) -> TrainingField {
     match e {
+        VenueFormError::Changed(TrainingPart::Name) => TrainingField::VenueName,
+        VenueFormError::Changed(part) => part.into(),
         VenueFormError::EmptyName => TrainingField::VenueName,
         VenueFormError::InvalidCoordinates => TrainingField::Coordinates,
     }
@@ -243,7 +246,22 @@ impl Scout4All {
         Ok(VenueForm::of(&self.venue_provider().venue(&parse_id(&id)?)?).into())
     }
 
-    /// Creates the gym (no `id`) or updates the one with `id`. The name is
+    /// Saves what was changed in `draft` since it was `read`, on the gym as
+    /// it's now; the same field changed elsewhere meanwhile is an error of
+    /// that field, and nothing is saved.
+    pub fn edit_venue(
+        &self,
+        id: String,
+        read: VenueDraft,
+        draft: VenueDraft,
+    ) -> Result<VenueRecord, MobileError> {
+        let venues = self.venue_provider();
+        let venue = venues.edit(&parse_id(&id)?, &read.into(), &draft.into())?;
+        Ok(venue_record(&venue))
+    }
+
+    /// Creates the gym (no `id`), or lays the draft down on the one with
+    /// `id`: the apps save one being edited with `edit_venue`. The name is
     /// needed; the coordinates come together, written or from the link.
     pub fn save_venue(
         &self,

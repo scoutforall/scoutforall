@@ -9,8 +9,9 @@ use crate::clock::UtcNow;
 use crate::{
     analytics::finished::{FinishedMatches, GlobalFinishedMatches},
     domain::Side,
+    errors::{AppError, MatchError},
     localization::Labels,
-    providers::set_writer::SetWriter,
+    providers::set_writer::{SetRead, SetWriter},
     rally::{self, Touches},
     shapes::{
         attack::{AttackDetails, AttackZoneEnum},
@@ -146,12 +147,23 @@ pub enum ScoutingError {
     InvalidSelection,
     CouldNotAddEvent,
     CouldNotUndo,
+    /// the set isn't as this session has it: touched, undone or corrected
+    /// elsewhere
+    SetChanged,
     CouldNotComputeSnapshot,
     /// the reception told while the ball isn't theirs to serve
     ReceptionNotNow,
 }
 
 impl ScoutingError {
+    /// `SetChanged` when that's why a touch wasn't saved, else `other`.
+    fn unless_changed(e: &AppError, other: Self) -> Self {
+        match e {
+            AppError::Match(MatchError::SetChanged(_)) => Self::SetChanged,
+            _ => other,
+        }
+    }
+
     pub fn message(&self, labels: &Labels) -> String {
         use ScoutingError::*;
         match self {
@@ -167,6 +179,7 @@ impl ScoutingError {
             InvalidSelection => labels.invalid_selection.to_string(),
             CouldNotAddEvent => labels.could_not_add_event.to_string(),
             CouldNotUndo => labels.could_not_undo.to_string(),
+            SetChanged => labels.set_changed.to_string(),
             CouldNotComputeSnapshot => labels.could_not_compute_snapshot.to_string(),
             ReceptionNotNow => labels.reception_not_now.to_string(),
         }
@@ -194,6 +207,18 @@ struct Theirs {
     earlier: Vec<SetEntry>,
     /// the inverted P1 of B, written on every touch of B saved
     inverted_p1: bool,
+}
+
+impl Theirs {
+    /// The set as this session has it, so as it has to be saved for a
+    /// touch to be added or undone.
+    fn read(&self) -> SetRead<'_> {
+        SetRead::Both {
+            a: &self.start_a,
+            b: &self.start_b,
+            touches: &self.touches,
+        }
+    }
 }
 
 pub struct ScoutingSession {
@@ -1815,12 +1840,21 @@ impl ScoutingSession {
     async fn undo_last_own_event(&mut self) -> Result<Option<EventEntry>, ScoutingError> {
         let removed = match self
             .set_writer
-            .remove_last_event(&self.current_match, self.set.set_number)
+            .remove_last_event(
+                &self.current_match,
+                self.set.set_number,
+                SetRead::A(&self.set),
+            )
             .await
         {
             Ok(Some(removed)) => removed,
             Ok(None) => return Ok(None),
-            Err(_) => return Err(ScoutingError::CouldNotUndo),
+            Err(e) => {
+                return Err(ScoutingError::unless_changed(
+                    &e,
+                    ScoutingError::CouldNotUndo,
+                ));
+            }
         };
         self.set.events.pop();
         self.snapshot = self
@@ -1834,16 +1868,13 @@ impl ScoutingSession {
     /// whichever side: the sides replay the touches left, and the scout
     /// goes back to the side that played it.
     async fn undo_last_touch(&mut self) -> Result<Option<EventEntry>, ScoutingError> {
-        let touches = self
-            .theirs
-            .as_ref()
-            .map(|theirs| theirs.touches.clone())
-            .ok_or(ScoutingError::CouldNotUndo)?;
+        let theirs = self.theirs.as_ref().ok_or(ScoutingError::CouldNotUndo)?;
+        let touches = theirs.touches.clone();
         let removed = self
             .set_writer
-            .remove_last_touch(&self.current_match, self.set.set_number)
+            .remove_last_touch(&self.current_match, self.set.set_number, theirs.read())
             .await
-            .map_err(|_| ScoutingError::CouldNotUndo)?;
+            .map_err(|e| ScoutingError::unless_changed(&e, ScoutingError::CouldNotUndo))?;
         match removed {
             Some((side, removed)) => {
                 let left = touches.split_last().map_or(&[][..], |(_, left)| left);
@@ -1905,9 +1936,17 @@ impl ScoutingSession {
         match fits {
             true => {
                 self.set_writer
-                    .append_touch(&self.current_match, self.set.set_number, self.side, event)
+                    .append_touch(
+                        &self.current_match,
+                        self.set.set_number,
+                        theirs.read(),
+                        self.side,
+                        event,
+                    )
                     .await
-                    .map_err(|_| ScoutingError::CouldNotAddEvent)?;
+                    .map_err(|e| {
+                        ScoutingError::unless_changed(&e, ScoutingError::CouldNotAddEvent)
+                    })?;
                 self.replay_touches(touches)
             }
             false => Err(ScoutingError::CouldNotAddEvent),
@@ -1935,9 +1974,16 @@ impl ScoutingSession {
                     .add_event(&event)
                     .map_err(|_| ScoutingError::CouldNotAddEvent)?;
                 self.set_writer
-                    .append_event(&self.current_match, self.set.set_number, &event)
+                    .append_event(
+                        &self.current_match,
+                        self.set.set_number,
+                        SetRead::A(&self.set),
+                        &event,
+                    )
                     .await
-                    .map_err(|_| ScoutingError::CouldNotAddEvent)?;
+                    .map_err(|e| {
+                        ScoutingError::unless_changed(&e, ScoutingError::CouldNotAddEvent)
+                    })?;
                 self.snapshot = snapshot;
                 self.set.events.push(event);
             }

@@ -2,12 +2,10 @@
 //! and the plan of the import once the user has chosen one, or a new team.
 //! Nothing is merged without the user: the similar teams say why they are.
 
-use crate::ids::NewId;
 use crate::{
     analytics::finished::FinishedMatches,
     constants::{DEFAULT_MAX_SUBSTITUTIONS, LEGACY_MAX_SUBSTITUTIONS},
     domain::{CompetitionFormat, Stage, first_year},
-    domain::{ScoutingMode, Side as DomainSide},
     dvw::{
         both::{BothSet, translate_both},
         model::{DvwFile, DvwRole, Hall, MatchDate, Player, SetResult, Side, Skill},
@@ -16,15 +14,13 @@ use crate::{
             translate_set,
         },
     },
-    errors::{AppError, MatchError},
-    localization::Labels,
+    errors::AppError,
+    ids,
+    localization::{Labels, Language},
     match_form::{CompetitionInput, MatchInput, Opponent, RosterNumber},
-    player_form::removed,
     providers::{
         match_reader::{MatchReader, PlayedOn},
-        match_writer::MatchWriter,
-        set_writer::SetWriter,
-        team_writer::{TeamInput, TeamWriter},
+        sqlite::{Database, dvw_import},
     },
     rally::{Incoherence, answer_evals, project},
     shapes::{
@@ -364,7 +360,7 @@ pub fn team_plan(
     file: &DvwFile,
     side: Side,
     choice: TeamChoice,
-    new_id: &NewId,
+    taken: &HashSet<Uuid>,
 ) -> Result<TeamPlan, TeamIssue> {
     unique_numbers(file)?;
     let (team, new_team) = match choice {
@@ -373,23 +369,25 @@ pub fn team_plan(
             classification,
             gender,
             country,
-        } => (
-            TeamEntry {
+        } => {
+            let year = season_year(file).ok_or(TeamIssue::NoYear)?;
+            let classification = classification
+                .ok_or(TeamIssue::Incomplete(TeamFormError::MissingClassification))?;
+            let gender = gender.ok_or(TeamIssue::Incomplete(TeamFormError::MissingGender))?;
+            let country = country.ok_or(TeamIssue::Incomplete(TeamFormError::MissingCountry))?;
+            let team = TeamEntry {
                 name: team_name(file, side),
-                year: season_year(file).ok_or(TeamIssue::NoYear)?,
+                year,
                 players: vec![],
-                id: new_id(),
-                classification: Some(
-                    classification
-                        .ok_or(TeamIssue::Incomplete(TeamFormError::MissingClassification))?,
-                ),
-                gender: Some(gender.ok_or(TeamIssue::Incomplete(TeamFormError::MissingGender))?),
-                country: Some(country.ok_or(TeamIssue::Incomplete(TeamFormError::MissingCountry))?),
-            },
-            true,
-        ),
+                id: Uuid::nil(),
+                classification: Some(classification),
+                gender: Some(gender),
+                country: Some(country),
+            };
+            (with_computed_id(team, taken), true)
+        }
     };
-    with_players(file, side, team, new_team, new_id)
+    with_players(file, side, team, new_team, taken)
 }
 
 /// Team B of the match of the side, as the user chose it (D3).
@@ -435,26 +433,29 @@ pub fn opponent_plan(
     side: Side,
     a: &TeamEntry,
     choice: OpponentChoice,
-    new_id: &NewId,
+    taken: &HashSet<Uuid>,
 ) -> Result<OpponentPlan, TeamIssue> {
     unique_numbers(file)?;
     let other = side.other();
     match choice {
         OpponentChoice::Name => Ok(OpponentPlan::Name(team_name(file, other))),
         OpponentChoice::Existing(b) if b.id == a.id => Err(TeamIssue::OpponentIsTeamA),
-        OpponentChoice::Existing(b) => with_players(file, other, b.clone(), false, new_id)
+        OpponentChoice::Existing(b) => with_players(file, other, b.clone(), false, taken)
             .map(|b| OpponentPlan::Team(Box::new(b))),
         OpponentChoice::New { country } => {
             let b = TeamEntry {
                 name: team_name(file, other),
                 year: a.year,
                 players: vec![],
-                id: new_id(),
+                id: Uuid::nil(),
                 classification: a.classification,
                 gender: a.gender,
                 country: country.or(a.country),
             };
-            with_players(file, other, b, true, new_id).map(|t| OpponentPlan::Team(Box::new(t)))
+            // A new too, with the same name in the file: another team
+            let taken: HashSet<Uuid> = taken.iter().copied().chain([a.id]).collect();
+            let b = with_computed_id(b, &taken);
+            with_players(file, other, b, true, &taken).map(|t| OpponentPlan::Team(Box::new(t)))
         }
     }
 }
@@ -476,12 +477,33 @@ fn unique_numbers(file: &DvwFile) -> Result<(), TeamIssue> {
         })
 }
 
+/// The new team with the id its data give (`ids::dvw_team`): the same file
+/// imported on two devices makes one team.
+fn with_computed_id(team: TeamEntry, taken: &HashSet<Uuid>) -> TeamEntry {
+    let name = normalized(&team.name);
+    let level = team.classification.map(|c| c.to_string());
+    let gender = team.gender.map(|g| g.to_string());
+    let id = ids::first_free(
+        |id| taken.contains(&id),
+        |n| {
+            ids::dvw_team(
+                &name,
+                team.year,
+                level.as_deref().unwrap_or_default(),
+                gender.as_deref().unwrap_or_default(),
+                n,
+            )
+        },
+    );
+    TeamEntry { id, ..team }
+}
+
 fn with_players(
     file: &DvwFile,
     side: Side,
     mut team: TeamEntry,
     new_team: bool,
-    new_id: &NewId,
+    taken: &HashSet<Uuid>,
 ) -> Result<TeamPlan, TeamIssue> {
     let mut file_players: Vec<&Player> = file.players(side).iter().collect();
     file_players.sort_by_key(|p| p.number);
@@ -490,8 +512,11 @@ fn with_players(
     let mut match_numbers = vec![];
     let mut shared_numbers = vec![];
     for p in file_players {
-        let taken: Vec<Uuid> = numbers.values().copied().collect();
-        let free = |t: &&PlayerEntry| !taken.contains(&t.id);
+        let paired: Vec<Uuid> = numbers.values().copied().collect();
+        let free = |t: &&PlayerEntry| !paired.contains(&t.id);
+        let name = normalized(&full_name(p));
+        let team_id = team.id;
+        let made = |n: u32| ids::dvw_player(team_id, p.number, &name, n);
         let id = match (
             active_with_number(&team, p).filter(free),
             team.players
@@ -503,10 +528,14 @@ fn with_players(
                 .iter()
                 .filter(free)
                 .find(|t| t.deleted && same_name(t, p)),
+            // made by an import of this same player, renamed since
+            team.players.iter().filter(free).find(|t| t.id == made(0)),
         ) {
             (Some(t), ..) => t.id,
             // with another number in the file: the one of the match
-            (None, Some(t), ..) | (None, None, None, Some(t)) => {
+            (None, Some(t), ..)
+            | (None, None, None, Some(t), _)
+            | (None, None, None, None, Some(t)) => {
                 match_numbers.push(RosterNumber {
                     player: t.id,
                     number: p.number,
@@ -516,7 +545,7 @@ fn with_players(
             }
             // removed since: the same player, still there for the match
             (None, None, Some(t), ..) => t.id,
-            (None, None, None, None) => {
+            (None, None, None, None, None) => {
                 // the number of another player of the team: theirs in other
                 // matches
                 shared_numbers.extend(
@@ -529,7 +558,7 @@ fn with_players(
                     name: full_name(p),
                     role: role(p),
                     number: p.number,
-                    ..PlayerEntry::new(new_id())
+                    ..PlayerEntry::new(ids::first_free(|id| taken.contains(&id), made))
                 };
                 new_players.push(player.id);
                 let id = player.id;
@@ -689,6 +718,9 @@ pub struct MatchPlan {
     /// Where it was played, as `[3MORE]` tells: the gym is found by its name
     /// or made when the match is saved.
     pub venue: Option<Hall>,
+    /// The names of team A and of team B in the file, whatever teams they
+    /// were matched with here.
+    pub file_names: (String, String),
 }
 
 impl MatchPlan {
@@ -921,6 +953,10 @@ pub fn match_plan(
             input,
             roster_b,
             venue: file.venue.clone(),
+            file_names: (
+                file.team(side).name.clone(),
+                file.team(side.other()).name.clone(),
+            ),
         }),
         _ => Err(MatchIssue::Unfinished),
     }
@@ -1015,25 +1051,55 @@ fn numbers_of(plan: &TeamPlan) -> Vec<RosterNumber> {
 
 /// The match saved already that the import tells again, if any: started
 /// the same day, with the same score in each set, team A or team B (when a
-/// team) playing in it on either side; refused, not overwritten (TODO/001:
-/// to import it again the user deletes it). A team doesn't play the same
-/// match twice in a day: against another team B too it's the same match.
+/// team) playing in it on either side, against the same opponent (the same
+/// team, or its name here or in the file); refused, not overwritten
+/// (TODO/001: to import it again the user deletes it). Against another one
+/// it's another match: a tournament has more in a day, that may end alike.
 pub async fn imported_already(
     plan: &MatchPlan,
     opponent: &OpponentPlan,
     match_reader: &(impl MatchReader + Sync + ?Sized),
 ) -> Result<Option<PlayedOn>, AppError> {
+    let saved = match_reader
+        .played_on(&teams_of(plan, opponent), plan.entry.date.date_naive())
+        .await?;
+    told_again(plan, opponent, saved)
+}
+
+/// The teams of ours of the match.
+pub(crate) fn teams_of(plan: &MatchPlan, opponent: &OpponentPlan) -> Vec<Uuid> {
+    [Some(plan.entry.team.id), opponent.team().map(|b| b.team.id)]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The one among those `saved` for that day the import tells again
+/// (`imported_already`).
+pub(crate) fn told_again(
+    plan: &MatchPlan,
+    opponent: &OpponentPlan,
+    saved: Vec<PlayedOn>,
+) -> Result<Option<PlayedOn>, AppError> {
     let a = plan.entry.team.id;
     let b = opponent.team().map(|b| b.team.id);
-    let teams: Vec<Uuid> = [Some(a), b].into_iter().flatten().collect();
     let ours = plan.entry.set_scores()?;
     let mirrored: Vec<(u8, u8)> = ours.iter().map(|(us, them)| (*them, *us)).collect();
-    let saved = match_reader
-        .played_on(&teams, plan.entry.date.date_naive())
-        .await?;
+    let (file_a, file_b) = &plan.file_names;
+    // one of the two teams is ours by its id, the other at least by name
+    let named = |saved: &str, names: [&str; 2]| {
+        let saved = normalized(saved);
+        names.iter().any(|name| normalized(name) == saved)
+    };
+    let is_a = |name: &str| named(name, [&plan.entry.team.name, file_a]);
+    let is_b = |name: &str| named(name, [opponent.name(), file_b]);
     Ok(saved.into_iter().find(|m| {
-        let same_way = m.team_a == a || (b.is_some() && m.team_b == b);
-        let other_way = m.team_b == Some(a) || Some(m.team_a) == b;
+        let (name_a, name_b) = (&m.names.0, &m.names.1);
+        let (a_is_a, b_is_b) = (m.team_a == a, b.is_some() && m.team_b == b);
+        let (a_is_b, b_is_a) = (Some(m.team_a) == b, m.team_b == Some(a));
+        let same_way = (a_is_a && (b_is_b || is_b(name_b))) || (b_is_b && (a_is_a || is_a(name_a)));
+        let other_way =
+            (b_is_a && (a_is_b || is_b(name_a))) || (a_is_b && (b_is_a || is_a(name_b)));
         (same_way && m.scores == ours) || (other_way && m.scores == mirrored)
     }))
 }
@@ -1046,119 +1112,21 @@ pub fn imported_already_message(saved: &PlayedOn, labels: &Labels) -> String {
         .replace("{b}", &saved.names.1)
 }
 
-/// The new team, or the new players of one there: it may have changed since
-/// the plan.
-async fn save_team(
-    plan: &TeamPlan,
-    team_writer: &(impl TeamWriter + Sync + ?Sized),
-) -> Result<TeamEntry, AppError> {
-    let team = &plan.team;
-    match plan.new_team {
-        true => {
-            team_writer
-                .save(TeamInput::New {
-                    id: Some(team.id),
-                    name: team.name.clone(),
-                    year: team.year,
-                    classification: team.classification,
-                    gender: team.gender,
-                    country: team.country,
-                    players: team.players.clone(),
-                })
-                .await
-        }
-        false => {
-            let new: Vec<PlayerEntry> = team
-                .players
-                .iter()
-                .filter(|p| plan.new_players.contains(&p.id))
-                .cloned()
-                .collect();
-            team_writer.add_players(&team.id, &new).await
-        }
-    }
-}
-
-/// Saves the import: team A with its new players, team B with its own when
-/// a team, then the match and its sets, the roster of B, and the match
-/// queued for the statistics as any finished match. A match imported
-/// already (`imported_already`): nothing saved.
-#[allow(clippy::too_many_arguments)]
+/// Saves the import, whole or not at all (`providers::sqlite::dvw_import`),
+/// then the match is queued for the statistics as any finished match. A
+/// match imported already (`imported_already`): nothing saved.
 pub async fn save_import(
     team: &TeamPlan,
     opponent: &OpponentPlan,
     plan: &MatchPlan,
-    team_writer: &(impl TeamWriter + Sync + ?Sized),
-    match_reader: &(impl MatchReader + Sync + ?Sized),
-    match_writer: &(impl MatchWriter + Sync + ?Sized),
-    set_writer: &(impl SetWriter + Sync + ?Sized),
+    db: &Database,
+    language: &Language,
     finished: &(impl FinishedMatches + ?Sized),
     now: DateTime<Utc>,
 ) -> Result<MatchEntry, AppError> {
-    if let Some(saved) = imported_already(plan, opponent, match_reader).await? {
-        return Err(AppError::Match(MatchError::MatchAlreadyExists(saved.id)));
-    }
-    let saved_team = save_team(team, team_writer).await?;
-    if let Some(b) = opponent.team() {
-        save_team(b, team_writer).await?;
-    }
-    let scouting = match plan.sides {
-        ImportedSides::Both(_) => ScoutingMode::Both,
-        ImportedSides::A(_) => ScoutingMode::A,
-    };
-    let entry = &plan.entry;
-    // who was removed from the team since the plan played all the same
-    let gone = team
-        .team
-        .players
-        .iter()
-        .filter(|p| saved_team.find_player(p.id).is_none())
-        .map(removed);
-    let players_then = TeamEntry {
-        players: saved_team.players.iter().cloned().chain(gone).collect(),
-        ..saved_team.clone()
-    };
-    let created = match_writer
-        .create(&players_then, plan.input.clone())
-        .await?;
-    let m = match_writer
-        .save_source(&created, entry.source, entry.video_clock)
-        .await?;
-    match_writer.save_scouting(&m, scouting).await?;
-    if let Some((name, address)) = plan.venue_names() {
-        match_writer.save_venue_named(&m, &name, &address).await?;
-    }
-    for set_number in 1..=5u8 {
-        let set = plan.entry.sets.iter().find(|s| s.set_number == set_number);
-        let both = match &plan.sides {
-            ImportedSides::Both(sets) => sets.iter().find(|s| s.a.set_number == set_number),
-            ImportedSides::A(_) => None,
-        };
-        match (set, both) {
-            (_, Some(both)) => {
-                set_writer
-                    .update_sides(&m, &both.a, Some(&both.b), &both.touches)
-                    .await?
-            }
-            (Some(set), None) => {
-                let touches: Vec<_> = set
-                    .events
-                    .iter()
-                    .map(|e| (DomainSide::A, e.clone()))
-                    .collect();
-                set_writer.update_sides(&m, set, None, &touches).await?
-            }
-            (None, None) => {}
-        }
-    }
-    if opponent.team().is_some() {
-        match_writer.save_roster_of_b(&m, &plan.roster_b).await?;
-    }
-    finished.finished(saved_team.id, m.id.clone(), now).await;
-    // as it was saved, not as it was planned; the team too, that now has who
-    // the match tells of (nobody is added)
-    let team_now = team_writer.add_players(&saved_team.id, &[]).await?;
-    match_reader.read_single(&team_now, &m.id).await
+    let saved = dvw_import::save(db, language, team, opponent, plan)?;
+    finished.finished(team.team.id, saved.id.clone(), now).await;
+    Ok(saved)
 }
 
 impl TeamIssue {

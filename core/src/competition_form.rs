@@ -6,6 +6,7 @@
 use crate::{
     domain::{Competition, CompetitionFormat},
     localization::Labels,
+    merge,
     shapes::{country::CountryCode, enums::GenderEnum},
 };
 
@@ -21,12 +22,26 @@ pub struct CompetitionForm {
     pub friendly: bool,
 }
 
+/// What of the form changed elsewhere since it was read, to something else
+/// than here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompetitionPart {
+    Name,
+    Format,
+    Season,
+    Gender,
+    Country,
+    Friendly,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompetitionFormError {
     EmptyName,
     /// another competition has the name and the season: the form of a
     /// match couldn't tell them apart
     AlreadyThere,
+    /// it changed elsewhere since it was read
+    Changed(CompetitionPart),
 }
 
 impl CompetitionFormError {
@@ -34,6 +49,7 @@ impl CompetitionFormError {
         match self {
             CompetitionFormError::EmptyName => labels.name_cannot_be_empty,
             CompetitionFormError::AlreadyThere => labels.competition_already_there,
+            CompetitionFormError::Changed(_) => labels.field_changed,
         }
         .to_string()
     }
@@ -55,6 +71,30 @@ impl CompetitionForm {
             country: c.country,
             friendly: c.friendly,
         }
+    }
+
+    /// What was changed in `mine` since it was `read`, on the competition as
+    /// it's `now`; the first part changed in both, if any.
+    pub fn merged(read: &Self, mine: &Self, now: &Self) -> Result<Self, CompetitionFormError> {
+        use CompetitionPart::*;
+        fn part<'a, K: PartialEq>(
+            (read, mine, now): (&CompetitionForm, &'a CompetitionForm, &'a CompetitionForm),
+            part: CompetitionPart,
+            key: impl Fn(&CompetitionForm) -> K,
+        ) -> Result<&'a CompetitionForm, CompetitionFormError> {
+            merge::from(read, mine, now, key).ok_or(CompetitionFormError::Changed(part))
+        }
+        let all = (read, mine, now);
+        Ok(Self {
+            name: part(all, Name, |f| f.name.trim().to_string())?.name.clone(),
+            format: part(all, Format, |f| f.format)?.format,
+            season: part(all, Season, |f| f.season.trim().to_string())?
+                .season
+                .clone(),
+            gender: part(all, Gender, |f| f.gender)?.gender,
+            country: part(all, Country, |f| f.country)?.country,
+            friendly: part(all, Friendly, |f| f.friendly)?.friendly,
+        })
     }
 
     /// `existing` as the form has it, name and season trimmed (an empty

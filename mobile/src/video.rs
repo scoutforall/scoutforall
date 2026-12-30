@@ -9,13 +9,16 @@ use crate::{
     AnalysisPeriod, ClipPick, MatchSide, MobileError, Origins, Scout4All, SetEvent, VideoEvent,
     clips_of, count_of, parse_id,
     strip::{ClipSpan, clip_spans},
+    video_removal::RemovableVideo,
 };
 use chrono::{DateTime, FixedOffset};
 use scout4all_core::{
+    domain::adapters::EventRefs,
+    errors::AppError,
     shapes::{enums::PhaseEnum, r#match::MatchEntry},
     video::{
-        self, Anchor, AnchorSource, EventRef, StoredProfile, VideoFile, VideoProfile, VideoUse,
-        file_name,
+        self, Anchor, AnchorSource, EventRef, ReadVideo, StoredProfile, VideoFile, VideoProfile,
+        VideoUse, file_name,
     },
     video_copy::{self, Content, CopyError},
     video_start::{self, ByteSource, FileSource, Start, Window},
@@ -141,6 +144,7 @@ pub struct VideoUser {
     pub opponent: String,
     /// `YYYY-MM-DD`
     pub day: String,
+    pub match_id: String,
 }
 
 /// A file of a video used by other matches too.
@@ -308,13 +312,25 @@ impl VideoReview {
     }
 }
 
+/// The profile to show, an empty one without any; none of a newer version.
+pub fn shown_profile(stored: StoredProfile) -> Option<VideoProfile> {
+    match stored {
+        StoredProfile::Missing => Some(VideoProfile::default()),
+        StoredProfile::Profile(p) => Some(p),
+        StoredProfile::Newer(_) => None,
+    }
+}
+
 struct Review {
     the_match: MatchEntry,
     /// team A: the profile is its, whichever side is shown
     team_id: String,
+    side: MatchSide,
     /// B's, seen by the events of B, each told by the event of A of its
     /// touch when A's has one
     of_b: Option<Origins>,
+    /// what the indexes of the events tell, read with the match
+    events: EventRefs,
     /// none: written by a newer version, left as it is
     profile: Option<VideoProfile>,
     durations: Vec<u64>,
@@ -329,6 +345,7 @@ pub(crate) fn video_user(u: &VideoUse) -> VideoUser {
         team: u.team.clone(),
         opponent: u.opponent.clone(),
         day: u.start.format("%Y-%m-%d").to_string(),
+        match_id: u.match_id.to_string(),
     }
 }
 
@@ -365,21 +382,15 @@ impl Scout4All {
         side: MatchSide,
         pick: Option<ClipPick>,
     ) -> Result<Arc<VideoReview>, MobileError> {
-        let (the_match, stored) = self.video_of(&team_id, &match_id, side)?;
-        let of_b = (side == MatchSide::B)
-            .then(|| self.origins_of_b(&team_id, &match_id))
-            .transpose()?;
-        let profile = match stored {
-            StoredProfile::Missing => Some(VideoProfile::default()),
-            StoredProfile::Profile(p) => Some(p),
-            StoredProfile::Newer(_) => None,
-        };
-        let picked = pick.map(|p| clips_of(&the_match, &p)).transpose()?;
+        let seen = self.seen_video(&team_id, &match_id, side)?;
+        let picked = pick.map(|p| clips_of(&seen.the_match, &p)).transpose()?;
         let mut review = Review {
-            the_match,
+            the_match: seen.the_match,
             team_id,
-            of_b,
-            profile,
+            side,
+            of_b: seen.origins,
+            events: seen.events,
+            profile: shown_profile(seen.stored),
             durations: vec![],
             all: vec![],
             picked,
@@ -950,38 +961,49 @@ impl VideoReview {
         };
         let mut files = profile.files.clone();
         files.swap(i, j);
-        let moved = profile.files.get(i).and_then(|f| f.id);
-        let profile = VideoProfile { files, ..profile };
-        // the file the user moved, not the one it passed
-        match moved {
-            Some(id) => {
-                self.core
-                    .move_video_file(&st.team_id, &st.the_match, &id, earlier)?;
-                st.profile = Some(profile);
-            }
-            None => self.save(&mut st, profile)?,
-        }
-        if i < st.durations.len() && j < st.durations.len() {
+        let id = |i: usize| profile.files.get(i).and_then(|f| f.id);
+        let ids = id(i).zip(id(j));
+        let durations = st.durations.clone();
+        if i < durations.len() && j < durations.len() {
             st.durations.swap(i, j);
         }
-        self.reload(&mut st)
+        let moved = VideoProfile { files, ..profile };
+        match ids {
+            // the file the user moved, not the one it passed
+            Some((id, past)) => {
+                let saved =
+                    self.core
+                        .move_video_file(&st.team_id, &st.the_match, &id, &past, earlier);
+                self.saved(&mut st, &moved, saved)
+            }
+            None => self.save(&mut st, moved),
+        }
     }
 
     pub fn remove_file(&self, index: u32) -> Result<(), MobileError> {
+        self.remove_at(&mut self.state(), index as usize)
+    }
+
+    /// The file asked about (`removable_file`) taken off the match, as
+    /// confirmed: that very one, wherever it is in the order now; an error
+    /// when it's not at the path that was said, or it was taken off and the
+    /// path added again. Then `still_removable` tells whether it can
+    /// be deleted.
+    pub fn remove_asked(&self, file: RemovableVideo) -> Result<(), MobileError> {
         let mut st = self.state();
-        let Some(profile) = st.profile.clone() else {
-            return Ok(());
-        };
-        let i = index as usize;
-        if i >= profile.files.len() {
-            return Ok(());
+        let at = st
+            .current_profile()
+            .files
+            .iter()
+            .position(|f| f.path == file.path && f.id.map(|id| id.to_string()) == file.file_id);
+        match at {
+            Some(i) => self.remove_at(&mut st, i),
+            None => {
+                let shown = st.current_profile();
+                self.show_now(&mut st, &shown)?;
+                Err(self.core.video_error(AppError::Changed(file.path)))
+            }
         }
-        let mut files = profile.files.clone();
-        files.remove(i);
-        if i < st.durations.len() {
-            st.durations.remove(i);
-        }
-        self.save(&mut st, VideoProfile { files, ..profile })
     }
 
     /// The event shown at `index` happens at `ms` in the video: all of
@@ -1192,8 +1214,28 @@ impl VideoReview {
         (&self.core, self.state().the_match.id.clone())
     }
 
+    /// The files shown.
+    pub(crate) fn saved_files(&self) -> Vec<VideoFile> {
+        self.state().current_profile().files
+    }
+
     fn state(&self) -> MutexGuard<'_, Review> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn remove_at(&self, st: &mut Review, i: usize) -> Result<(), MobileError> {
+        let Some(profile) = st.profile.clone() else {
+            return Ok(());
+        };
+        if i >= profile.files.len() {
+            return Ok(());
+        }
+        let mut files = profile.files.clone();
+        files.remove(i);
+        if i < st.durations.len() {
+            st.durations.remove(i);
+        }
+        self.save(st, VideoProfile { files, ..profile })
     }
 
     /// The events placed again, as the profile and the durations say.
@@ -1224,10 +1266,62 @@ impl VideoReview {
     }
 
     fn save(&self, st: &mut Review, profile: VideoProfile) -> Result<(), MobileError> {
-        self.core
-            .save_video_of(&st.team_id, &st.the_match, &profile)?;
-        st.profile = Some(profile);
+        let read = ReadVideo {
+            profile: st.current_profile(),
+            events: st.events.clone(),
+        };
+        let saved = self
+            .core
+            .save_video_of(&st.team_id, &st.the_match, &read, &profile);
+        self.saved(st, &profile, saved)
+    }
+
+    /// The match and its video shown as they are now: once saved, from
+    /// `profile`, as a touch may have been corrected elsewhere meanwhile;
+    /// not saved, to choose again.
+    fn saved(
+        &self,
+        st: &mut Review,
+        profile: &VideoProfile,
+        saved: Result<(), MobileError>,
+    ) -> Result<(), MobileError> {
+        match saved {
+            Ok(()) => self.show_now(st, profile),
+            Err(e) => {
+                self.show_now(st, profile)?;
+                // the ones of `profile` don't count any more
+                st.durations.clear();
+                self.reload(st)?;
+                Err(e)
+            }
+        }
+    }
+
+    /// The match and its video read again in place of `shown`, the actions
+    /// picked still the same touches.
+    fn show_now(&self, st: &mut Review, shown: &VideoProfile) -> Result<(), MobileError> {
+        let now = self
+            .core
+            .seen_video(&st.team_id, &st.the_match.id, st.side)?;
+        st.picked = st
+            .picked
+            .take()
+            .map(|picked| st.events.picked(st.side.into(), &picked, &now.events));
+        st.the_match = now.the_match;
+        st.of_b = now.origins;
+        st.events = now.events;
+        self.show(st, shown, shown_profile(now.stored));
         self.reload(st)
+    }
+
+    /// The profile `now` in place of the one shown: with other files, or in
+    /// another order, the player reads them again.
+    fn show(&self, st: &mut Review, shown: &VideoProfile, now: Option<VideoProfile>) {
+        let of = |p: &VideoProfile| p.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        if now.as_ref().map(of) != Some(of(shown)) {
+            st.durations.clear();
+        }
+        st.profile = now;
     }
 
     fn save_anchor(&self, st: &mut Review, anchor: Option<Anchor>) -> Result<(), MobileError> {
@@ -2101,6 +2195,220 @@ pub(crate) mod tests {
         assert!(!users[0].team.is_empty() && !users[0].opponent.is_empty());
     }
 
+    /// Two windows on the video of the same match: each saves only what it
+    /// changed, nothing of the other is lost nor comes back.
+    #[test]
+    fn the_changes_of_another_window_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, team, m) = imported(&dir);
+        let open = || {
+            app.clone()
+                .video_review(team.clone(), m.clone(), MatchSide::A, None)
+                .unwrap()
+        };
+        let saved = || match app.video(&team, &m).unwrap().1 {
+            StoredProfile::Profile(p) => p,
+            other => panic!("{other:?}"),
+        };
+        let paths = || -> Vec<String> { saved().files.into_iter().map(|f| f.path).collect() };
+        open().add_files(vec![file("a.mp4")], 0, None).unwrap();
+        let a = paths();
+
+        // a file added meanwhile stays, with the anchor
+        let old = open();
+        open().add_files(vec![file("b.mp4")], 0, None).unwrap();
+        let both = paths();
+        assert_eq!(both.len(), 2);
+        old.anchor_here(0, 5_000).unwrap();
+        assert_eq!(paths(), both);
+        assert_eq!(saved().anchor.map(|a| a.offset_ms), Some(5_000));
+        // and is shown
+        assert_eq!(old.files().len(), 2);
+
+        // one removed meanwhile doesn't come back
+        let old = open();
+        open().remove_file(1).unwrap();
+        old.correct_here(1, 9_000).unwrap();
+        assert_eq!(paths(), a);
+        assert_eq!(saved().corrections.len(), 1);
+
+        // where a file is, and another correction
+        let old = open();
+        let other = open();
+        other
+            .use_copy(a[0].clone(), "copy.mp4".into(), None, None)
+            .unwrap();
+        other.correct_here(2, 20_000).unwrap();
+        old.correct_here(3, 30_000).unwrap();
+        assert_eq!(paths(), ["copy.mp4"]);
+        assert_eq!(saved().corrections.len(), 3);
+
+        // the same correction, to two times: the second is refused and
+        // sees the first, then it can
+        let old = open();
+        open().correct_here(2, 21_000).unwrap();
+        let first = saved();
+        assert_eq!(
+            old.correct_here(2, 22_000).unwrap_err().to_string(),
+            "The video has changed in the meantime: you now see the updated version, try again."
+        );
+        assert_eq!(saved(), first);
+        old.correct_here(2, 22_000).unwrap();
+        assert_ne!(saved(), first);
+    }
+
+    /// Two windows on the files of a match: what's shown is what's saved,
+    /// also when one is refused, and a file relinked isn't taken off by who
+    /// saw it elsewhere.
+    #[test]
+    fn the_files_shown_are_the_ones_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, team, m) = imported(&dir);
+        let open = || {
+            app.clone()
+                .video_review(team.clone(), m.clone(), MatchSide::A, None)
+                .unwrap()
+        };
+        let names = |review: &VideoReview| -> Vec<String> {
+            review.files().into_iter().map(|f| f.name).collect()
+        };
+        let changed = |done: Result<(), MobileError>| {
+            assert_eq!(
+                done.unwrap_err().to_string(),
+                "The video has changed in the meantime: you now see the updated version, try again."
+            );
+        };
+        for name in ["a.mp4", "b.mp4", "c.mp4"] {
+            open().add_files(vec![file(name)], 0, None).unwrap();
+        }
+        // a file added after them all: moved past the one seen next to it
+        let old = open();
+        old.set_durations(vec![1_000, 2_000, 3_000]).unwrap();
+        open().add_files(vec![file("d.mp4")], 0, None).unwrap();
+        old.move_file(1, true).unwrap();
+        assert_eq!(names(&old), ["b.mp4", "a.mp4", "c.mp4", "d.mp4"]);
+        assert_eq!(names(&old), names(&open()));
+        assert_eq!(old.total_ms(), 0, "read again by the player");
+
+        // another one next to it since: refused, and shown
+        let old = open();
+        open().move_file(2, true).unwrap();
+        changed(old.move_file(1, true));
+        assert_eq!(names(&old), ["b.mp4", "c.mp4", "a.mp4", "d.mp4"]);
+
+        // moving one taken off
+        let old = open();
+        open().remove_file(1).unwrap();
+        changed(old.move_file(1, true));
+        assert_eq!(names(&old), ["b.mp4", "a.mp4", "d.mp4"]);
+
+        // taking off one that is elsewhere since
+        let old = open();
+        let path = old.files()[1].path.clone();
+        open()
+            .use_copy(path, "copy.mp4".into(), None, None)
+            .unwrap();
+        changed(old.remove_file(1));
+        assert_eq!(old.files()[1].path, "copy.mp4");
+        old.remove_file(1).unwrap();
+        assert_eq!(names(&old), ["b.mp4", "d.mp4"]);
+        assert_eq!(names(&old), names(&open()));
+    }
+
+    /// A touch of B alone undone and done again while its video is open,
+    /// with some actions picked: the old one can't be corrected, and the
+    /// video shows the new ones.
+    #[test]
+    fn a_touch_of_b_replaced_is_not_corrected() {
+        let dir = tempfile::tempdir().unwrap();
+        let app =
+            Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "en".into()).unwrap();
+        let choice = DvwChoice {
+            opponent: DvwOpponent::NewTeam { country: None },
+            side: DvwSide::Home,
+            day: "2015-01-25".into(),
+            max_substitutions: 6,
+            team_id: None,
+            classification: Some(TeamClassificationEnum::Regional),
+            gender: Some(GenderEnum::Women),
+            country: CountryCode::known("SI"),
+        };
+        let done = app.import_dvw(timed(), choice).unwrap();
+        let (team, m) = (done.team_id, done.match_id);
+        for side in [MatchSide::A, MatchSide::B] {
+            let screen = app
+                .clone()
+                .video_review(team.clone(), m.clone(), side, None)
+                .unwrap();
+            screen.add_files(vec![file("a.mp4")], 0, None).unwrap();
+            screen.set_durations(vec![9_000_000]).unwrap();
+            screen.anchor_here(0, 10_000).unwrap();
+            let last = u32::try_from(screen.events().len() - 1).unwrap();
+            replace_last_touch(&dir, &app);
+            assert!(screen.correct_here(last, 70_000).is_err());
+            let saved = app.video(&team, &m).unwrap().1;
+            let StoredProfile::Profile(saved) = saved else {
+                panic!("{saved:?}");
+            };
+            assert!(saved.corrections.is_empty());
+            // shown as they are now: this one can
+            screen.set_durations(vec![9_000_000]).unwrap();
+            screen.correct_here(last, 70_000).unwrap();
+            let shown = screen.events().pop().unwrap();
+            assert_eq!(shown.offset_ms, Some(70_000));
+            screen.uncorrect(last).unwrap();
+            screen.remove_file(0).unwrap();
+        }
+    }
+
+    /// A touch corrected elsewhere, still the same one, while its video is
+    /// open: shown as it is now after a change of the video.
+    #[test]
+    fn a_touch_corrected_elsewhere_is_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, team, m) = imported(&dir);
+        let screen = app
+            .clone()
+            .video_review(team.clone(), m.clone(), MatchSide::A, None)
+            .unwrap();
+        screen.add_files(vec![file("a.mp4")], 0, None).unwrap();
+        screen.set_durations(vec![9_000_000]).unwrap();
+        let serve = screen
+            .events()
+            .into_iter()
+            .position(|e| e.event.event.event == EventTypeEnum::S)
+            .unwrap();
+        let technique = || screen.events().remove(serve).event.event.technique;
+        let row = screen.events().remove(serve);
+        let correction = app
+            .correction(team, m, row.set_number, row.event.index)
+            .unwrap();
+        let techniques = correction.state().techniques;
+        let other = techniques.into_iter().find(|t| !t.chosen).unwrap();
+        correction.choose_technique(Some(other.value));
+        app.save_correction(correction).unwrap();
+        assert_ne!(technique(), Some(other.code.clone()));
+        screen.anchor_here(count_of(serve), 5_000).unwrap();
+        assert_eq!(technique(), Some(other.code));
+        assert_eq!(screen.events()[serve].offset_ms, Some(5_000));
+        // the player goes on with the same files
+        assert_eq!(screen.total_ms(), 9_000_000);
+    }
+
+    /// The last touch of the match undone, and the same one again.
+    fn replace_last_touch(dir: &tempfile::TempDir, app: &Scout4All) {
+        let id = app.new_id()();
+        let db = rusqlite::Connection::open(dir.path().join("scout4all.db")).unwrap();
+        db.execute_batch(&format!(
+            "CREATE TEMP TABLE last_one AS SELECT * FROM events WHERE deleted = 0
+                 ORDER BY set_number DESC, seq DESC LIMIT 1;
+             UPDATE events SET deleted = 1 WHERE id = (SELECT id FROM last_one);
+             UPDATE last_one SET id = '{id}', seq = seq + 1;
+             INSERT INTO events SELECT * FROM last_one;"
+        ))
+        .unwrap();
+    }
+
     /// A file with no name kept takes the one told, once.
     #[test]
     fn the_files_without_a_name_take_the_one_told() {
@@ -2117,7 +2425,7 @@ pub(crate) mod tests {
             files: vec![unnamed],
             ..VideoProfile::default()
         };
-        app.save_video_of(&team, &the_match, &profile).unwrap();
+        app.save_video(&the_match, &profile).unwrap();
         let review = || {
             app.clone()
                 .video_review(team.clone(), m.clone(), MatchSide::A, None)

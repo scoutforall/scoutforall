@@ -21,7 +21,7 @@
 //!   reference to an event no longer among them (undone, of a removed set,
 //!   of B) is left out: the anchor keeps its time, the correction goes.
 
-use crate::ids::NewId;
+use crate::ids::{self, NewId};
 use crate::{
     domain::{
         Event, Home, LegacyId, Match, MatchSet, MatchVideo, MatchVideoFile, Membership, Person,
@@ -434,6 +434,19 @@ impl SetRows {
         })
     }
 
+    /// The set as an import makes it: the ids of its events come from their
+    /// places, the same whoever imports it (`ids::event`).
+    pub fn placed(self) -> Self {
+        let events = self.events.into_iter().map(|e| Event {
+            id: ids::event(e.match_id, e.set_number, e.seq),
+            ..e
+        });
+        SetRows {
+            events: events.collect(),
+            ..self
+        }
+    }
+
     /// A set of match `match_id` scouted on both sides: the starts of A
     /// and B (lineup, serving team as each sees it, their events aside),
     /// the touches of the two in order, each with an id of its own.
@@ -743,6 +756,25 @@ impl EventRefs {
 
     pub fn event_ref(&self, id: Uuid) -> Option<EventRef> {
         self.by_id.get(&id).copied()
+    }
+
+    /// The event told here by `event`, as `now` tells it.
+    pub fn retold(&self, event: EventRef, now: &EventRefs) -> Option<EventRef> {
+        self.id(event).and_then(|id| now.event_ref(id))
+    }
+
+    /// The events `picked` here in the stream of `side`, as the same stream
+    /// has them `now`; the ones gone left out.
+    pub fn picked(&self, side: Side, picked: &[EventRef], now: &EventRefs) -> Vec<EventRef> {
+        let ids: Vec<Uuid> = picked
+            .iter()
+            .filter_map(|e| self.id(EventRef { side, ..*e }))
+            .collect();
+        now.by_ref
+            .iter()
+            .filter(|((of, ..), id)| *of == side && ids.contains(id))
+            .map(|((_, set_number, index), _)| EventRef::of_a(*set_number, *index))
+            .collect()
     }
 }
 

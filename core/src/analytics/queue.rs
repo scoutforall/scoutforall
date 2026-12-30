@@ -20,17 +20,27 @@ impl PendingUpload {
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct UploadQueue {
     pending: Vec<PendingUpload>,
+    /// the matches it had as saved: what saving it may take away, and
+    /// nothing it never told of
+    #[serde(skip)]
+    read: Vec<String>,
 }
 
 impl UploadQueue {
     /// The queue of these matches, in this order (as saved).
     pub fn of(pending: Vec<PendingUpload>) -> Self {
-        Self { pending }
+        let read = pending.iter().map(|p| p.match_id.clone()).collect();
+        Self { pending, read }
     }
 
     /// The matches waiting, in the order they're tried.
     pub fn pending(&self) -> &[PendingUpload] {
         &self.pending
+    }
+
+    /// The matches it had when it was read.
+    pub fn read(&self) -> &[String] {
+        &self.read
     }
 
     /// The match queued for the upload `at`, once.

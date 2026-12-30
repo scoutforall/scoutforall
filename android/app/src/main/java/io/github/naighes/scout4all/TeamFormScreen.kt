@@ -172,7 +172,10 @@ class TeamFormViewModel(private val app: Scout4AllApplication, private val id: S
         viewModelScope.launch {
             mutableState.value = try {
                 app.core { core ->
-                    val saved = core.saveTeam(id, editing.form)
+                    val saved = when (id) {
+                        null -> core.saveTeam(null, editing.form)
+                        else -> core.editTeam(id, editing.loaded, editing.form)
+                    }
                     when (val logo = editing.logo) {
                         LogoEdit.Keep -> {}
                         LogoEdit.Remove -> core.setTeamLogo(saved, null)

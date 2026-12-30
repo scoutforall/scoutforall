@@ -2,9 +2,10 @@
 //! created in the form of a match, edited and removed in their list.
 
 use crate::{
+    competition_form::CompetitionForm,
     domain::{Competition, sql::Sql},
-    errors::AppError,
-    providers::sqlite::{Database, not_found, sqlite, update_row},
+    errors::{AppError, FormError},
+    providers::sqlite::{Database, not_found, rows::seen_sql, sqlite, update_row},
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
@@ -33,6 +34,15 @@ pub(crate) fn competition_row(tx: &Transaction, id: Uuid) -> Result<Option<Compe
     )
     .optional()
     .map_err(sqlite)
+}
+
+/// The competition a match says it's played in, none when it's removed.
+pub(crate) fn live_competition(
+    tx: &Transaction,
+    id: Option<Uuid>,
+) -> Result<Option<Competition>, AppError> {
+    let found = id.map(|id| competition_row(tx, id)).transpose()?;
+    Ok(found.flatten().filter(|c| !c.deleted))
 }
 
 /// The competitions not removed, by name, then the most recent season.
@@ -67,6 +77,25 @@ pub(crate) fn insert_competition(tx: &Transaction, c: &Competition) -> Result<()
     .map_err(sqlite)
 }
 
+fn write_competition(tx: &Transaction, c: &Competition) -> Result<(), AppError> {
+    match update_row(
+        tx,
+        "competitions",
+        c.id,
+        &[
+            ("name", &c.name),
+            ("format", &c.format),
+            ("season", &c.season),
+            ("gender", &c.gender),
+            ("country", &c.country),
+            ("friendly", &c.friendly),
+        ],
+    )? {
+        false => Err(not_found(&format!("competition {}", c.id))),
+        _ => Ok(()),
+    }
+}
+
 pub struct SqliteCompetitions(Database);
 
 impl SqliteCompetitions {
@@ -85,15 +114,16 @@ impl SqliteCompetitions {
     }
 
     /// The competitions not removed, as `read_all`, each with how many
-    /// matches not removed are played in it.
+    /// matches seen are played in it.
     pub fn read_counted(&self) -> Result<Vec<(Competition, u32)>, AppError> {
         self.0.read(|tx| {
             let counts: std::collections::HashMap<Uuid, u32> = tx
-                .prepare(
-                    "SELECT competition_id, COUNT(*) FROM matches
-                     WHERE deleted = 0 AND competition_id IS NOT NULL
-                     GROUP BY competition_id",
-                )
+                .prepare(&format!(
+                    "SELECT m.competition_id, COUNT(*) FROM matches m
+                     WHERE {} AND m.competition_id IS NOT NULL
+                     GROUP BY m.competition_id",
+                    seen_sql("m")
+                ))
                 .and_then(|mut statement| {
                     statement
                         .query_map([], |r| Ok((r.get::<_, Sql<Uuid>>(0)?.0, r.get(1)?)))?
@@ -114,28 +144,33 @@ impl SqliteCompetitions {
     /// keep their own `friendly`. A competition removed or not there is
     /// not written.
     pub fn update(&self, c: &Competition) -> Result<(), AppError> {
+        self.0.write(|tx| write_competition(tx, c))
+    }
+
+    /// Saves what was changed in `form` since it was `read`, on the
+    /// competition as it's now; the same field changed elsewhere, or a form
+    /// not valid: `AppError::Form`, nothing saved.
+    pub fn edit(
+        &self,
+        id: Uuid,
+        read: &CompetitionForm,
+        form: &CompetitionForm,
+    ) -> Result<(), AppError> {
         self.0.write(|tx| {
-            match update_row(
-                tx,
-                "competitions",
-                c.id,
-                &[
-                    ("name", &c.name),
-                    ("format", &c.format),
-                    ("season", &c.season),
-                    ("gender", &c.gender),
-                    ("country", &c.country),
-                    ("friendly", &c.friendly),
-                ],
-            )? {
-                false => Err(not_found(&format!("competition {}", c.id))),
-                _ => Ok(()),
-            }
+            let now = competition_row(tx, id)?
+                .filter(|c| !c.deleted)
+                .ok_or_else(|| not_found(&format!("competition {id}")))?;
+            let others = competition_rows(tx)?;
+            let edited = CompetitionForm::merged(read, form, &CompetitionForm::of(&now))
+                .and_then(|form| form.validate(&now, &others))
+                .map_err(FormError::Competition)?;
+            write_competition(tx, &edited)
         })
     }
 
-    /// Removes the competition (only its flag: D7); its matches stay,
-    /// without a competition, their stage and round as they were.
+    /// Removes the competition (only its flag: D7); its matches stay, read
+    /// without a competition, their stage and round as they were: they
+    /// aren't written, and have it again if it comes back.
     pub fn remove(&self, id: Uuid) -> Result<(), AppError> {
         self.0.write(|tx| {
             let changed = tx
@@ -146,13 +181,7 @@ impl SqliteCompetitions {
                 .map_err(sqlite)?;
             match changed {
                 0 => Err(not_found(&format!("competition {id}"))),
-                _ => tx
-                    .execute(
-                        "UPDATE matches SET competition_id = NULL WHERE competition_id = ?1",
-                        [Sql(id)],
-                    )
-                    .map(|_| ())
-                    .map_err(sqlite),
+                _ => Ok(()),
             }
         })
     }

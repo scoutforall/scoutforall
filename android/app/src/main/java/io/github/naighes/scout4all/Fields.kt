@@ -110,6 +110,7 @@ fun <T> ChoiceField(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    error: String? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }, modifier = modifier) {
@@ -118,6 +119,8 @@ fun <T> ChoiceField(
             onValueChange = {},
             readOnly = true,
             modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+            isError = error != null,
+            supportingText = noteOf(error),
             label = { Text(label) },
             singleLine = true,
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },

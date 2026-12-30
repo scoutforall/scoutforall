@@ -5,7 +5,10 @@
 
 use crate::{
     localization::Labels,
-    training::overlap::{Slot, SlotKind},
+    training::{
+        form::{TrainingPart, part_from, trimmed},
+        overlap::{Slot, SlotKind},
+    },
 };
 use chrono::NaiveDateTime;
 use std::collections::HashSet;
@@ -77,6 +80,8 @@ pub enum VenueFormError {
     EmptyName,
     /// one of the two missing, not a number or out of range
     InvalidCoordinates,
+    /// it changed elsewhere since it was read
+    Changed(TrainingPart),
 }
 
 impl VenueFormError {
@@ -84,6 +89,7 @@ impl VenueFormError {
         match self {
             VenueFormError::EmptyName => labels.name_cannot_be_empty,
             VenueFormError::InvalidCoordinates => labels.invalid_coordinates,
+            VenueFormError::Changed(_) => labels.field_changed,
         }
         .to_string()
     }
@@ -129,6 +135,33 @@ impl VenueForm {
             notes: venue.notes.clone(),
             pinned: venue.pinned,
         }
+    }
+
+    /// What was changed in `mine` since it was `read`, on the gym as it's
+    /// `now`; the first part changed in both, if any. The two coordinates
+    /// are one part.
+    pub fn merged(read: &Self, mine: &Self, now: &Self) -> Result<Self, VenueFormError> {
+        use TrainingPart::*;
+        let all = (read, mine, now);
+        let merged = || {
+            let place = part_from(all, Coordinates, |f| {
+                (trimmed(&f.latitude), trimmed(&f.longitude))
+            })?;
+            Ok(Self {
+                name: part_from(all, Name, |f| trimmed(&f.name))?.name.clone(),
+                address: part_from(all, Address, |f| trimmed(&f.address))?
+                    .address
+                    .clone(),
+                map_url: part_from(all, MapLink, |f| trimmed(&f.map_url))?
+                    .map_url
+                    .clone(),
+                latitude: place.latitude.clone(),
+                longitude: place.longitude.clone(),
+                notes: part_from(all, Notes, |f| trimmed(&f.notes))?.notes.clone(),
+                pinned: part_from(all, Pinned, |f| f.pinned)?.pinned,
+            })
+        };
+        merged().map_err(VenueFormError::Changed)
     }
 
     /// The coordinates the link of the form gives, for the user interface to

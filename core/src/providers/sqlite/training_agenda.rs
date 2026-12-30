@@ -6,7 +6,7 @@ use crate::{
     domain::sql::Sql,
     errors::AppError,
     providers::{
-        sqlite::{sqlite, summary, training::SqliteTraining, venues::occupations},
+        sqlite::{rows::seen_sql, sqlite, summary, training::SqliteTraining, venues::occupations},
         training_agenda::TrainingAgenda,
     },
     training::{
@@ -64,7 +64,13 @@ fn sessions(
     .map_err(sqlite)
 }
 
-type Side = (Uuid, String);
+/// A team of a match, and whether it's not removed: one that is stays only
+/// as the name of the opponent of the other.
+struct Side {
+    id: Uuid,
+    name: String,
+    live: bool,
+}
 
 /// The gym of a row: its id, name and removal, from column `first`.
 fn venue_ref(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Option<VenueRef>> {
@@ -94,15 +100,16 @@ struct MatchRow {
     friendly: bool,
 }
 
-/// The matches of the period with sets and no summary.
+/// The matches seen of the period with sets and no summary.
 fn unsummarized(tx: &Transaction, period: &Period) -> Result<Vec<Uuid>, AppError> {
-    tx.prepare(
+    tx.prepare(&format!(
         "SELECT m.id FROM matches m
-         WHERE m.deleted = 0
+         WHERE {}
            AND substr(m.start, 1, 10) >= ?1 AND substr(m.start, 1, 10) < ?2
            AND EXISTS (SELECT 1 FROM sets s WHERE s.match_id = m.id AND s.deleted = 0)
            AND NOT EXISTS (SELECT 1 FROM match_summary ms WHERE ms.match_id = m.id)",
-    )
+        seen_sql("m")
+    ))
     .and_then(|mut statement| {
         statement
             .query_map(params![Sql(period.from), Sql(period.to)], |row| {
@@ -114,7 +121,7 @@ fn unsummarized(tx: &Transaction, period: &Period) -> Result<Vec<Uuid>, AppError
 }
 
 fn matches(tx: &Transaction, period: &Period) -> Result<Vec<MatchRow>, AppError> {
-    tx.prepare(
+    tx.prepare(&format!(
         "SELECT m.id, m.start, m.duration_min, m.team_a, ta.name, m.team_b, tb.name,
                 m.team_b_name,
                 EXISTS (SELECT 1 FROM sets s WHERE s.match_id = m.id AND s.deleted = 0),
@@ -125,15 +132,17 @@ fn matches(tx: &Transaction, period: &Period) -> Result<Vec<MatchRow>, AppError>
                 (SELECT MAX(e.timestamp) FROM events e JOIN sets s
                    ON s.match_id = e.match_id AND s.number = e.set_number
                   WHERE e.match_id = m.id AND e.deleted = 0 AND s.deleted = 0),
-                v.id, v.name, v.deleted, m.friendly, ms.finished
+                v.id, v.name, v.deleted, m.friendly, ms.finished, ta.deleted = 0,
+                coalesce(tb.deleted = 0, 0)
          FROM matches m
            LEFT JOIN venues v ON v.id = m.venue_id
            JOIN teams ta ON ta.id = m.team_a
            LEFT JOIN teams tb ON tb.id = m.team_b
            LEFT JOIN match_summary ms ON ms.match_id = m.id
-         WHERE m.deleted = 0 AND ta.deleted = 0
+         WHERE {}
            AND substr(m.start, 1, 10) >= ?1 AND substr(m.start, 1, 10) < ?2",
-    )
+        seen_sql("m")
+    ))
     .map_err(sqlite)?
     .query_map(params![Sql(period.from), Sql(period.to)], |row| {
         let local = |i| -> rusqlite::Result<Option<NaiveDateTime>> {
@@ -153,7 +162,11 @@ fn matches(tx: &Transaction, period: &Period) -> Result<Vec<MatchRow>, AppError>
             row.get::<_, Option<Sql<Uuid>>>(5)?,
             row.get::<_, Option<String>>(6)?,
         ) {
-            (Some(id), Some(name)) => Some((id.0, name)),
+            (Some(id), Some(name)) => Some(Side {
+                id: id.0,
+                name,
+                live: row.get(19)?,
+            }),
             _ => None,
         };
         let span = match (local(11)?, local(12)?) {
@@ -164,7 +177,11 @@ fn matches(tx: &Transaction, period: &Period) -> Result<Vec<MatchRow>, AppError>
             id: row.get::<_, Sql<Uuid>>(0)?.0,
             start: row.get::<_, Sql<DateTime<FixedOffset>>>(1)?.0.naive_local(),
             scheduled: row.get(2)?,
-            a: (row.get::<_, Sql<Uuid>>(3)?.0, row.get(4)?),
+            a: Side {
+                id: row.get::<_, Sql<Uuid>>(3)?.0,
+                name: row.get(4)?,
+                live: row.get(18)?,
+            },
             b,
             b_name: row.get(7)?,
             played: row.get(8)?,
@@ -195,17 +212,17 @@ fn event_of(m: &MatchRow, me: &Side, a_side: bool, other: Option<&Side>) -> Agen
         _ => m.scheduled.unwrap_or(DEFAULT_MATCH_MINUTES),
     };
     AgendaEvent {
-        team_id: me.0,
-        team_name: me.1.clone(),
+        team_id: me.id,
+        team_name: me.name.clone(),
         start: m.start,
         minutes,
         item: AgendaItem::Match {
             id: m.id,
             opponent: other
-                .map(|o| o.1.clone())
+                .map(|o| o.name.clone())
                 .or_else(|| m.b_name.clone())
                 .unwrap_or_default(),
-            opponent_team: other.map(|o| o.0),
+            opponent_team: other.filter(|o| o.live).map(|o| o.id),
             state,
             friendly: m.friendly,
         },
@@ -214,16 +231,18 @@ fn event_of(m: &MatchRow, me: &Side, a_side: bool, other: Option<&Side>) -> Agen
     }
 }
 
+/// Each match once: from A's side, from B's when it's the team asked for
+/// or A is removed.
 fn match_events(rows: &[MatchRow], team: Option<&Uuid>) -> Vec<AgendaEvent> {
+    let asked = |side: &Side| side.live && team.is_none_or(|t| *t == side.id);
     rows.iter()
-        .flat_map(|m| match team {
-            Some(t) if *t != m.a.0 => {
-                m.b.iter()
-                    .filter(|b| b.0 == *t)
+        .filter_map(|m| match asked(&m.a) {
+            true => Some(event_of(m, &m.a, true, m.b.as_ref())),
+            false => {
+                m.b.as_ref()
+                    .filter(|b| asked(b))
                     .map(|b| event_of(m, b, false, Some(&m.a)))
-                    .collect()
             }
-            _ => vec![event_of(m, &m.a, true, m.b.as_ref())],
         })
         .collect()
 }

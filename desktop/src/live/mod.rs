@@ -18,8 +18,8 @@ use {
     capture::Quality,
     chrono::{DateTime, FixedOffset},
     scout4all_core::shapes::r#match::MatchEntry,
-    scout4all_core::video::{self, StoredProfile, VideoFile},
-    scout4all_mobile::Scout4All,
+    scout4all_core::video::{self, ReadVideo, VideoFile},
+    scout4all_mobile::{MatchSide, Scout4All, video::shown_profile},
     serde::{Deserialize, Serialize},
     std::{
         fs,
@@ -225,20 +225,14 @@ pub fn read_sidecar(base: &Path) -> Option<Sidecar> {
 
 const UNKNOWN_MATCH: &str = "the match of the recording is not known";
 
-/// The match of the recording and the profile of its video, one a file can
-/// be added to.
-fn profile_of(
-    core: &Scout4All,
-    sidecar: &Sidecar,
-) -> Result<(MatchEntry, video::VideoProfile), String> {
-    let (the_match, stored) = core
-        .video(&sidecar.team_id, &sidecar.match_id)
+/// The match of the recording and its video, one a file can be added to.
+fn profile_of(core: &Scout4All, sidecar: &Sidecar) -> Result<(MatchEntry, ReadVideo), String> {
+    let seen = core
+        .seen_video(&sidecar.team_id, &sidecar.match_id, MatchSide::A)
         .map_err(|e| e.to_string())?;
-    match stored {
-        StoredProfile::Missing => Ok((the_match, video::VideoProfile::default())),
-        StoredProfile::Profile(p) => Ok((the_match, p)),
-        StoredProfile::Newer(_) => Err("video.json of a newer version".to_string()),
-    }
+    let profile = shown_profile(seen.stored).ok_or("video.json of a newer version")?;
+    let events = seen.events;
+    Ok((seen.the_match, ReadVideo { profile, events }))
 }
 
 /// The recording `mp4`, started at `started`, a file of the video of the
@@ -251,7 +245,8 @@ pub fn attach(
     started: DateTime<FixedOffset>,
 ) -> Result<(), String> {
     let sidecar = read_sidecar(base).ok_or(UNKNOWN_MATCH)?;
-    let (the_match, profile) = profile_of(core, &sidecar)?;
+    let (the_match, read) = profile_of(core, &sidecar)?;
+    let profile = &read.profile;
     let file = VideoFile {
         id: Some(core.new_id()()),
         name: None,
@@ -263,8 +258,11 @@ pub fn attach(
         true => profile.files.clone(),
         false => video::in_order([profile.files.clone(), vec![file]].concat()),
     };
-    let profile = video::VideoProfile { files, ..profile };
-    core.save_video(&the_match, &profile)
+    let with_it = video::VideoProfile {
+        files,
+        ..profile.clone()
+    };
+    core.save_video_of(&sidecar.team_id, &the_match, &read, &with_it)
         .map_err(|e| e.to_string())?;
     let _ = fs::remove_file(base.with_extension(SIDECAR_EXTENSION));
     Ok(())
@@ -315,6 +313,7 @@ mod tests {
     use {
         super::*,
         openh264::{OpenH264API, encoder::Encoder, formats::YUVBuffer},
+        scout4all_core::video::StoredProfile,
     };
 
     /// A recording of a second, raw as the app closed while making it.

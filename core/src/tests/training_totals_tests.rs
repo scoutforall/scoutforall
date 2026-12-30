@@ -642,6 +642,27 @@ mod tests {
         assert_eq!(after.percent(), Some(75));
     }
 
+    /// The sessions of a removed team make up for nothing, until it's back.
+    #[tokio::test]
+    async fn a_makeup_with_a_removed_team_does_not_count() {
+        let p = providers();
+        let (a, b, ada) = ada_misses_three(&p).await;
+        guest_of_b(&p, &b, ada, 6, Present, true).await;
+        for (deleted, makeups) in [(1, 0), (0, 1)] {
+            p.training
+                .db()
+                .write(|tx| {
+                    tx.execute(
+                        "UPDATE teams SET deleted = ?1 WHERE id = ?2",
+                        rusqlite::params![deleted, b.id.to_string()],
+                    )
+                    .map_err(crate::providers::sqlite::sqlite)
+                })
+                .unwrap();
+            assert_eq!(ada_row(&p, &a, Scope::All).await.makeups, makeups);
+        }
+    }
+
     #[tokio::test]
     async fn the_makeups_are_at_most_the_absences() {
         let p = providers();

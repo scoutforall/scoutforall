@@ -5,17 +5,25 @@
 use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
-    errors::{AppError, IOError, TrainingError},
+    errors::{AppError, FormError, IOError, TrainingError},
     places::{place, place_moved, places_after},
     providers::{
-        sqlite::{Database, not_found, sqlite, training_cycles::check_microcycle, update_row},
+        sqlite::{
+            Database, not_found,
+            rows::OF_LIVE_TEAM,
+            sqlite,
+            training_cycles::{check_microcycle, removed_parent},
+            update_row,
+        },
         training_reader::TrainingReader,
         training_writer::TrainingWriter,
     },
     training::{
         Activity, ActivityHit, ActivityInput, ActivityStatus, AttendanceInput, AttendanceRow,
         AttendanceSheet, Move, SessionInput, SessionStatus, TrainingSession,
+        attendance::merged_attendance,
         duplicate::DuplicateInput,
+        form::{ActivityForm, SessionForm},
         overlap::{Slot, clashes},
         series::{self, SeriesEdit, SeriesInput, SeriesOutcome, SeriesScope},
     },
@@ -38,8 +46,11 @@ impl SqliteTraining {
     }
 }
 
-pub(crate) const SESSION_COLUMNS: &str =
-    "id, team_id, microcycle_id, series_id, start_local, duration_min,
+/// The microcycle is read only if not removed: the link of one removed
+/// stays in the row, to come back with it (`kept_microcycle`).
+pub(crate) const SESSION_COLUMNS: &str = "id, team_id,
+     (SELECT c.id FROM microcycles c WHERE c.id = microcycle_id AND c.deleted = 0),
+     series_id, start_local, duration_min,
      actual_duration_min, venue_id, title, objectives, notes, final_remarks, status";
 
 pub(crate) fn session_from_row(row: &Row) -> rusqlite::Result<TrainingSession> {
@@ -77,13 +88,15 @@ fn activity_from_row(row: &Row) -> rusqlite::Result<Activity> {
     })
 }
 
-/// The activity not removed, of a session not removed, or an error.
+/// The activity not removed, of a session (and a team) not removed, or an
+/// error.
 fn read_activity(tx: &Transaction, id: &Uuid) -> Result<Activity, AppError> {
     tx.query_row(
         &format!(
             "SELECT {ACTIVITY_COLUMNS} FROM training_activities
              WHERE id = ?1 AND deleted = 0
-               AND session_id IN (SELECT id FROM training_sessions WHERE deleted = 0)"
+               AND session_id IN (SELECT id FROM training_sessions
+                                  WHERE deleted = 0 AND {OF_LIVE_TEAM})"
         ),
         [Sql(*id)],
         activity_from_row,
@@ -133,7 +146,6 @@ fn roster_rows(
     .map_err(sqlite)
 }
 
-/// The session not removed, or an error.
 fn write_status(
     tx: &Transaction,
     session_id: &Uuid,
@@ -142,9 +154,13 @@ fn write_status(
     update_row(tx, "training_sessions", *session_id, &[("status", &status)]).map(|_| ())
 }
 
+/// The session not removed, of a team not removed, or an error.
 pub(crate) fn read_session(tx: &Transaction, id: &Uuid) -> Result<TrainingSession, AppError> {
     tx.query_row(
-        &format!("SELECT {SESSION_COLUMNS} FROM training_sessions WHERE id = ?1 AND deleted = 0"),
+        &format!(
+            "SELECT {SESSION_COLUMNS} FROM training_sessions
+             WHERE id = ?1 AND deleted = 0 AND {OF_LIVE_TEAM}"
+        ),
         [Sql(*id)],
         session_from_row,
     )
@@ -162,11 +178,11 @@ pub(crate) fn session_slots(
     team_id: &Uuid,
     except: Option<&Uuid>,
 ) -> Result<Vec<Slot>, AppError> {
-    tx.prepare(
+    tx.prepare(&format!(
         "SELECT start_local, duration_min FROM training_sessions
-         WHERE team_id = ?1 AND deleted = 0 AND status <> ?3
-           AND (?2 IS NULL OR id <> ?2)",
-    )
+         WHERE team_id = ?1 AND deleted = 0 AND {OF_LIVE_TEAM} AND status <> ?3
+           AND (?2 IS NULL OR id <> ?2)"
+    ))
     .map_err(sqlite)?
     .query_map(
         params![
@@ -385,7 +401,6 @@ fn group_overlap(conflicts: Vec<series::SeriesConflict>) -> AppError {
     TrainingError::Overlap(hit).into()
 }
 
-/// Writes the input on the session; not found if removed.
 /// Whether `input` gives the session another time, or takes it back from
 /// cancelled: only then its slot is checked. Two devices may have made
 /// sessions one on the other: their notes can still be saved.
@@ -411,17 +426,37 @@ fn check_moved_in(
     }
 }
 
+/// The microcycle to write for a session that starts at `start`, `chosen`
+/// the one it's given. None chosen, a removed one it's still linked to
+/// stays, unless the day goes out of it: brought back, it would hold a
+/// session outside its dates.
+fn kept_microcycle(
+    tx: &Transaction,
+    session_id: &Uuid,
+    chosen: Option<Uuid>,
+    start: NaiveDateTime,
+) -> Result<Option<Uuid>, AppError> {
+    match chosen {
+        Some(chosen) => Ok(Some(chosen)),
+        None => Ok(removed_parent(tx, None, session_id)?
+            .filter(|cycle| cycle.window.has_date(start.date()))
+            .map(|cycle| cycle.id)),
+    }
+}
+
+/// Writes the input on the session; not found if removed.
 fn write_session(
     tx: &Transaction,
     session_id: &Uuid,
     input: &SessionInput,
 ) -> Result<TrainingSession, AppError> {
+    let microcycle = kept_microcycle(tx, session_id, input.microcycle_id, input.start)?;
     match update_row(
         tx,
         "training_sessions",
         *session_id,
         &[
-            ("microcycle_id", &input.microcycle_id.map(Sql)),
+            ("microcycle_id", &microcycle.map(Sql)),
             ("start_local", &Sql(input.start)),
             ("duration_min", &input.duration_min),
             ("actual_duration_min", &input.actual_duration_min),
@@ -438,13 +473,238 @@ fn write_session(
     }
 }
 
+/// The session as the input says, checked only for what moves.
+fn update_one(
+    tx: &Transaction,
+    session: &TrainingSession,
+    input: &SessionInput,
+) -> Result<TrainingSession, AppError> {
+    check_moved_in(tx, session, input)?;
+    match retimed(session, input) {
+        true => check_session(
+            tx,
+            &session.team_id,
+            Some(&session.id),
+            input.status,
+            input.start,
+            input.duration_min,
+        ),
+        false => Ok(()),
+    }?;
+    write_session(tx, &session.id, input)
+}
+
+/// `TrainingWriter::update_session_in_series`, from the session `anchor`.
+fn update_in_series(
+    tx: &Transaction,
+    anchor: &TrainingSession,
+    input: &SessionInput,
+    scope: SeriesScope,
+) -> Result<Vec<TrainingSession>, AppError> {
+    check_moved_in(tx, anchor, input)?;
+    let edit = SeriesEdit::between(anchor, input.start, input.duration_min, input.venue_id);
+    let others: Vec<TrainingSession> = match edit.is_empty() {
+        true => vec![],
+        false => series_members(tx, anchor, scope)?
+            .into_iter()
+            .filter(|s| s.id != anchor.id)
+            .collect(),
+    };
+    let free: HashSet<Uuid> = others.iter().map(|s| s.id).chain(Some(anchor.id)).collect();
+    let busy = busy_but(tx, &anchor.team_id, &free)?;
+    let moved: Vec<(NaiveDateTime, u16, Option<Uuid>)> =
+        others.iter().map(|s| edit.apply(s)).collect();
+    let windows: Vec<(NaiveDateTime, u16)> = Some((input.start, input.duration_min))
+        .into_iter()
+        .chain(moved.iter().map(|(start, min, _)| (*start, *min)))
+        .collect();
+    let conflicts = match retimed(anchor, input) {
+        true => series::conflicts_of(&windows, busy).1,
+        false => vec![],
+    };
+    match conflicts {
+        conflicts if !conflicts.is_empty() => Err(group_overlap(conflicts)),
+        _ => {
+            let first = write_session(tx, &anchor.id, input)?;
+            let rest = others
+                .iter()
+                .zip(moved)
+                .map(|(session, (start, minutes, venue))| {
+                    let microcycle =
+                        kept_microcycle(tx, &session.id, session.microcycle_id, start)?;
+                    update_row(
+                        tx,
+                        "training_sessions",
+                        session.id,
+                        &[
+                            ("microcycle_id", &microcycle.map(Sql)),
+                            ("start_local", &Sql(start)),
+                            ("duration_min", &minutes),
+                            ("venue_id", &venue.map(Sql)),
+                        ],
+                    )?;
+                    read_session(tx, &session.id)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Some(first).into_iter().chain(rest).collect())
+        }
+    }
+}
+
+/// The attendance of the session is exactly `rows` (`save_attendance`).
+fn write_attendance(
+    tx: &Transaction,
+    session_id: &Uuid,
+    rows: &[AttendanceInput],
+) -> Result<(), AppError> {
+    let session = read_session(tx, session_id)?;
+    let mut seen = HashSet::new();
+    rows.iter().try_for_each(|row| {
+        let member: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM team_members
+                                WHERE team_id = ?1 AND person_id = ?2 AND deleted = 0)",
+                params![Sql(session.team_id), Sql(row.person_id)],
+                |r| r.get(0),
+            )
+            .map_err(sqlite)?;
+        // a person removed from the registry keeps a row already saved
+        let alive: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM persons WHERE id = ?1 AND deleted = 0)
+                     OR EXISTS (SELECT 1 FROM training_attendance
+                                WHERE session_id = ?2 AND person_id = ?1
+                                  AND deleted = 0)",
+                params![Sql(row.person_id), Sql(*session_id)],
+                |r| r.get(0),
+            )
+            .map_err(sqlite)?;
+        match (seen.insert(row.person_id), alive, row.guest && member) {
+            (false, _, _) => Err(AppError::IO(IOError::Msg(format!(
+                "person {} twice in the attendance",
+                row.person_id
+            )))),
+            (_, false, _) => Err(not_found(&format!("person {}", row.person_id))),
+            (_, _, true) => Err(AppError::IO(IOError::Msg(format!(
+                "person {} is of the team, not a guest",
+                row.person_id
+            )))),
+            _ => Ok(()),
+        }
+    })?;
+    let saved: Vec<Uuid> = tx
+        .prepare(
+            "SELECT person_id FROM training_attendance
+             WHERE session_id = ?1 AND deleted = 0",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([Sql(*session_id)], |r| {
+                    r.get::<_, Sql<Uuid>>(0).map(|id| id.0)
+                })?
+                .collect::<Result<_, _>>()
+        })
+        .map_err(sqlite)?;
+    saved
+        .iter()
+        .filter(|person| !seen.contains(person))
+        .try_for_each(|person| {
+            tx.execute(
+                "UPDATE training_attendance SET deleted = 1
+                 WHERE session_id = ?1 AND person_id = ?2",
+                [Sql(*session_id), Sql(*person)],
+            )
+            .map(|_| ())
+            .map_err(sqlite)
+        })?;
+    // only the rows that change
+    rows.iter().try_for_each(|row| {
+        tx.execute(
+            "INSERT INTO training_attendance
+                 (session_id, person_id, status, note, number, guest, makeup, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+             ON CONFLICT (session_id, person_id) DO UPDATE SET
+                 status = ?3, note = ?4, number = ?5, guest = ?6, makeup = ?7,
+                 deleted = 0
+             WHERE status <> ?3 OR note <> ?4 OR number IS NOT ?5 OR guest <> ?6
+                 OR makeup <> ?7 OR deleted <> 0",
+            params![
+                Sql(*session_id),
+                Sql(row.person_id),
+                row.status,
+                row.note,
+                row.number,
+                row.guest,
+                row.guest && row.makeup,
+            ],
+        )
+        .map(|_| ())
+        .map_err(sqlite)
+    })
+}
+
+fn read_attendance(tx: &Transaction, session_id: &Uuid) -> Result<AttendanceSheet, AppError> {
+    let session = read_session(tx, session_id)?;
+    let recorded: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM training_attendance WHERE session_id = ?1)",
+            [Sql(*session_id)],
+            |row| row.get(0),
+        )
+        .map_err(sqlite)?;
+    match recorded {
+        false => Ok(AttendanceSheet {
+            recorded,
+            rows: roster_rows(tx, &session.team_id, session_id, false)?,
+        }),
+        true => tx
+            .prepare(
+                "SELECT a.person_id, p.name, a.number, a.status, a.note, a.guest, a.makeup
+                 FROM training_attendance a
+                 JOIN persons p ON p.id = a.person_id
+                 WHERE a.session_id = ?1 AND a.deleted = 0
+                 ORDER BY a.guest,
+                          CASE a.guest WHEN 0 THEN COALESCE(a.number, 256) END,
+                          p.name COLLATE NOCASE, a.person_id",
+            )
+            .map_err(sqlite)?
+            .query_map([Sql(*session_id)], attendance_from_row)
+            .map_err(sqlite)?
+            .collect::<Result<_, _>>()
+            .map_err(sqlite)
+            .map(|rows| AttendanceSheet { recorded, rows }),
+    }
+}
+
+fn write_activity(
+    tx: &Transaction,
+    id: &Uuid,
+    input: &ActivityInput,
+) -> Result<Activity, AppError> {
+    update_row(
+        tx,
+        "training_activities",
+        *id,
+        &[
+            ("name", &input.name),
+            ("description", &input.description),
+            ("planned_min", &input.planned_min),
+            ("actual_min", &input.actual_min),
+            ("notes", &input.notes),
+            ("status", &input.status),
+        ],
+    )?;
+    read_activity(tx, id)
+}
+
 #[async_trait]
 impl TrainingReader for SqliteTraining {
     async fn sessions(&self, team_id: &Uuid) -> Result<Vec<TrainingSession>, AppError> {
         self.0.read(|tx| {
             tx.prepare(&format!(
                 "SELECT {SESSION_COLUMNS} FROM training_sessions
-                 WHERE team_id = ?1 AND deleted = 0 ORDER BY start_local, id"
+                 WHERE team_id = ?1 AND deleted = 0 AND {OF_LIVE_TEAM}
+                 ORDER BY start_local, id"
             ))
             .map_err(sqlite)?
             .query_map([Sql(*team_id)], session_from_row)
@@ -463,7 +723,8 @@ impl TrainingReader for SqliteTraining {
             tx.prepare(&format!(
                 "SELECT {ACTIVITY_COLUMNS} FROM training_activities
                  WHERE session_id = ?1 AND deleted = 0
-                   AND session_id IN (SELECT id FROM training_sessions WHERE deleted = 0)
+                   AND session_id IN (SELECT id FROM training_sessions
+                                      WHERE deleted = 0 AND {OF_LIVE_TEAM})
                  ORDER BY position, id"
             ))
             .map_err(sqlite)?
@@ -475,38 +736,7 @@ impl TrainingReader for SqliteTraining {
     }
 
     async fn attendance(&self, session_id: &Uuid) -> Result<AttendanceSheet, AppError> {
-        self.0.read(|tx| {
-            let session = read_session(tx, session_id)?;
-            let recorded: bool = tx
-                .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM training_attendance WHERE session_id = ?1)",
-                    [Sql(*session_id)],
-                    |row| row.get(0),
-                )
-                .map_err(sqlite)?;
-            match recorded {
-                false => Ok(AttendanceSheet {
-                    recorded,
-                    rows: roster_rows(tx, &session.team_id, session_id, false)?,
-                }),
-                true => tx
-                    .prepare(
-                        "SELECT a.person_id, p.name, a.number, a.status, a.note, a.guest, a.makeup
-                         FROM training_attendance a
-                         JOIN persons p ON p.id = a.person_id
-                         WHERE a.session_id = ?1 AND a.deleted = 0
-                         ORDER BY a.guest,
-                                  CASE a.guest WHEN 0 THEN COALESCE(a.number, 256) END,
-                                  p.name COLLATE NOCASE, a.person_id",
-                    )
-                    .map_err(sqlite)?
-                    .query_map([Sql(*session_id)], attendance_from_row)
-                    .map_err(sqlite)?
-                    .collect::<Result<_, _>>()
-                    .map_err(sqlite)
-                    .map(|rows| AttendanceSheet { recorded, rows }),
-            }
-        })
+        self.0.read(|tx| read_attendance(tx, session_id))
     }
 
     async fn missing_players(&self, session_id: &Uuid) -> Result<Vec<AttendanceRow>, AppError> {
@@ -609,19 +839,28 @@ impl TrainingWriter for SqliteTraining {
     ) -> Result<TrainingSession, AppError> {
         self.0.write(|tx| {
             let session = read_session(tx, session_id)?;
-            check_moved_in(tx, &session, &input)?;
-            match retimed(&session, &input) {
-                true => check_session(
-                    tx,
-                    &session.team_id,
-                    Some(session_id),
-                    input.status,
-                    input.start,
-                    input.duration_min,
-                ),
-                false => Ok(()),
-            }?;
-            write_session(tx, session_id, &input)
+            update_one(tx, &session, &input)
+        })
+    }
+
+    async fn edit_session(
+        &self,
+        session_id: &Uuid,
+        read: &SessionForm,
+        form: &SessionForm,
+        scope: SeriesScope,
+    ) -> Result<Vec<TrainingSession>, AppError> {
+        self.0.write(|tx| {
+            let session = read_session(tx, session_id)?;
+            let input = SessionForm::merged(read, form, &SessionForm::of(&session))
+                .and_then(SessionForm::validate)
+                .map_err(FormError::Session)?;
+            match scope {
+                SeriesScope::This => update_one(tx, &session, &input).map(|s| vec![s]),
+                SeriesScope::ThisAndFollowing | SeriesScope::All => {
+                    update_in_series(tx, &session, &input, scope)
+                }
+            }
         })
     }
 
@@ -715,52 +954,7 @@ impl TrainingWriter for SqliteTraining {
     ) -> Result<Vec<TrainingSession>, AppError> {
         self.0.write(|tx| {
             let anchor = read_session(tx, session_id)?;
-            check_moved_in(tx, &anchor, &input)?;
-            let edit =
-                SeriesEdit::between(&anchor, input.start, input.duration_min, input.venue_id);
-            let others: Vec<TrainingSession> = match edit.is_empty() {
-                true => vec![],
-                false => series_members(tx, &anchor, scope)?
-                    .into_iter()
-                    .filter(|s| s.id != anchor.id)
-                    .collect(),
-            };
-            let free: HashSet<Uuid> = others.iter().map(|s| s.id).chain(Some(anchor.id)).collect();
-            let busy = busy_but(tx, &anchor.team_id, &free)?;
-            let moved: Vec<(NaiveDateTime, u16, Option<Uuid>)> =
-                others.iter().map(|s| edit.apply(s)).collect();
-            let windows: Vec<(NaiveDateTime, u16)> = Some((input.start, input.duration_min))
-                .into_iter()
-                .chain(moved.iter().map(|(start, min, _)| (*start, *min)))
-                .collect();
-            let conflicts = match retimed(&anchor, &input) {
-                true => series::conflicts_of(&windows, busy).1,
-                false => vec![],
-            };
-            match conflicts {
-                conflicts if !conflicts.is_empty() => Err(group_overlap(conflicts)),
-                _ => {
-                    let first = write_session(tx, session_id, &input)?;
-                    let rest = others
-                        .iter()
-                        .zip(moved)
-                        .map(|(session, (start, minutes, venue))| {
-                            update_row(
-                                tx,
-                                "training_sessions",
-                                session.id,
-                                &[
-                                    ("start_local", &Sql(start)),
-                                    ("duration_min", &minutes),
-                                    ("venue_id", &venue.map(Sql)),
-                                ],
-                            )?;
-                            read_session(tx, &session.id)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    Ok(Some(first).into_iter().chain(rest).collect())
-                }
-            }
+            update_in_series(tx, &anchor, &input, scope)
         })
     }
 
@@ -950,20 +1144,22 @@ impl TrainingWriter for SqliteTraining {
     ) -> Result<Activity, AppError> {
         self.0.write(|tx| {
             read_activity(tx, activity_id)?;
-            update_row(
-                tx,
-                "training_activities",
-                *activity_id,
-                &[
-                    ("name", &input.name),
-                    ("description", &input.description),
-                    ("planned_min", &input.planned_min),
-                    ("actual_min", &input.actual_min),
-                    ("notes", &input.notes),
-                    ("status", &input.status),
-                ],
-            )?;
-            read_activity(tx, activity_id)
+            write_activity(tx, activity_id, &input)
+        })
+    }
+
+    async fn edit_activity(
+        &self,
+        activity_id: &Uuid,
+        read: &ActivityForm,
+        form: &ActivityForm,
+    ) -> Result<Activity, AppError> {
+        self.0.write(|tx| {
+            let now = ActivityForm::of(&read_activity(tx, activity_id)?);
+            let input = ActivityForm::merged(read, form, &now)
+                .and_then(ActivityForm::validate)
+                .map_err(FormError::Activity)?;
+            write_activity(tx, activity_id, &input)
         })
     }
 
@@ -1015,91 +1211,37 @@ impl TrainingWriter for SqliteTraining {
         session_id: &Uuid,
         rows: Vec<AttendanceInput>,
     ) -> Result<(), AppError> {
+        self.0.write(|tx| write_attendance(tx, session_id, &rows))
+    }
+
+    async fn edit_attendance(
+        &self,
+        session_id: &Uuid,
+        read: &AttendanceSheet,
+        rows: &[AttendanceInput],
+    ) -> Result<(), AppError> {
         self.0.write(|tx| {
-            let session = read_session(tx, session_id)?;
-            let mut seen = HashSet::new();
-            rows.iter().try_for_each(|row| {
-                let member: bool = tx
-                    .query_row(
-                        "SELECT EXISTS (SELECT 1 FROM team_members
-                                        WHERE team_id = ?1 AND person_id = ?2 AND deleted = 0)",
-                        params![Sql(session.team_id), Sql(row.person_id)],
-                        |r| r.get(0),
-                    )
-                    .map_err(sqlite)?;
-                // a person removed from the registry keeps a row already saved
-                let alive: bool = tx
-                    .query_row(
-                        "SELECT EXISTS (SELECT 1 FROM persons WHERE id = ?1 AND deleted = 0)
-                             OR EXISTS (SELECT 1 FROM training_attendance
-                                        WHERE session_id = ?2 AND person_id = ?1
-                                          AND deleted = 0)",
-                        params![Sql(row.person_id), Sql(*session_id)],
-                        |r| r.get(0),
-                    )
-                    .map_err(sqlite)?;
-                match (seen.insert(row.person_id), alive, row.guest && member) {
-                    (false, _, _) => Err(AppError::IO(IOError::Msg(format!(
-                        "person {} twice in the attendance",
-                        row.person_id
-                    )))),
-                    (_, false, _) => Err(not_found(&format!("person {}", row.person_id))),
-                    (_, _, true) => Err(AppError::IO(IOError::Msg(format!(
-                        "person {} is of the team, not a guest",
-                        row.person_id
-                    )))),
-                    _ => Ok(()),
+            let now = read_attendance(tx, session_id)?;
+            let inputs = |sheet: &AttendanceSheet| -> Vec<AttendanceInput> {
+                sheet.rows.iter().map(AttendanceInput::from).collect()
+            };
+            // never written: what's here is only the roster proposed
+            let rows = match now.recorded {
+                false => rows.to_vec(),
+                true => {
+                    merged_attendance(&inputs(read), rows, &inputs(&now)).map_err(|person| {
+                        let names = read.rows.iter().chain(&now.rows);
+                        let name = names
+                            .into_iter()
+                            .find(|row| row.person_id == person)
+                            .map(|row| row.name.clone());
+                        FormError::Attendance {
+                            name: name.unwrap_or_default(),
+                        }
+                    })?
                 }
-            })?;
-            let saved: Vec<Uuid> = tx
-                .prepare(
-                    "SELECT person_id FROM training_attendance
-                     WHERE session_id = ?1 AND deleted = 0",
-                )
-                .and_then(|mut statement| {
-                    statement
-                        .query_map([Sql(*session_id)], |r| {
-                            r.get::<_, Sql<Uuid>>(0).map(|id| id.0)
-                        })?
-                        .collect::<Result<_, _>>()
-                })
-                .map_err(sqlite)?;
-            saved
-                .iter()
-                .filter(|person| !seen.contains(person))
-                .try_for_each(|person| {
-                    tx.execute(
-                        "UPDATE training_attendance SET deleted = 1
-                         WHERE session_id = ?1 AND person_id = ?2",
-                        [Sql(*session_id), Sql(*person)],
-                    )
-                    .map(|_| ())
-                    .map_err(sqlite)
-                })?;
-            // only the rows that change
-            rows.iter().try_for_each(|row| {
-                tx.execute(
-                    "INSERT INTO training_attendance
-                         (session_id, person_id, status, note, number, guest, makeup, deleted)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
-                     ON CONFLICT (session_id, person_id) DO UPDATE SET
-                         status = ?3, note = ?4, number = ?5, guest = ?6, makeup = ?7,
-                         deleted = 0
-                     WHERE status <> ?3 OR note <> ?4 OR number IS NOT ?5 OR guest <> ?6
-                         OR makeup <> ?7 OR deleted <> 0",
-                    params![
-                        Sql(*session_id),
-                        Sql(row.person_id),
-                        row.status,
-                        row.note,
-                        row.number,
-                        row.guest,
-                        row.guest && row.makeup,
-                    ],
-                )
-                .map(|_| ())
-                .map_err(sqlite)
-            })
+            };
+            write_attendance(tx, session_id, &rows)
         })
     }
 }

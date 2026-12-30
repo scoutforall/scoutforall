@@ -20,10 +20,10 @@ use scout4all_core::{
     assets::{LogoBackdrop, LogoTone},
     benchmark::{Measure, band, grade},
     build_config::{self, CONTACTS, PRIVACY_URL, REPORTS_EMAIL, REPOSITORY_URL},
-    competition_form::{CompetitionForm, CompetitionFormError},
+    competition_form::{CompetitionForm, CompetitionFormError, CompetitionPart},
     db,
     detail::{Breakdown, FUNDAMENTALS, ServePath, Tone, by_player, by_rotation_in},
-    domain::{CompetitionFormat, ScoutingMode, Side as ScoutSide, Stage},
+    domain::{Competition, CompetitionFormat, Match, ScoutingMode, Side as ScoutSide, Stage},
     dvw::{
         self,
         import::{
@@ -35,7 +35,7 @@ use scout4all_core::{
         },
         model::{DvwFile, MatchDate as DvwDate, Side},
     },
-    errors::{AppError, IOError, TrainingError},
+    errors::{AppError, FormError, IOError, TrainingError},
     event_edit::{Correcting, EditField, EventEdit},
     example,
     legacy::{
@@ -45,26 +45,28 @@ use scout4all_core::{
     local_archives::{self, LocalArchiveError},
     localization::{Labels, Language},
     logging::logger::{init_logger, log_error, log_info},
-    match_form::{CompetitionInput, MatchForm, MatchFormError, RosterNumber},
+    match_form::{CompetitionInput, MatchForm, MatchFormError, MatchPart, RosterNumber},
     names,
     overview::{
         Errors, Fundamental, MIN_BLOCKS_FOR_UNPREDICTABILITY, Overview, distribution_in, stats_of,
         unpredictability,
     },
     player_form::{
-        self, Contacts, EmailContact, PhoneContact, PlayerForm, PlayerFormError, name_the_removed,
+        self, Contacts, EmailContact, PhoneContact, PlayerForm, PlayerFormError, PlayerPart,
+        name_the_removed,
     },
     player_profile::{PlayerSeasonStats, age, has_training},
     providers::{
         match_reader::MatchReader,
         match_writer::MatchWriter,
-        set_writer::SetWriter,
+        set_writer::{SetRead, SetWriter},
         sqlite::{
             Database,
             archive::{self as archives, Imported, Kind, Preview},
             competitions::SqliteCompetitions,
+            dvw_import,
             legacy_archive::{self, Opened, import_legacy_match, import_legacy_team},
-            matches::{SqliteMatchReader, SqliteMatchWriter},
+            matches::{SeenByB, SqliteMatchReader, SqliteMatchWriter},
             persons::SqlitePersons,
             queue::SqliteQueue,
             sets::{SqliteSetReader, SqliteSetWriter},
@@ -74,7 +76,7 @@ use scout4all_core::{
             video::SqliteVideoProfiles,
         },
         team_reader::TeamReader,
-        team_writer::TeamWriter,
+        team_writer::{PlayerInput, TeamInput, TeamWriter},
         training_totals::TrainingTotals,
     },
     scouting::{
@@ -119,11 +121,14 @@ use scout4all_core::{
         fs::FsStore,
         layout::{self, CONFIG, UNREADABLE_CONFIG},
     },
-    team_form::{TeamForm, TeamFormError},
+    team_form::{TeamForm, TeamFormError, TeamPart},
     touch_edit::TouchEdit,
     training::totals::Scope as TrainingScope,
     trend::{Replay, Series, TrendPoint},
-    video::{EventRef, Repoint, StoredProfile, VideoProfile, VideoProfiles, VideoUse, place},
+    video::{
+        EventRef, ReadVideo, Repoint, SeenVideo, StoredProfile, VideoProfile, VideoProfiles,
+        VideoUse, place,
+    },
 };
 use sender::{FIRST_RETRY, LAST_RETRY, UploadSender};
 use serde::{Deserialize, Serialize};
@@ -699,6 +704,14 @@ impl From<AppError> for MobileError {
             AppError::Training(TrainingError::ChildrenOutside(_)) => {
                 MobileError::ChildrenOutside { reason }
             }
+            AppError::Form(FormError::Competition(e)) => MobileError::InvalidCompetition {
+                field: e.into(),
+                reason,
+            },
+            AppError::Form(e) => match training::form_field(&e) {
+                Some(field) => MobileError::InvalidTraining { field, reason },
+                None => MobileError::Failed { reason },
+            },
             _ => MobileError::Failed { reason },
         }
     }
@@ -716,6 +729,13 @@ pub enum TeamField {
 impl From<TeamFormError> for TeamField {
     fn from(e: TeamFormError) -> Self {
         match e {
+            TeamFormError::Changed(part) => match part {
+                TeamPart::Name => TeamField::Name,
+                TeamPart::Classification => TeamField::Classification,
+                TeamPart::Gender => TeamField::Gender,
+                TeamPart::Country => TeamField::Country,
+                TeamPart::Year => TeamField::Year,
+            },
             TeamFormError::EmptyName => TeamField::Name,
             TeamFormError::MissingClassification => TeamField::Classification,
             TeamFormError::MissingGender => TeamField::Gender,
@@ -737,6 +757,10 @@ pub enum PlayerField {
     Nationality,
     Email,
     Phone,
+    BirthPlace,
+    DominantHand,
+    FederationId,
+    Notes,
 }
 
 #[uniffi::remote(Enum)]
@@ -755,6 +779,20 @@ impl From<PlayerFormError> for PlayerField {
             PlayerFormError::InvalidHeight => PlayerField::Height,
             PlayerFormError::InvalidEmail => PlayerField::Email,
             PlayerFormError::InvalidPhone => PlayerField::Phone,
+            PlayerFormError::Changed(part) => match part {
+                PlayerPart::Name => PlayerField::Name,
+                PlayerPart::Role => PlayerField::Role,
+                PlayerPart::Number => PlayerField::Number,
+                PlayerPart::BirthDate => PlayerField::BirthDate,
+                PlayerPart::BirthPlace => PlayerField::BirthPlace,
+                PlayerPart::Nationality => PlayerField::Nationality,
+                PlayerPart::Height => PlayerField::Height,
+                PlayerPart::DominantHand => PlayerField::DominantHand,
+                PlayerPart::FederationId => PlayerField::FederationId,
+                PlayerPart::Notes => PlayerField::Notes,
+                PlayerPart::Email => PlayerField::Email,
+                PlayerPart::Phone => PlayerField::Phone,
+            },
         }
     }
 }
@@ -764,7 +802,11 @@ impl From<PlayerFormError> for PlayerField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum CompetitionField {
     Name,
+    Format,
+    Season,
+    Gender,
     Country,
+    Friendly,
 }
 
 impl From<CompetitionFormError> for CompetitionField {
@@ -773,6 +815,14 @@ impl From<CompetitionFormError> for CompetitionField {
             CompetitionFormError::EmptyName | CompetitionFormError::AlreadyThere => {
                 CompetitionField::Name
             }
+            CompetitionFormError::Changed(part) => match part {
+                CompetitionPart::Name => CompetitionField::Name,
+                CompetitionPart::Format => CompetitionField::Format,
+                CompetitionPart::Season => CompetitionField::Season,
+                CompetitionPart::Gender => CompetitionField::Gender,
+                CompetitionPart::Country => CompetitionField::Country,
+                CompetitionPart::Friendly => CompetitionField::Friendly,
+            },
         }
     }
 }
@@ -783,6 +833,13 @@ pub enum MatchField {
     Date,
     MaxSubstitutions,
     Roster,
+    Court,
+    Venue,
+    Competition,
+    Friendly,
+    Stage,
+    Round,
+    Notes,
 }
 
 impl From<MatchFormError> for MatchField {
@@ -801,6 +858,19 @@ impl From<MatchFormError> for MatchField {
             | MatchFormError::RosterWithoutLibero
             | MatchFormError::InvalidRosterNumber
             | MatchFormError::RosterNumberInUse => MatchField::Roster,
+            MatchFormError::Changed(part) => match part {
+                MatchPart::Opponent => MatchField::Opponent,
+                MatchPart::Date => MatchField::Date,
+                MatchPart::Court => MatchField::Court,
+                MatchPart::Venue => MatchField::Venue,
+                MatchPart::Competition => MatchField::Competition,
+                MatchPart::Friendly => MatchField::Friendly,
+                MatchPart::Stage => MatchField::Stage,
+                MatchPart::Round => MatchField::Round,
+                MatchPart::MaxSubstitutions => MatchField::MaxSubstitutions,
+                MatchPart::Notes => MatchField::Notes,
+                MatchPart::Roster => MatchField::Roster,
+            },
         }
     }
 }
@@ -1076,11 +1146,15 @@ pub enum MatchListing {
         /// team A, when the team is B of a match scouted from A's side
         /// only: the result as B sees it, nothing to scout from here
         scouted_by: Option<String>,
+        /// by this team: B leaves it to A, unless A is removed
+        deletable: bool,
     },
     Unreadable {
         folder: String,
         /// why, when it's known: e.g. a set this version doesn't replay
         reason: Option<String>,
+        /// as of a match that can be read
+        deletable: bool,
     },
 }
 
@@ -1398,6 +1472,8 @@ pub struct SetScore {
     pub number: u8,
     pub us: u8,
     pub them: u8,
+    /// won by a team: not one in progress, nor one left there
+    pub over: bool,
 }
 
 /// The points of each set of the match, in order.
@@ -1411,6 +1487,7 @@ fn set_scores(m: &MatchEntry) -> Result<Vec<SetScore>, AppError> {
                 number,
                 us: snapshot.as_ref().map_or(0, |s| s.score_us),
                 them: snapshot.as_ref().map_or(0, |s| s.score_them),
+                over: snapshot.is_some_and(|s| s.get_set_winner(number).is_some()),
             })
         })
         .collect()
@@ -1455,6 +1532,10 @@ pub struct MatchDetails {
     pub both_sides: bool,
     /// the gym it's played in, if one is set
     pub venue_id: Option<String>,
+    /// what is left of the match, a team of it being removed, to tell:
+    /// seen by B with A removed (`ScoutedBy::removed`), or by A with B
+    /// removed when both are scouted: its sets can't change
+    pub notice: Option<String>,
 }
 
 /// The team of a match whose statistics are read: A, the team that
@@ -1466,11 +1547,23 @@ pub enum MatchSide {
     B,
 }
 
+impl From<MatchSide> for ScoutSide {
+    fn from(side: MatchSide) -> Self {
+        match side {
+            MatchSide::A => ScoutSide::A,
+            MatchSide::B => ScoutSide::B,
+        }
+    }
+}
+
 /// Team A of a match seen by B: the team that scouted it.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ScoutedBy {
     pub team_id: String,
     pub team_name: String,
+    /// removed: the match can't be opened as it sees it, and B may delete
+    /// it
+    pub removed: bool,
 }
 
 /// What removing a team does to its matches (D16), to confirm it.
@@ -1482,6 +1575,9 @@ pub struct TeamRemovalCounts {
     pub removed: u32,
     /// the sessions of training: gone with the team
     pub sessions: u32,
+    /// that some of the matches kept are in progress and nobody can go on
+    /// with them, to tell; `None` when there are none
+    pub unfinished: Option<String>,
 }
 
 /// A player to choose when starting a set.
@@ -3938,6 +4034,7 @@ impl Scout4All {
         order: ChoiceOrder,
     ) -> Result<Arc<Scouting>, MobileError> {
         let m = self.read_match(team_id, match_id)?;
+        self.changeable(&m)?;
         match next_set(&m.get_status()?, &m.team) {
             NextSet::Resume(set) => self.resumed(team_id, match_id, m, set).map(|session| {
                 Arc::new(Scouting {
@@ -4038,12 +4135,28 @@ impl Scout4All {
         match_id: &str,
         side: MatchSide,
     ) -> Result<(MatchEntry, StoredProfile), MobileError> {
-        let m = self.read_match_of(team_id, match_id, side)?;
-        let profile = self
-            .runtime
-            .block_on(self.videos.read(&self.read_team(team_id)?.id, &m.id))
-            .map_err(|e| unreadable(&e, self.language.labels().unreadable_match))?;
-        Ok((m, profile))
+        self.seen_video(team_id, match_id, side)
+            .map(|seen| (seen.the_match, seen.stored))
+    }
+
+    /// `video_of` with what tells its events, all read together: a screen
+    /// open on it holds them, and gives them back saving (`save_video_of`).
+    pub fn seen_video(
+        &self,
+        team_id: &str,
+        match_id: &str,
+        side: MatchSide,
+    ) -> Result<SeenVideo, MobileError> {
+        let labels = self.language.labels();
+        let mut seen = self
+            .match_reader
+            .with_video(&parse_id(team_id)?, match_id, side.into())
+            .map_err(|e| unreadable(&e, labels.unreadable_match))?
+            .ok_or_else(|| MobileError::Failed {
+                reason: labels.one_side_only.to_string(),
+            })?;
+        name_the_removed(&mut seen.the_match.team, labels);
+        Ok(seen)
     }
 
     /// The events of the match, set by set, and where each is in its
@@ -4145,44 +4258,71 @@ impl Scout4All {
             })
     }
 
-    /// Saves the profile of the video of the match.
+    /// Saves the profile of the video of the match in place of the one
+    /// there now: to lay it down in the tests, the apps say which one
+    /// theirs was made from (`save_video_of`).
     pub fn save_video(&self, m: &MatchEntry, profile: &VideoProfile) -> Result<(), MobileError> {
-        self.save_video_of(&m.team.id.to_string(), m, profile)
+        let team = m.team.id.to_string();
+        let now = self.seen_video(&team, &m.id, MatchSide::A)?;
+        let now = ReadVideo {
+            profile: match now.stored {
+                StoredProfile::Profile(now) => now,
+                StoredProfile::Missing | StoredProfile::Newer(_) => VideoProfile::default(),
+            },
+            events: now.events,
+        };
+        self.save_video_of(&team, m, &now, profile)
     }
 
-    /// The file `file_id` of the video of the match of team A `team_id` one
-    /// place earlier or later.
+    /// The file `file_id` of the video of the match of team A `team_id`
+    /// moved past the one next to it.
     pub(crate) fn move_video_file(
         &self,
         team_id: &str,
         m: &MatchEntry,
         file_id: &Uuid,
+        past: &Uuid,
         earlier: bool,
     ) -> Result<(), MobileError> {
         self.runtime
             .block_on(
                 self.videos
-                    .move_file(&self.read_team(team_id)?.id, &m.id, file_id, earlier),
+                    .move_file(&parse_id(team_id)?, &m.id, file_id, past, earlier),
             )
-            .map_err(failed)
+            .map(|_| ())
+            .map_err(|e| self.video_error(e))
     }
 
-    /// The same for the match of team A `team_id`, as either side sees it
-    /// (the profile is A's: the match of B has B's team).
+    /// What is told when the video changed elsewhere meanwhile.
+    pub fn video_changed(&self) -> String {
+        self.language.labels().video_changed.to_string()
+    }
+
+    fn video_error(&self, e: AppError) -> MobileError {
+        MobileError::Failed {
+            reason: match e {
+                AppError::Changed(_) => self.video_changed(),
+                e => e.to_string(),
+            },
+        }
+    }
+
+    /// Saves the profile of the video, made from the one `read`, of the
+    /// match of team A `team_id`, as either side sees it (the profile is
+    /// A's: the match of B has B's team), on what changed in between
+    /// (`VideoProfiles::write`). The match may have changed too, its
+    /// touches corrected: a screen reads both again (`seen_video`).
     pub fn save_video_of(
         &self,
         team_id: &str,
         m: &MatchEntry,
+        read: &ReadVideo,
         profile: &VideoProfile,
     ) -> Result<(), MobileError> {
         self.runtime
-            .block_on(
-                self.videos
-                    .write(&self.read_team(team_id)?.id, &m.id, profile),
-            )
-            .map_err(|e| MobileError::Failed {
-                reason: e.to_string(),
-            })
+            .block_on(self.videos.write(&parse_id(team_id)?, &m.id, read, profile))
+            .map(|_| ())
+            .map_err(|e| self.video_error(e))
     }
 }
 
@@ -4210,9 +4350,15 @@ impl Scouting {
 // one at a time, kept for a correction: no need to box
 #[allow(clippy::large_enum_variant)]
 enum Editing {
-    Own(EventEdit),
+    Own {
+        edit: EventEdit,
+        /// the set as read: it's saved only if it's still so
+        read: SetEntry,
+    },
     Both {
         edit: TouchEdit,
+        /// as `read` of a set of A alone, with the starts `a` and `b`
+        touches: Vec<(scout4all_core::domain::Side, EventEntry)>,
         a: SetEntry,
         b: SetEntry,
         team_b: TeamEntry,
@@ -4302,14 +4448,14 @@ impl Editing {
     /// The correction, whichever it is.
     fn correcting(&self) -> &dyn Correcting {
         match self {
-            Editing::Own(edit) => edit,
+            Editing::Own { edit, .. } => edit,
             Editing::Both { edit, .. } => edit,
         }
     }
 
     fn correcting_mut(&mut self) -> &mut dyn Correcting {
         match self {
-            Editing::Own(edit) => edit,
+            Editing::Own { edit, .. } => edit,
             Editing::Both { edit, .. } => edit,
         }
     }
@@ -4369,6 +4515,10 @@ pub struct Scout4All {
     /// what gives an id to something new
     new_id: NewId,
 }
+
+/// How many times a form is brought on what is saved, when that changes
+/// right before the write.
+const SETTLE_TRIES: usize = 3;
 
 type UploadQueueManager = QueueManager<SqliteQueue, SqliteQueue>;
 
@@ -4860,6 +5010,7 @@ impl Scout4All {
     /// recent first, then the unreadable ones.
     pub fn matches(&self, team_id: String) -> Result<Vec<MatchListing>, MobileError> {
         let team = self.read_team(&team_id)?;
+        let removable = self.match_reader.removable(&team)?;
         Ok(self
             .runtime
             .block_on(self.match_reader.played(&team))?
@@ -4871,6 +5022,7 @@ impl Scout4All {
                 }) => MatchListing::Match {
                     standing: m.standing().into(),
                     date: m.date.to_rfc3339(),
+                    deletable: removable.contains(&m.id),
                     id: m.id,
                     opponent: m.opponent,
                     opponent_team: m.opponent_team.map(|b| b.to_string()),
@@ -4880,6 +5032,7 @@ impl Scout4All {
                     scouted_by: scouted_by.map(|a| a.to_string()),
                 },
                 Err(unreadable) => MatchListing::Unreadable {
+                    deletable: removable.contains(&unreadable.id),
                     folder: unreadable.id,
                     reason: unreadable.reason,
                 },
@@ -4971,17 +5124,17 @@ impl Scout4All {
         Ok(CompetitionForm::of(&self.competition(id)?))
     }
 
-    /// Saves the competition as edited: its matches keep their own
-    /// friendly.
-    pub fn save_competition(&self, id: Uuid, form: CompetitionForm) -> Result<(), MobileError> {
-        let existing = self.competition(id)?;
-        let edited = form
-            .validate(&existing, &self.competitions.read_all()?)
-            .map_err(|e| MobileError::InvalidCompetition {
-                field: e.into(),
-                reason: e.message(self.language.labels()),
-            })?;
-        Ok(self.competitions.update(&edited)?)
+    /// Saves what was changed in `form` since it was `read`, on the
+    /// competition as it's now: its matches keep their own friendly. The
+    /// same field changed elsewhere meanwhile is an error of that field,
+    /// and nothing is saved.
+    pub fn edit_competition(
+        &self,
+        id: Uuid,
+        read: CompetitionForm,
+        form: CompetitionForm,
+    ) -> Result<(), MobileError> {
+        Ok(self.competitions.edit(id, &read, &form)?)
     }
 
     /// Removes the competition: its matches stay, without it.
@@ -5092,8 +5245,13 @@ impl Scout4All {
             let read = self
                 .runtime
                 .block_on(self.match_reader.read_summaries(&team))?;
+            let locked = self.match_reader.locked(team.id)?;
             matches.extend(read.into_iter().flatten().map(|m| {
-                let next = next_of(&m);
+                // with its team B removed, nothing to go on with
+                let next = match locked.contains_key(&m.id) {
+                    true => NextSetKind::Over,
+                    false => next_of(&m),
+                };
                 let standing = m.standing().into();
                 (
                     m.date,
@@ -5138,12 +5296,13 @@ impl Scout4All {
         match_id: String,
     ) -> Result<MatchDetails, MobileError> {
         let team = self.read_team(&team_id)?;
+        let labels = self.language.labels();
         let seen_by_b = self.match_reader.played_as_b(&team, &match_id)?;
-        let team_a = seen_by_b
-            .as_ref()
-            .map_or(team_id, |(a, _)| a.id.to_string());
-        let m = self.read_match(&team_a, &match_id)?;
+        let m =
+            self.read_match_with(seen_by_b.as_ref().map_or(&team, |seen| &seen.a), &match_id)?;
         let (row, _) = self.match_reader.details(&m.team, &match_id)?;
+        let both = row.scouting == ScoutingMode::Both;
+        let locked = self.locked(m.team.id, &match_id)?;
         let status = m.get_status()?;
         let sets = set_scores(&m)?;
         let details = MatchDetails {
@@ -5155,14 +5314,26 @@ impl Scout4All {
             lost: status.them_wins,
             finished: status.match_finished,
             sets,
-            next: next_kind(&status, &m.team),
+            next: match locked {
+                Some(_) => NextSetKind::Over,
+                None => next_kind(&status, &m.team),
+            },
             notes: m.notes.clone(),
             scouted_by: None,
-            both_sides: row.scouting == ScoutingMode::Both,
+            both_sides: both && locked.is_none(),
             venue_id: row.venue_id.map(|v| v.to_string()),
+            notice: locked,
         };
         Ok(match seen_by_b {
-            Some((a, home)) => MatchDetails {
+            Some(SeenByB { a, a_removed, home }) => MatchDetails {
+                notice: a_removed.then(|| {
+                    match both {
+                        true => labels.removed_a_statistics,
+                        false => labels.removed_a_result,
+                    }
+                    .replace("{team}", &a.name)
+                    .replace("{other}", &team.name)
+                }),
                 opponent: a.name.clone(),
                 home,
                 won: details.lost,
@@ -5179,6 +5350,7 @@ impl Scout4All {
                 next: NextSetKind::Over,
                 scouted_by: Some(ScoutedBy {
                     team_id: a.id.to_string(),
+                    removed: a_removed,
                     team_name: a.name,
                 }),
                 ..details
@@ -5194,6 +5366,15 @@ impl Scout4All {
             kept: u32::try_from(removal.kept).unwrap_or(u32::MAX),
             removed: u32::try_from(removal.removed).unwrap_or(u32::MAX),
             sessions: u32::try_from(removal.sessions).unwrap_or(u32::MAX),
+            unfinished: match self.unfinished_without(&team_id)? {
+                0 => None,
+                n => Some(
+                    self.language
+                        .labels()
+                        .removal_unfinished
+                        .replace("{n}", &n.to_string()),
+                ),
+            },
         })
     }
 
@@ -5284,16 +5465,20 @@ impl Scout4All {
         index: u32,
     ) -> Result<Arc<Correction>, MobileError> {
         let m = self.read_match(&team_id, &match_id)?;
+        self.changeable(&m)?;
         let labels = self.language.labels();
         let index = usize::try_from(index).unwrap_or(usize::MAX);
         let failed = |e: scout4all_core::event_edit::EventEditError| MobileError::Failed {
             reason: e.message(labels).to_string(),
         };
         let edit = match self.set_reader.read_touches(&m, set_number)? {
-            None => Editing::Own(
-                EventEdit::new(find_set(&m, set_number)?, index, m.max_substitutions)
-                    .map_err(failed)?,
-            ),
+            None => {
+                let read = find_set(&m, set_number)?;
+                Editing::Own {
+                    edit: EventEdit::new(read, index, m.max_substitutions).map_err(failed)?,
+                    read: read.clone(),
+                }
+            }
             Some(touches) => Editing::Both {
                 edit: TouchEdit::new(
                     &touches.a,
@@ -5306,6 +5491,7 @@ impl Scout4All {
                 team_b: self.read_match_of(&team_id, &match_id, MatchSide::B)?.team,
                 a: touches.a,
                 b: touches.b,
+                touches: touches.touches,
             },
         };
         Ok(Arc::new(Correction {
@@ -5323,15 +5509,30 @@ impl Scout4All {
             reason: e.message(labels).to_string(),
         };
         let saved = match &*correction.edit() {
-            Editing::Own(edit) => {
+            Editing::Own { edit, read } => {
                 let set = edit.apply().map_err(failed)?;
-                self.runtime
-                    .block_on(self.set_writer.update(&correction.current_match, &set))
+                self.runtime.block_on(self.set_writer.update(
+                    &correction.current_match,
+                    SetRead::A(read),
+                    &set,
+                ))
             }
-            Editing::Both { edit, a, b, .. } => {
+            Editing::Both {
+                edit,
+                a,
+                b,
+                touches: read,
+                ..
+            } => {
                 let touches = edit.apply().map_err(failed)?;
+                let read = SetRead::Both {
+                    a,
+                    b,
+                    touches: read,
+                };
                 self.runtime.block_on(self.set_writer.update_sides(
                     &correction.current_match,
+                    read,
                     a,
                     Some(b),
                     &touches,
@@ -5341,7 +5542,11 @@ impl Scout4All {
         saved?;
         // as the TUI: a finished match is uploaded again with the events
         // corrected (the set ends as it did)
-        let m = &correction.current_match;
+        // the match as it is now: it may have ended with the correction open
+        let m = &self.read_match(
+            &correction.current_match.team.id.to_string(),
+            &correction.current_match.id,
+        )?;
         if m.get_status().is_ok_and(|status| status.match_finished) {
             self.runtime.block_on(self.finished_matches().finished(
                 m.team.id,
@@ -5381,6 +5586,7 @@ impl Scout4All {
         match_id: String,
     ) -> Result<Arc<SetStart>, MobileError> {
         let m = scouting::without_barred(self.read_match(&team_id, &match_id)?);
+        self.changeable(&m)?;
         match next_set(&m.get_status()?, &m.team) {
             NextSet::Start(form) => Ok(Arc::new(SetStart {
                 team: m.team,
@@ -5616,66 +5822,82 @@ impl Scout4All {
         })
     }
 
-    /// Saves the roster of team B as the form has it: as for A, from
-    /// `MIN_ROSTER` to `MAX_ROSTER` players with a number each.
+    /// The form of the roster of team B as saved, none chosen without one:
+    /// what `roster_of_b` starts from, and `edit_roster_of_b` is told.
+    pub fn roster_form_of_b(
+        &self,
+        team_id: String,
+        match_id: String,
+    ) -> Result<MatchForm, MobileError> {
+        self.read_match_of(&team_id, &match_id, MatchSide::B)
+            .map(|m| MatchForm::of_b(&m))
+    }
+
+    /// Lays down the roster of team B of the form in place of the one there
+    /// now, checked as the one of A: the apps save it with
+    /// `edit_roster_of_b`.
     pub fn save_roster_of_b(
         &self,
         team_id: String,
         match_id: String,
         form: MatchForm,
     ) -> Result<(), MobileError> {
-        let m = self.read_match_of(&team_id, &match_id, MatchSide::B)?;
-        let numbers =
-            form.roster_of_b_numbers(&m.team, Some(&m))
-                .map_err(|e| MobileError::InvalidMatch {
-                    field: e.into(),
-                    reason: e.message(self.language.labels()),
-                })?;
-        let a = self.read_match(&team_id, &match_id)?;
-        self.runtime
-            .block_on(self.match_writer.save_roster_of_b(&a, &numbers))?;
-        Ok(())
+        self.roster_of_b_edited(team_id, match_id, None, form)
+    }
+
+    /// Saves what was changed in the roster of team B since it was `read`,
+    /// on the one it has now, checked as the one of A; the same player
+    /// changed elsewhere meanwhile, or another first roster, is an error of
+    /// the roster, and nothing is saved.
+    pub fn edit_roster_of_b(
+        &self,
+        team_id: String,
+        match_id: String,
+        read: MatchForm,
+        form: MatchForm,
+    ) -> Result<(), MobileError> {
+        self.roster_of_b_edited(team_id, match_id, Some(read), form)
     }
 
     /// The form of a match of the team, to edit it.
     pub fn match_form(&self, team_id: String, match_id: String) -> Result<MatchForm, MobileError> {
-        let m = self.read_match(&team_id, &match_id)?;
-        let (row, competition) = self.match_reader.details(&m.team, &match_id)?;
+        let (_, m, row, competition) = self.match_of_form(&team_id, &match_id)?;
         Ok(MatchForm::of(&m, &row, competition.as_ref()))
     }
 
-    /// Creates a match of the team (no `match_id`) or updates the one with
-    /// `match_id`; returns its id.
+    /// Creates a match of the team (no `match_id`), or lays the form down
+    /// in place of the one there now: the apps save a match being edited
+    /// with `edit_match`. Returns its id.
     pub fn save_match(
         &self,
         team_id: String,
         match_id: Option<String>,
         form: MatchForm,
     ) -> Result<String, MobileError> {
+        if let Some(id) = match_id {
+            return self.match_edited(team_id, id, None, form);
+        }
         let team = self.read_team(&team_id)?;
-        let existing = match_id
-            .map(|id| {
-                self.runtime
-                    .block_on(self.match_reader.read_single(&team, &id))
-            })
-            .transpose()?;
-        let input =
-            form.validate(&team, existing.as_ref())
-                .map_err(|e| MobileError::InvalidMatch {
-                    field: e.into(),
-                    reason: e.message(self.language.labels()),
-                })?;
-        let saved = match existing {
-            Some(m) => self
-                .runtime
-                .block_on(self.match_writer.update(&m, input))
-                .map(|()| m.id),
-            None => self
-                .runtime
-                .block_on(self.match_writer.create(&team, input))
-                .map(|m| m.id),
-        };
-        Ok(saved?)
+        let input = form
+            .validate(&team, None)
+            .map_err(|e| self.match_error(e))?;
+        let saved = self
+            .runtime
+            .block_on(self.match_writer.create(&team, input))?;
+        Ok(saved.id)
+    }
+
+    /// Saves what was changed in `form` since it was `read`, on the match
+    /// as it's now; the same field changed elsewhere meanwhile is an error
+    /// of that field, and nothing is saved. Returns its id.
+    pub fn edit_match(
+        &self,
+        team_id: String,
+        match_id: String,
+        read: MatchForm,
+        form: MatchForm,
+    ) -> Result<String, MobileError> {
+        self.match_edited(team_id, match_id, Some(read), form)
     }
 
     /// An empty form for a new team, with the year given and the country
@@ -5743,9 +5965,10 @@ impl Scout4All {
             .collect()
     }
 
-    /// Adds a player to the team (no `player_id`), a person of the registry
-    /// when the form has one, or updates the one with `player_id`; returns
-    /// its id.
+    /// Adds a new player to the team (no `player_id`, no person in the
+    /// form), or lays the form down in place of the one there now: the apps
+    /// save a player being edited, or a person of the registry, with
+    /// `edit_player`. Returns the id.
     #[uniffi::method(default(namesake_confirmed = false))]
     pub fn save_player(
         &self,
@@ -5754,32 +5977,35 @@ impl Scout4All {
         form: PlayerForm,
         namesake_confirmed: bool,
     ) -> Result<String, MobileError> {
-        let mut team = self.read_team(&team_id)?;
-        // a person of the registry chosen: the player they were, removed
-        // from the team, comes back
-        let existing = match (player_id, form.person) {
-            (Some(id), _) => Some(find_player(&team, &id)?),
-            (None, Some(person)) => team.find_player(person).cloned(),
-            (None, None) => None,
-        };
-        let labels = self.language.labels();
-        let namesake = player_form::namesake(&form, &team, existing.as_ref())
-            .filter(|_| !namesake_confirmed)
-            .map(|p| player_form::namesake_message(p, labels));
-        let input = form
-            .validate(&team, existing.as_ref(), self.clock.today())
-            .map_err(|e| MobileError::InvalidPlayer {
-                field: e.into(),
-                reason: e.message(labels),
-            })?;
-        // the form valid first: then the namesake, to confirm
-        if let Some(reason) = namesake {
-            return Err(MobileError::Namesake { reason });
+        match player_id.or_else(|| form.person.map(|p| p.to_string())) {
+            Some(id) => self.player_edited(team_id, id, None, form, namesake_confirmed),
+            None => self.settled(|| {
+                let mut team = self.read_team(&team_id)?;
+                let input = self.player_input(&team, None, form.clone(), namesake_confirmed)?;
+                Ok(self
+                    .runtime
+                    .block_on(self.team_writer.save_player(input, &mut team))
+                    .map(|p| p.id.to_string()))
+            }),
         }
-        let player = self
-            .runtime
-            .block_on(self.team_writer.save_player(input, &mut team))?;
-        Ok(player.id.to_string())
+    }
+
+    /// Saves what was changed in `form` since it was `read`, on the player
+    /// as they are now; the same field changed elsewhere meanwhile is an
+    /// error of that field, a player removed from the team meanwhile an
+    /// error too: nothing is saved. `form.person`, a person of the registry
+    /// chosen (`read` is their form), is put in the team instead, back if
+    /// they were in it. Returns the id.
+    #[uniffi::method(default(namesake_confirmed = false))]
+    pub fn edit_player(
+        &self,
+        team_id: String,
+        player_id: String,
+        read: PlayerForm,
+        form: PlayerForm,
+        namesake_confirmed: bool,
+    ) -> Result<String, MobileError> {
+        self.player_edited(team_id, player_id, Some(read), form, namesake_confirmed)
     }
 
     /// Removes a player, who stays for the matches already played.
@@ -5994,24 +6220,33 @@ impl Scout4All {
         Ok(())
     }
 
-    /// Creates a team (no `id`) or updates the one with `id`; returns its id.
+    /// Creates a team (no `id`), or lays the form down in place of the one
+    /// there now: the apps save a team being edited with `edit_team`.
+    /// Returns its id.
     pub fn save_team(&self, id: Option<String>, form: TeamForm) -> Result<String, MobileError> {
-        let existing = id.map(|id| self.read_team(&id)).transpose()?;
-        let input = form
-            .validate(existing.as_ref())
-            .map_err(|e| MobileError::InvalidTeam {
-                field: e.into(),
-                reason: e.message(self.language.labels()),
-            })?;
+        if let Some(id) = id {
+            return self.team_edited(id, None, form);
+        }
+        let input = form.validate(None).map_err(|e| self.team_error(e))?;
         let team = self.runtime.block_on(self.team_writer.save(input))?;
         // created by hand: at the top of the list; the team is there all
         // the same when the settings can't be written
-        if existing.is_none()
-            && let Err(e) = self.set_pinned(team.id.to_string(), true)
-        {
+        if let Err(e) = self.set_pinned(team.id.to_string(), true) {
             log_error(&format!("could not pin the new team: {e:?}"));
         }
         Ok(team.id.to_string())
+    }
+
+    /// Saves what was changed in `form` since it was `read`, on the team as
+    /// it's now; the same field changed elsewhere meanwhile is an error of
+    /// that field, and nothing is saved. Returns its id.
+    pub fn edit_team(
+        &self,
+        id: String,
+        read: TeamForm,
+        form: TeamForm,
+    ) -> Result<String, MobileError> {
+        self.team_edited(id, Some(read), form)
     }
 
     /// The logo of the team as PNG, if it has one.
@@ -6394,10 +6629,8 @@ impl Scout4All {
             &team,
             &opponent,
             &plan,
-            &self.team_writer,
-            &self.match_reader,
-            &self.match_writer,
-            &*self.set_writer,
+            &self.db,
+            &self.language,
             &*self.finished_matches(),
             self.clock.utc(),
         ))?;
@@ -7159,7 +7392,8 @@ impl Scout4All {
             },
         };
         let side = choice.side.into();
-        let team = team_plan(file, side, team_choice, &self.new_id).map_err(|e| match e {
+        let taken = dvw_import::taken(&self.db)?;
+        let team = team_plan(file, side, team_choice, &taken).map_err(|e| match e {
             // shown next to its field, as by the form of a team
             TeamIssue::Incomplete(missing) => MobileError::InvalidTeam {
                 field: missing.into(),
@@ -7176,7 +7410,7 @@ impl Scout4All {
             (DvwOpponent::NewTeam { country }, _) => DvwOpponentChoice::New { country: *country },
             (DvwOpponent::Name | DvwOpponent::Team { .. }, _) => DvwOpponentChoice::Name,
         };
-        let opponent = opponent_plan(file, side, &team.team, opponent_choice, &self.new_id)
+        let opponent = opponent_plan(file, side, &team.team, opponent_choice, &taken)
             .map_err(|e| failed(e.describe(labels)))?;
         let date = match_date(file, day, self.clock.offset());
         let plan = match_plan(
@@ -7196,6 +7430,216 @@ impl Scout4All {
         {
             Some(saved) => Err(failed(imported_already_message(&saved, labels))),
             None => Ok((team, opponent, plan)),
+        }
+    }
+
+    /// What `save` saves on what it reads: read again when it changed in
+    /// between, before the write.
+    fn settled<T>(
+        &self,
+        save: impl Fn() -> Result<Result<T, AppError>, MobileError>,
+    ) -> Result<T, MobileError> {
+        let mut saved = save()?;
+        for _ in 1..SETTLE_TRIES {
+            match saved {
+                Err(AppError::Changed(_)) => saved = save()?,
+                done => return Ok(done?),
+            }
+        }
+        Ok(saved?)
+    }
+
+    fn match_error(&self, e: MatchFormError) -> MobileError {
+        MobileError::InvalidMatch {
+            field: e.into(),
+            reason: e.message(self.language.labels()),
+        }
+    }
+
+    fn team_error(&self, e: TeamFormError) -> MobileError {
+        MobileError::InvalidTeam {
+            field: e.into(),
+            reason: e.message(self.language.labels()),
+        }
+    }
+
+    fn player_error(&self, e: PlayerFormError) -> MobileError {
+        MobileError::InvalidPlayer {
+            field: e.into(),
+            reason: e.message(self.language.labels()),
+        }
+    }
+
+    /// What the form of the match is made of (`SqliteMatchReader::for_form`).
+    fn match_of_form(
+        &self,
+        team_id: &str,
+        match_id: &str,
+    ) -> Result<(TeamEntry, MatchEntry, Match, Option<Competition>), MobileError> {
+        let labels = self.language.labels();
+        let (mut team, mut m, row, competition) = self
+            .match_reader
+            .for_form(&parse_id(team_id)?, match_id)
+            .map_err(|e| unreadable(&e, labels.unreadable_match))?;
+        name_the_removed(&mut team, labels);
+        name_the_removed(&mut m.team, labels);
+        Ok((team, m, row, competition))
+    }
+
+    /// See `edit_match`; without `read`, whatever is there now.
+    fn match_edited(
+        &self,
+        team_id: String,
+        match_id: String,
+        read: Option<MatchForm>,
+        form: MatchForm,
+    ) -> Result<String, MobileError> {
+        self.settled(|| {
+            let (team, m, row, competition) = self.match_of_form(&team_id, &match_id)?;
+            let form = match &read {
+                Some(read) => {
+                    let now = MatchForm::of(&m, &row, competition.as_ref());
+                    MatchForm::merged(read, &form, &now).map_err(|e| self.match_error(e))?
+                }
+                None => form.clone(),
+            };
+            let input = form
+                .validate(&team, Some(&m))
+                .map_err(|e| self.match_error(e))?;
+            Ok(self
+                .runtime
+                .block_on(self.match_writer.edit(&m, &row, input))
+                .map(|()| m.id))
+        })
+    }
+
+    /// See `edit_roster_of_b`; without `read`, whatever is there now.
+    fn roster_of_b_edited(
+        &self,
+        team_id: String,
+        match_id: String,
+        read: Option<MatchForm>,
+        form: MatchForm,
+    ) -> Result<(), MobileError> {
+        self.settled(|| {
+            let m = self.read_match_of(&team_id, &match_id, MatchSide::B)?;
+            // the team as it is, also with the players not on the roster
+            let b = self.read_team(&m.team.id.to_string())?;
+            let now = MatchForm::of_b(&m);
+            let form = match &read {
+                Some(read) => {
+                    MatchForm::merged_of_b(read, &form, &now).map_err(|e| self.match_error(e))?
+                }
+                None => MatchForm {
+                    roster: form.roster.clone().or_else(|| now.roster.clone()),
+                    ..form.clone()
+                },
+            };
+            let numbers = form
+                .roster_of_b_numbers(&b, Some(&m))
+                .map_err(|e| self.match_error(e))?;
+            let a = self.read_match(&team_id, &match_id)?;
+            Ok(self.runtime.block_on(self.match_writer.edit_roster_of_b(
+                &a,
+                &now.numbers,
+                &numbers,
+            )))
+        })
+    }
+
+    /// See `edit_team`; without `read`, whatever is there now.
+    fn team_edited(
+        &self,
+        id: String,
+        read: Option<TeamForm>,
+        form: TeamForm,
+    ) -> Result<String, MobileError> {
+        self.settled(|| {
+            let team = self.read_team(&id)?;
+            let form = match &read {
+                Some(read) => TeamForm::merged(read, &form, &TeamForm::of(&team))
+                    .map_err(|e| self.team_error(e))?,
+                None => form.clone(),
+            };
+            let input = form.validate(Some(&team)).map_err(|e| self.team_error(e))?;
+            let saved = match input {
+                TeamInput::Existing(edited) => {
+                    self.runtime.block_on(self.team_writer.edit(&team, edited))
+                }
+                new => self.runtime.block_on(self.team_writer.save(new)),
+            };
+            Ok(saved.map(|t| t.id.to_string()))
+        })
+    }
+
+    /// See `edit_player`; without `read`, whatever is there now.
+    fn player_edited(
+        &self,
+        team_id: String,
+        player_id: String,
+        read: Option<PlayerForm>,
+        form: PlayerForm,
+        namesake_confirmed: bool,
+    ) -> Result<String, MobileError> {
+        let id = parse_id(&player_id)?;
+        self.settled(|| {
+            let mut team = self.read_team(&team_id)?;
+            // out of the team only a person chosen in the registry gets in
+            let there = self
+                .persons
+                .player(&team.id, id)?
+                .filter(|p| !p.deleted || form.person == Some(id))
+                .ok_or_else(|| MobileError::Failed {
+                    reason: self.language.labels().player_left_team.to_string(),
+                })?;
+            let form = match &read {
+                Some(read) => {
+                    let now = PlayerForm::of(&there);
+                    let now = match there.deleted {
+                        // no number nor role to compare: those written
+                        true => PlayerForm {
+                            number: read.number.clone(),
+                            role: read.role,
+                            ..now
+                        },
+                        false => now,
+                    };
+                    PlayerForm::merged(read, &form, &now).map_err(|e| self.player_error(e))?
+                }
+                None => form.clone(),
+            };
+            let input = self.player_input(&team, Some(&there), form, namesake_confirmed)?;
+            let saved = match input {
+                PlayerInput::Existing(edited) => self
+                    .runtime
+                    .block_on(self.team_writer.edit_player(&there, edited, &mut team)),
+                new => self
+                    .runtime
+                    .block_on(self.team_writer.save_player(new, &mut team)),
+            };
+            Ok(saved.map(|p| p.id.to_string()))
+        })
+    }
+
+    /// The form valid, or its first error; then the namesake, to confirm.
+    fn player_input(
+        &self,
+        team: &TeamEntry,
+        existing: Option<&PlayerEntry>,
+        form: PlayerForm,
+        namesake_confirmed: bool,
+    ) -> Result<PlayerInput, MobileError> {
+        let labels = self.language.labels();
+        let in_team = existing.filter(|p| !p.deleted);
+        let namesake = player_form::namesake(&form, team, in_team)
+            .filter(|_| !namesake_confirmed)
+            .map(|p| player_form::namesake_message(p, labels));
+        let input = form
+            .validate(team, existing, self.clock.today())
+            .map_err(|e| self.player_error(e))?;
+        match namesake {
+            Some(reason) => Err(MobileError::Namesake { reason }),
+            None => Ok(input),
         }
     }
 
@@ -7277,7 +7721,17 @@ impl Scout4All {
             .previous_roster_of_b(&self.read_team(&team_id)?, &match_id)
             .map_err(|e| unreadable(&e, self.language.labels().unreadable_match))?
             .unwrap_or_default();
-        self.roster_with(m.team.clone(), Some(m), form, |form, team, existing| {
+        let form = match form.roster {
+            // the one saved is what's corrected; none yet, the previous one
+            None if !m.roster.is_empty() => MatchForm {
+                roster: Some(m.roster.clone()),
+                numbers: MatchForm::of_b(&m).numbers,
+                ..form
+            },
+            _ => form,
+        };
+        let b = self.read_team(&m.team.id.to_string())?;
+        self.roster_with(b, Some(m), form, |form, team, existing| {
             form.start_from(&previous, team, existing);
             change(form, team, existing)
         })
@@ -7331,18 +7785,64 @@ impl Scout4All {
     }
 
     fn read_match(&self, team_id: &str, match_id: &str) -> Result<MatchEntry, MobileError> {
-        let team = self.read_team(team_id)?;
+        self.read_match_with(&self.read_team(team_id)?, match_id)
+    }
+
+    /// The match of team A `team`, also removed: only to show it to B.
+    fn read_match_with(&self, team: &TeamEntry, match_id: &str) -> Result<MatchEntry, MobileError> {
         let labels = self.language.labels();
         let mut m = self
             .runtime
-            .block_on(self.match_reader.read_single(&team, match_id))
+            .block_on(self.match_reader.read_single(team, match_id))
             .map_err(|e| unreadable(&e, labels.unreadable_match))?;
         name_the_removed(&mut m.team, labels);
         Ok(m)
     }
 
+    /// Why the sets of the match of team A `team` can't change: scouted on
+    /// both sides, its team B is removed. `None` when they can.
+    fn locked(&self, team: Uuid, match_id: &str) -> Result<Option<String>, MobileError> {
+        let locked = self.match_reader.locked(team)?;
+        Ok(locked
+            .get(match_id)
+            .map(|b| self.language.labels().removed_b_locked.replace("{team}", b)))
+    }
+
+    /// An error telling why, when the sets of the match can't change.
+    fn changeable(&self, m: &MatchEntry) -> Result<(), MobileError> {
+        match self.locked(m.team.id, &m.id)? {
+            Some(reason) => Err(MobileError::Failed { reason }),
+            None => Ok(()),
+        }
+    }
+
+    /// The matches in progress that stay to the other team and nobody can
+    /// go on with once the team is removed: those it scouts, and those
+    /// scouted on both sides.
+    fn unfinished_without(&self, team_id: &str) -> Result<usize, MobileError> {
+        // a team that can't be read is removed all the same
+        let Ok(team) = self.read_team(team_id) else {
+            return Ok(0);
+        };
+        let played = self
+            .runtime
+            .block_on(self.match_reader.played(&team))?
+            .into_iter()
+            .flatten();
+        let locked = self.match_reader.locked(team.id)?;
+        let as_b = self.match_reader.scouted_as_b(team.id)?;
+        Ok(played
+            .filter(|m| MatchStanding::from(m.summary.standing()) == MatchStanding::InProgress)
+            // against a name it goes with the team; the other team removed,
+            // nobody could already
+            .filter(|m| m.summary.opponent_team.is_some() && !locked.contains_key(&m.summary.id))
+            .filter(|m| m.scouted_by.is_none() || as_b.contains(&m.summary.id))
+            .count())
+    }
+
     /// The match of team A `team_id` as the team of the side sees it: B
-    /// only of a match scouted on both sides (`SqliteMatchReader::read_of_b`).
+    /// only of a match scouted on both sides (`SqliteMatchReader::read_of_b`),
+    /// also when A is removed.
     fn read_match_of(
         &self,
         team_id: &str,
@@ -7353,7 +7853,10 @@ impl Scout4All {
         match side {
             MatchSide::A => self.read_match(team_id, match_id),
             MatchSide::B => {
-                let team = self.read_team(team_id)?;
+                let team = self
+                    .team_reader
+                    .read_any(&parse_id(team_id)?)
+                    .map_err(|e| unreadable(&e, labels.unreadable_team))?;
                 let mut m = self
                     .match_reader
                     .read_of_b(&team, match_id)
@@ -9039,6 +9542,7 @@ pub(crate) mod tests {
                     lost: 0,
                     standing: MatchStanding::ToPlay,
                     scouted_by: None,
+                    deletable: true,
                 },
                 MatchListing::Match {
                     id: ids[0].clone(),
@@ -9050,10 +9554,12 @@ pub(crate) mod tests {
                     lost: 0,
                     standing: MatchStanding::ToPlay,
                     scouted_by: None,
+                    deletable: true,
                 },
                 MatchListing::Unreadable {
                     folder: ids[2].clone(),
                     reason: None,
+                    deletable: true,
                 },
             ]
         );
@@ -9310,8 +9816,9 @@ pub(crate) mod tests {
         let (coppa, serie_c) = (listed[0].id, listed[1].id);
 
         let form = app.competition_form(coppa).unwrap();
-        let taken = app.save_competition(
+        let taken = app.edit_competition(
             coppa,
+            form.clone(),
             CompetitionForm {
                 name: "serie c".into(),
                 ..form.clone()
@@ -9322,15 +9829,30 @@ pub(crate) mod tests {
             Err(MobileError::InvalidCompetition { field: CompetitionField::Name, ref reason })
                 if reason.contains("stagione")
         ));
-        app.save_competition(
+        app.edit_competition(
             coppa,
+            form.clone(),
             CompetitionForm {
                 name: "Coppa Toscana".into(),
                 format: CompetitionFormat::Cup,
-                ..form
+                ..form.clone()
             },
         )
         .unwrap();
+        // the form as it was read before that: its name is another now
+        let late = app.edit_competition(
+            coppa,
+            form.clone(),
+            CompetitionForm {
+                format: CompetitionFormat::Tournament,
+                ..form
+            },
+        );
+        assert!(matches!(
+            late,
+            Err(MobileError::InvalidCompetition { field: CompetitionField::Format, ref reason })
+                if reason == FIELD_CHANGED
+        ));
         let edited = app.competition_form(coppa).unwrap();
         assert_eq!(
             (edited.name.as_str(), edited.format),
@@ -9454,10 +9976,18 @@ pub(crate) mod tests {
         app.save_match(team.clone(), Some(id.clone()), edited.clone())
             .unwrap();
         // the roster of a new match: the players of the team
+        let saved = app.match_form(team.clone(), id.clone()).unwrap();
+        // with the numbers it has: what a correction is told from
+        let numbers: Vec<(Uuid, u8)> = saved.numbers.iter().map(|n| (n.player, n.number)).collect();
         assert_eq!(
-            app.match_form(team.clone(), id.clone()).unwrap(),
+            numbers,
+            players.iter().copied().zip(1..).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            saved,
             MatchForm {
                 roster: Some(players),
+                numbers: saved.numbers.clone(),
                 ..edited
             }
         );
@@ -9607,7 +10137,8 @@ pub(crate) mod tests {
             vec![SetScore {
                 number: 1,
                 us: 0,
-                them: 0
+                them: 0,
+                over: false,
             }]
         );
         assert!(app.set_start(team, m).is_err());
@@ -9669,12 +10200,14 @@ pub(crate) mod tests {
                 sets: vec![SetScore {
                     number: 1,
                     us: 0,
-                    them: 25
+                    them: 25,
+                    over: true,
                 }],
                 next: NextSetKind::Over,
                 scouted_by: Some(ScoutedBy {
                     team_id: team.clone(),
-                    team_name: "Cortona".into()
+                    team_name: "Cortona".into(),
+                    removed: false,
                 }),
                 ..of_a
             }
@@ -9750,7 +10283,9 @@ pub(crate) mod tests {
             TeamRemovalCounts {
                 sessions: 0,
                 kept: 1,
-                removed: 1
+                removed: 1,
+                // the one against Livorno
+                unfinished: Some("Partite in corso che non si potranno più finire: 1.".into()),
             }
         );
         assert_eq!(
@@ -9758,9 +10293,687 @@ pub(crate) mod tests {
             TeamRemovalCounts {
                 sessions: 0,
                 kept: 1,
-                removed: 0
+                removed: 0,
+                // scouted by Cortona only: it goes on
+                unfinished: None,
             }
         );
+    }
+
+    /// Of a match scouted on both sides, its team B removed: A sees it, with
+    /// nothing to go on with nor to correct, told why.
+    #[test]
+    fn a_match_whose_team_b_is_removed_is_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let (team, m) = set_started_on_both_sides(&app);
+        app.scouting(team.clone(), m.clone())
+            .unwrap()
+            .choose_eval(EvalEnum::Perfect)
+            .unwrap();
+        let before = app.match_details(team.clone(), m.clone()).unwrap();
+        assert_eq!((before.both_sides, &before.notice), (true, &None));
+        let home = app.home().unwrap();
+        assert_eq!((home.in_progress.len(), home.recent.len()), (1, 0));
+        let b = team_named(&app, "Livorno");
+        let told = Some("Partite in corso che non si potranno più finire: 1.".to_string());
+        assert_eq!(app.team_removal(b.clone()).unwrap().unfinished, told);
+        assert_eq!(app.team_removal(team.clone()).unwrap().unfinished, told);
+
+        app.delete_team(b).unwrap();
+        let why = "Livorno è stata eliminata: i set di questa partita, scoutizzata per entrambe \
+                   le squadre, non si possono più continuare né correggere.";
+        let after = app.match_details(team.clone(), m.clone()).unwrap();
+        assert_eq!(
+            after,
+            MatchDetails {
+                next: NextSetKind::Over,
+                both_sides: false,
+                notice: Some(why.into()),
+                ..before
+            }
+        );
+        assert!(!after.finished);
+        let home = app.home().unwrap();
+        assert_eq!((home.in_progress.len(), home.recent.len()), (0, 1));
+        let refused = |e: Option<MobileError>| assert_eq!(e.unwrap().to_string(), why);
+        refused(app.scouting(team.clone(), m.clone()).err());
+        refused(app.set_start(team.clone(), m.clone()).err());
+        refused(app.correction(team.clone(), m.clone(), 1, 0).err());
+        assert!(app.set_events(team.clone(), m.clone(), 1).is_ok());
+        assert_eq!(app.callups_missing(team.clone(), m.clone()).unwrap(), None);
+        // its form saved as it is, its own data changed
+        let form = app.match_form(team.clone(), m.clone()).unwrap();
+        let noted = MatchForm {
+            notes: "a note".into(),
+            ..form
+        };
+        app.save_match(team.clone(), Some(m.clone()), noted)
+            .unwrap();
+        assert!(app.match_pdf(team.clone(), m.clone()).is_ok());
+        assert!(app.export_match(team.clone(), m.clone()).is_ok());
+        // nobody could go on with it already
+        assert_eq!(app.team_removal(team).unwrap().unfinished, None);
+    }
+
+    const FIELD_CHANGED: &str = "Questo campo è cambiato nel frattempo: chiudi senza salvare e \
+                                 riapri per vedere il valore nuovo.";
+
+    /// Two forms open on the same player: each saves only what it changed,
+    /// the same field changed in both is told and nothing is written.
+    #[test]
+    fn two_forms_of_a_player_keep_each_other_s_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let team = app.save_team(None, form("Cortona")).unwrap();
+        let id = app
+            .save_player(team.clone(), None, player("Anna", "7"), false)
+            .unwrap();
+        let read = || {
+            let players = app.team(team.clone()).unwrap().players;
+            players.into_iter().find(|p| p.id == id).unwrap().form
+        };
+        let edit = |was: &PlayerForm, form: PlayerForm| {
+            app.edit_player(team.clone(), id.clone(), was.clone(), form, false)
+        };
+        let was = read();
+        // the other window: a note and a phone
+        let noted = PlayerForm {
+            notes: "ginocchio".into(),
+            phone: "333 123 4567".into(),
+            phone_country: CountryCode::known("IT"),
+            ..was.clone()
+        };
+        edit(&was, noted).unwrap();
+        // this one, open since before: the number
+        let numbered = PlayerForm {
+            number: " 9 ".into(),
+            ..was.clone()
+        };
+        edit(&was, numbered).unwrap();
+        let now = read();
+        assert_eq!(
+            (now.number.as_str(), now.notes.as_str(), now.phone.as_str()),
+            ("9", "ginocchio", "3331234567")
+        );
+
+        // the notes too, that changed since: told, the height isn't saved
+        let both = PlayerForm {
+            notes: "caviglia".into(),
+            height_cm: "181".into(),
+            ..was.clone()
+        };
+        match edit(&was, both).unwrap_err() {
+            MobileError::InvalidPlayer { field, reason } => {
+                assert_eq!(
+                    (field, reason.as_str()),
+                    (PlayerField::Notes, FIELD_CHANGED)
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(read(), now);
+        // the same note written in both isn't a conflict
+        let same = PlayerForm {
+            notes: "ginocchio ".into(),
+            ..was.clone()
+        };
+        edit(&was, same).unwrap();
+        // a number given to another player meanwhile
+        app.save_player(team.clone(), None, player("Bea", "7"), false)
+            .unwrap();
+        let taken = PlayerForm {
+            number: "7".into(),
+            ..now.clone()
+        };
+        assert!(matches!(
+            edit(&now, taken).unwrap_err(),
+            MobileError::InvalidPlayer {
+                field: PlayerField::Number,
+                ..
+            }
+        ));
+        assert_eq!(read(), now);
+    }
+
+    /// A form left open doesn't bring back who was removed from the team; a
+    /// person chosen in the registry comes back, with what changed since.
+    #[test]
+    fn a_form_left_open_does_not_bring_a_player_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let team = app.save_team(None, form("Cortona")).unwrap();
+        let other = app.save_team(None, form("Livorno")).unwrap();
+        let id = app
+            .save_player(team.clone(), None, player("Anna", "7"), false)
+            .unwrap();
+        let person = parse_id(&id).unwrap();
+        let read = |team: &str| {
+            let players = app.team(team.to_string()).unwrap().players;
+            players.into_iter().find(|p| p.id == id).map(|p| p.form)
+        };
+        let was = read(&team).unwrap();
+        app.remove_player(team.clone(), id.clone()).unwrap();
+        let noted = PlayerForm {
+            notes: "x".into(),
+            ..was.clone()
+        };
+        let told = app
+            .edit_player(team.clone(), id.clone(), was.clone(), noted, false)
+            .unwrap_err();
+        assert_eq!(
+            told.to_string(),
+            "Questo giocatore è stato tolto dalla squadra nel frattempo: chiudi senza salvare \
+             e aggiungilo di nuovo se serve."
+        );
+        assert_eq!(read(&team), None);
+
+        // offered by the registry in two windows; the other one adds them
+        // to another team, with a note
+        let offered = |team: &str| {
+            let all = app.existing_players(team.to_string()).unwrap();
+            all.into_iter().find(|p| p.id == person).unwrap().form
+        };
+        let (here, there) = (offered(&team), offered(&other));
+        let add = |team: &str, was: &PlayerForm, form: PlayerForm| {
+            app.edit_player(team.to_string(), id.clone(), was.clone(), form, false)
+        };
+        let filled = |was: &PlayerForm, number: &str, notes: &str| PlayerForm {
+            number: number.into(),
+            role: Some(RoleEnum::Setter),
+            notes: notes.into(),
+            ..was.clone()
+        };
+        add(&other, &there, filled(&there, "4", "ginocchio")).unwrap();
+        add(&team, &here, filled(&here, "8", "")).unwrap();
+        let back = read(&team).unwrap();
+        assert_eq!(
+            (back.number.as_str(), back.notes.as_str()),
+            ("8", "ginocchio")
+        );
+        assert_eq!(read(&other).unwrap().number, "4");
+    }
+
+    /// Two forms open on the same team.
+    #[test]
+    fn two_forms_of_a_team_keep_each_other_s_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let id = app.save_team(None, form("Cortona")).unwrap();
+        let read = || app.team(id.clone()).unwrap().form;
+        let was = read();
+        let named = |name: &str| TeamForm {
+            name: name.into(),
+            ..was.clone()
+        };
+        app.edit_team(id.clone(), was.clone(), named("Cortona Volley"))
+            .unwrap();
+        let aged = TeamForm {
+            year: "2031".into(),
+            ..was.clone()
+        };
+        app.edit_team(id.clone(), was.clone(), aged).unwrap();
+        let now = read();
+        assert_eq!(
+            (now.name.as_str(), now.year.as_str()),
+            ("Cortona Volley", "2031")
+        );
+        match app
+            .edit_team(id.clone(), was.clone(), named("Cortonese"))
+            .unwrap_err()
+        {
+            MobileError::InvalidTeam { field, reason } => {
+                assert_eq!((field, reason.as_str()), (TeamField::Name, FIELD_CHANGED));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(read(), now);
+    }
+
+    /// A form left open that changes the round: the notes, the date and the
+    /// substitutions saved since stay.
+    #[test]
+    fn a_form_of_a_match_left_open_keeps_what_was_saved_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let team = app.save_team(None, form("Cortona")).unwrap();
+        let ids: Vec<Uuid> = (1..=8)
+            .map(|n| {
+                let new = player(&format!("P{n}"), &n.to_string());
+                parse_id(&app.save_player(team.clone(), None, new, false).unwrap()).unwrap()
+            })
+            .collect();
+        let of = |n: u32| MatchForm {
+            notes: format!("nota {n}"),
+            roster: Some(ids.clone()),
+            ..match_form(
+                "Arezzo",
+                &format!("2026-10-{:02}T18:00:00+02:00", 10 + n),
+                &(6 + n).to_string(),
+            )
+        };
+        let m = app.save_match(team.clone(), None, of(0)).unwrap();
+        let read = || app.match_form(team.clone(), m.clone()).unwrap();
+        app.save_match(team.clone(), Some(m.clone()), of(1))
+            .unwrap();
+        let was = read();
+        app.save_match(team.clone(), Some(m.clone()), of(2))
+            .unwrap();
+        let round = MatchForm {
+            round: "3".into(),
+            ..was.clone()
+        };
+        app.edit_match(team.clone(), m.clone(), was, round).unwrap();
+        let now = read();
+        assert_eq!((now.notes, now.date), (of(2).notes, of(2).date));
+        assert_eq!((now.max_substitutions, now.round), ("8".into(), "3".into()));
+    }
+
+    /// Two forms open on the same match: the notes of one, the round and
+    /// the roster of the other.
+    #[test]
+    fn two_forms_of_a_match_keep_each_other_s_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let team = app.save_team(None, form("Cortona")).unwrap();
+        let ids: Vec<Uuid> = (1..=9)
+            .map(|n| {
+                let new = player(&format!("P{n}"), &n.to_string());
+                parse_id(&app.save_player(team.clone(), None, new, false).unwrap()).unwrap()
+            })
+            .collect();
+        let date = "2026-10-24T18:00:00+02:00";
+        let new = MatchForm {
+            roster: Some(ids.iter().take(8).copied().collect()),
+            ..match_form("Arezzo", date, "6")
+        };
+        let m = app.save_match(team.clone(), None, new).unwrap();
+        let read = || app.match_form(team.clone(), m.clone()).unwrap();
+        let edit = |was: &MatchForm, form: MatchForm| {
+            app.edit_match(team.clone(), m.clone(), was.clone(), form)
+        };
+        let toggled = |form: &MatchForm, n: usize| {
+            app.match_roster(
+                team.clone(),
+                Some(m.clone()),
+                form.clone(),
+                ids.get(n).copied(),
+            )
+            .unwrap()
+            .form
+        };
+        let numbered = |form: &MatchForm, n: usize, number: &str| {
+            app.correct_roster_number(
+                team.clone(),
+                Some(m.clone()),
+                form.clone(),
+                *ids.get(n).unwrap(),
+                number.into(),
+                Some(RoleEnum::Libero),
+            )
+            .unwrap()
+            .form
+        };
+        let was = read();
+        // the other window: the notes, the first off, the second with 22
+        edit(
+            &was,
+            MatchForm {
+                notes: "in casa".into(),
+                ..numbered(&toggled(&was, 0), 1, "22")
+            },
+        )
+        .unwrap();
+        // this one: the round, the ninth on, the third with 33
+        edit(
+            &was,
+            MatchForm {
+                round: "3".into(),
+                ..numbered(&toggled(&was, 8), 2, "33")
+            },
+        )
+        .unwrap();
+        let now = read();
+        assert_eq!((now.notes.as_str(), now.round.as_str()), ("in casa", "3"));
+        let on = |form: &MatchForm| {
+            let mut on: Vec<(usize, u8)> = form
+                .numbers
+                .iter()
+                .map(|n| (ids.iter().position(|id| *id == n.player).unwrap(), n.number))
+                .collect();
+            on.sort_unstable();
+            on
+        };
+        assert_eq!(
+            on(&now),
+            [
+                (1, 22),
+                (2, 33),
+                (3, 4),
+                (4, 5),
+                (5, 6),
+                (6, 7),
+                (7, 8),
+                (8, 9)
+            ]
+        );
+
+        // the same thing changed in both: the field is told
+        let conflicts = [
+            (
+                MatchForm {
+                    notes: "fuori".into(),
+                    ..was.clone()
+                },
+                MatchField::Notes,
+            ),
+            (numbered(&was, 1, "23"), MatchField::Roster),
+            (toggled(&was, 1), MatchField::Roster),
+            (numbered(&was, 0, "24"), MatchField::Roster),
+        ];
+        for (form, expected) in conflicts {
+            match edit(&was, form).unwrap_err() {
+                MobileError::InvalidMatch { field, reason } => {
+                    assert_eq!((field, reason.as_str()), (expected, FIELD_CHANGED));
+                }
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(read(), now);
+        }
+        // nothing changed here: nothing changes
+        edit(&was, was.clone()).unwrap();
+        assert_eq!(read(), now);
+    }
+
+    /// The roster of B, chosen from two forms: the second first roster is
+    /// told, then each keeps the changes of the other.
+    #[test]
+    fn two_rosters_of_b_keep_each_other_s_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let team = app.save_team(None, form("Cortona")).unwrap();
+        let b = app.save_team(None, form("Livorno")).unwrap();
+        let mut ids = vec![];
+        for t in [&team, &b] {
+            for n in 1..=9 {
+                let new = player(&format!("P{n}"), &n.to_string());
+                let id = app.save_player(t.clone(), None, new, false).unwrap();
+                if *t == b {
+                    ids.push(parse_id(&id).unwrap());
+                }
+            }
+        }
+        let on_both = |date: &str| {
+            let new = MatchForm {
+                opponent_team: Some(parse_id(&b).unwrap()),
+                both: true,
+                ..match_form("Livorno", date, "6")
+            };
+            app.save_match(team.clone(), None, new).unwrap()
+        };
+        // the previous match, with only the first seven and the 1 as 11
+        let previous = on_both("2026-10-17T18:00:00+02:00");
+        let first = MatchForm {
+            roster: Some(ids.iter().take(7).copied().collect()),
+            numbers: vec![RosterNumber {
+                player: *ids.first().unwrap(),
+                number: 11,
+                role: Some(RoleEnum::Libero),
+            }],
+            ..MatchForm::default()
+        };
+        app.save_roster_of_b(team.clone(), previous, first).unwrap();
+
+        let m = on_both("2026-10-24T18:00:00+02:00");
+        let read = || app.roster_form_of_b(team.clone(), m.clone()).unwrap();
+        let shown = |form: &MatchForm, toggled: Option<usize>| {
+            app.roster_of_b(
+                team.clone(),
+                m.clone(),
+                form.clone(),
+                toggled.and_then(|n| ids.get(n).copied()),
+            )
+            .unwrap()
+        };
+        let edit = |was: &MatchForm, form: MatchForm| {
+            app.edit_roster_of_b(team.clone(), m.clone(), was.clone(), form)
+        };
+        let on = || {
+            let mut on: Vec<usize> = read()
+                .roster
+                .unwrap_or_default()
+                .iter()
+                .map(|p| ids.iter().position(|id| id == p).unwrap())
+                .collect();
+            on.sort_unstable();
+            on
+        };
+        let none = read();
+        assert_eq!(none.roster, None);
+        // it starts from the previous match: here with the eighth
+        let before = shown(&none, None).form;
+        edit(&none, shown(&none, Some(7)).form).unwrap();
+        assert_eq!(on(), [0, 1, 2, 3, 4, 5, 6, 7]);
+        // another first roster, from a form open since before
+        assert!(matches!(
+            edit(&none, before).unwrap_err(),
+            MobileError::InvalidMatch {
+                field: MatchField::Roster,
+                ..
+            }
+        ));
+        // opened again it's the one saved, not the previous match's, and
+        // who isn't on it can be put on
+        let was = read();
+        let again = shown(&was, None);
+        assert_eq!(again.players.iter().filter(|p| p.chosen).count(), 8);
+        assert_eq!(again.players.len(), 9);
+        edit(&was, shown(&was, Some(8)).form).unwrap();
+        edit(&was, shown(&was, Some(6)).form).unwrap();
+        assert_eq!(on(), [0, 1, 2, 3, 4, 5, 7, 8]);
+    }
+
+    /// Two sessions, or a session and a correction, open on the same set:
+    /// the second to save finds it changed, and nothing saved is lost.
+    #[test]
+    fn a_set_changed_elsewhere_is_not_written_over() {
+        for both in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let app = app(&dir, "it");
+            let (team, m) = set_started_on_both_sides(&app);
+            if !both {
+                sql(
+                    &dir,
+                    "UPDATE matches SET scouting = 'a';
+                     UPDATE set_lineups SET deleted = 1 WHERE side = 'b'",
+                );
+            }
+            let open = || app.scouting(team.clone(), m.clone()).unwrap();
+            let events = || {
+                app.set_events(team.clone(), m.clone(), 1)
+                    .map(|set| (set.both, set.events))
+                    .unwrap()
+            };
+            let ace = |s: &Scouting| s.choose_eval(EvalEnum::Perfect);
+            let first = open();
+            ace(&first).unwrap();
+
+            // an old undo and an old touch, the other session a touch ahead
+            let (old, ahead) = (open(), open());
+            let correction = app.correction(team.clone(), m.clone(), 1, 0).unwrap();
+            ace(&ahead).unwrap();
+            let saved = events();
+            let told = |e: Option<MobileError>| {
+                let why = "Questo set è cambiato nel frattempo: esci e riaprilo per continuare.";
+                assert_eq!(e.unwrap().to_string(), why);
+            };
+            told(ace(&old).err());
+            told(first.undo().err());
+            told(app.save_correction(correction).err());
+            assert_eq!(events(), saved);
+            assert_eq!(
+                app.match_details(team.clone(), m.clone()).unwrap().sets,
+                vec![SetScore {
+                    number: 1,
+                    us: 2,
+                    them: 0,
+                    over: false
+                }]
+            );
+            // the one that is up to date goes on
+            ace(&ahead).unwrap();
+
+            // a removed set isn't made again by a correction left open, nor
+            // by a session
+            let correction = app.correction(team.clone(), m.clone(), 1, 0).unwrap();
+            sql(&dir, "UPDATE sets SET deleted = 1");
+            assert!(app.save_correction(correction).is_err());
+            assert!(ace(&ahead).is_err());
+            let sets = app.match_details(team.clone(), m.clone()).unwrap().sets;
+            assert_eq!(sets, vec![]);
+            sql(&dir, "UPDATE sets SET deleted = 0");
+
+            // a match removed with a session open on it
+            let open_still = open();
+            app.delete_match(team.clone(), m.clone()).unwrap();
+            assert!(ace(&open_still).is_err());
+            sql(&dir, "UPDATE matches SET deleted = 0");
+            assert_eq!(events().1.len(), 3 * saved.1.len() / 2);
+        }
+    }
+
+    /// The last point of a set isn't undone once the next set is started,
+    /// nor the next set started once it's undone: never two in progress.
+    #[test]
+    fn there_are_never_two_sets_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let (team, m) = match_with_a_set(&app);
+        let sets = || -> Vec<(u8, u8, bool)> {
+            let sets = app.match_details(team.clone(), m.clone()).unwrap().sets;
+            sets.iter().map(|s| (s.number, s.us, s.over)).collect()
+        };
+        let session = started_set(&app, &team, &m);
+        for _ in 0..25 {
+            session.choose_eval(EvalEnum::Perfect).unwrap();
+        }
+        assert_eq!(sets(), vec![(1, 25, true)]);
+        let start = ready_set(&app, &team, &m);
+        session.undo().unwrap();
+        assert!(app.start_set(start).is_err());
+        assert_eq!(sets(), vec![(1, 24, false)]);
+        session.choose_eval(EvalEnum::Perfect).unwrap();
+        assert_eq!(sets(), vec![(1, 25, true)]);
+        app.start_set(ready_set(&app, &team, &m)).unwrap();
+        assert!(session.undo().is_err());
+        assert_eq!(sets(), vec![(1, 25, true), (2, 0, false)]);
+    }
+
+    /// Only the case of the name of the removed B changed in the form: it's
+    /// still B, back in the match with its team.
+    #[test]
+    fn a_removed_team_b_stays_whatever_the_case_of_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let (team, m) = set_started_on_both_sides(&app);
+        sql(
+            &dir,
+            "UPDATE matches SET scouting = 'a';
+             UPDATE set_lineups SET deleted = 1 WHERE side = 'b'",
+        );
+        let b = team_named(&app, "Livorno");
+        app.delete_team(b.clone()).unwrap();
+        let form = app.match_form(team.clone(), m.clone()).unwrap();
+        let written = MatchForm {
+            opponent: " LIVORNO".into(),
+            opponent_team: None,
+            ..form
+        };
+        app.save_match(team, Some(m.clone()), written).unwrap();
+        sql(&dir, "UPDATE teams SET deleted = 0");
+        assert!(app.match_details(b, m).unwrap().scouted_by.is_some());
+    }
+
+    /// Its team A removed, B sees the match, with its own statistics when
+    /// both are scouted, and may only delete it.
+    #[test]
+    fn a_match_whose_team_a_is_removed_is_seen_by_b() {
+        for both in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let app = app(&dir, "it");
+            let (team, m) = set_started_on_both_sides(&app);
+            app.scouting(team.clone(), m.clone())
+                .unwrap()
+                .choose_eval(EvalEnum::Perfect)
+                .unwrap();
+            if !both {
+                sql(
+                    &dir,
+                    "UPDATE matches SET scouting = 'a';
+                     UPDATE events SET deleted = 1 WHERE side = 'b';
+                     UPDATE set_lineups SET deleted = 1 WHERE side = 'b'",
+                );
+            }
+            let b = team_named(&app, "Livorno");
+            let before = app.match_details(b.clone(), m.clone()).unwrap();
+            assert_eq!((before.both_sides, &before.notice), (both, &None));
+            let stats = || {
+                app.match_stats(
+                    team.clone(),
+                    m.clone(),
+                    MatchSide::B,
+                    StatsScope::Match,
+                    DetailFilter::default(),
+                )
+                .ok()
+            };
+            let of_b = stats();
+            assert_eq!(of_b.is_some(), both);
+
+            app.delete_team(team.clone()).unwrap();
+            let why = match both {
+                true => {
+                    "Cortona è stata eliminata: di questa partita restano il risultato e le \
+                     statistiche di Livorno."
+                }
+                false => {
+                    "Cortona è stata eliminata: di questa partita, che aveva scoutizzato, resta \
+                     il risultato visto da Livorno."
+                }
+            };
+            let after = app.match_details(b.clone(), m.clone()).unwrap();
+            assert_eq!(
+                after,
+                MatchDetails {
+                    scouted_by: Some(ScoutedBy {
+                        team_id: team.clone(),
+                        team_name: "Cortona".into(),
+                        removed: true,
+                    }),
+                    notice: Some(why.into()),
+                    ..before
+                }
+            );
+            assert_eq!(stats(), of_b);
+            assert!(app.match_details(team.clone(), m.clone()).is_err());
+            assert!(app.scouting(team.clone(), m.clone()).is_err());
+            assert!(app.export_match(b.clone(), m.clone()).is_err());
+            assert_eq!(app.team_removal(b.clone()).unwrap().unfinished, None);
+
+            app.delete_match(b.clone(), m.clone()).unwrap();
+            assert!(app.matches(b).unwrap().is_empty());
+        }
+    }
+
+    fn team_named(app: &Scout4All, wanted: &str) -> String {
+        app.teams()
+            .unwrap()
+            .into_iter()
+            .find_map(|t| match t {
+                TeamListing::Team { id, name, .. } if name == wanted => Some(id),
+                _ => None,
+            })
+            .unwrap()
     }
 
     /// The analysis and the clips of a team narrowed to a competition: the
@@ -9860,6 +11073,12 @@ pub(crate) mod tests {
     }
 
     fn started_set(app: &Scout4All, team: &str, m: &str) -> Arc<Scouting> {
+        app.start_set(ready_set(app, team, m)).unwrap();
+        app.scouting(team.into(), m.into()).unwrap()
+    }
+
+    /// The next set, ready to start.
+    fn ready_set(app: &Scout4All, team: &str, m: &str) -> Arc<SetStart> {
         let ids: Vec<String> = app
             .team(team.into())
             .unwrap()
@@ -9874,8 +11093,7 @@ pub(crate) mod tests {
         }
         start.choose_setter(Some(ids[0].clone())).unwrap();
         start.choose_libero(Some(ids[6].clone())).unwrap();
-        app.start_set(start).unwrap();
-        app.scouting(team.into(), m.into()).unwrap()
+        start
     }
 
     /// A match against a team of seven scouted on both sides, its first set
@@ -10422,6 +11640,7 @@ pub(crate) mod tests {
             vec![MatchListing::Unreadable {
                 folder: m,
                 reason: Some("set 1, row 2: OF after S/ isn't valid in this version".into()),
+                deletable: true,
             }]
         );
     }
@@ -10818,6 +12037,7 @@ pub(crate) mod tests {
             number,
             us: 25,
             them: 0,
+            over: true,
         };
         assert_eq!(
             result,
@@ -11101,7 +12321,8 @@ pub(crate) mod tests {
             vec![SetScore {
                 number: 1,
                 us: 25,
-                them: 0
+                them: 0,
+                over: true,
             }]
         );
         assert!(app.scouting(team, m).is_err());
@@ -12764,7 +13985,8 @@ pub(crate) mod tests {
             vec![SetScore {
                 number: 1,
                 us: 3,
-                them: 1
+                them: 1,
+                over: false,
             }]
         );
         // there already: no team left to take it
@@ -12895,6 +14117,49 @@ pub(crate) mod tests {
         // sent in the meantime
         sql(&dir, "DELETE FROM upload_queue");
         let correction = app.correction(team, m.clone(), 1, 0).unwrap();
+        app.save_correction(correction).unwrap();
+        assert_eq!(queued(&dir), vec![(m, 0)]);
+    }
+
+    /// A match that came from a file is sent by who scouted it: never from
+    /// here, not even corrected. One waiting already goes.
+    #[test]
+    fn a_correction_of_a_match_from_a_file_is_not_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        app.accept_terms().unwrap();
+        let (team, m) = won_match(&app);
+        let correct = |app: &Scout4All| {
+            let correction = app.correction(team.clone(), m.clone(), 1, 0).unwrap();
+            app.save_correction(correction).unwrap();
+        };
+        sql(
+            &dir,
+            "DELETE FROM upload_queue; DELETE FROM matches_born_here",
+        );
+        correct(&app);
+        assert_eq!(queued(&dir), vec![]);
+        // of a version before this one, waiting for the network
+        sql(
+            &dir,
+            &format!("INSERT INTO upload_queue VALUES ('{m}', 0, 1, 3)"),
+        );
+        correct(&app);
+        assert_eq!(queued(&dir), vec![(m.clone(), 3)]);
+    }
+
+    /// The match over while the correction was open: queued again too.
+    #[test]
+    fn a_correction_open_since_before_the_end_queues_the_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        app.accept_terms().unwrap();
+        let (team, m) = won_match(&app);
+        // as before its end
+        sql(&dir, "UPDATE sets SET deleted = 1 WHERE number = 3");
+        sql(&dir, "DELETE FROM match_summary; DELETE FROM upload_queue");
+        let correction = app.correction(team, m.clone(), 1, 0).unwrap();
+        sql(&dir, "UPDATE sets SET deleted = 0");
         app.save_correction(correction).unwrap();
         assert_eq!(queued(&dir), vec![(m, 0)]);
     }

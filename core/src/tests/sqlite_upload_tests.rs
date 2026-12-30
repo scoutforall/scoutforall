@@ -200,6 +200,11 @@ mod tests {
             *self.0.lock().unwrap() = serde_json::to_vec(queue).unwrap();
             Ok(())
         }
+
+        /// Every match of the files is there.
+        async fn drop_gone(&self, _: &Uuid, _: &str) -> Result<bool, AppError> {
+            Ok(false)
+        }
     }
 
     /// Every match of the files, by team and folder, as uploaded from
@@ -601,6 +606,57 @@ mod tests {
         );
         assert_eq!(api.requests(), Vec::<String>::new());
         assert_eq!(in_database(&db).await.len(), 1);
+    }
+
+    /// The team removed once its match is chosen, and imported again before
+    /// the queue is written: the match isn't sent, and still waits.
+    #[tokio::test]
+    async fn a_team_back_while_sending_keeps_its_match_in_the_queue() {
+        struct Meanwhile {
+            db: Database,
+            uploads: SqliteUploads,
+            /// what happens once the read failed
+            then: String,
+        }
+        #[async_trait]
+        impl UploadSource for Meanwhile {
+            async fn read(&self, team_id: &Uuid, match_id: &str) -> Result<ToUpload, AppError> {
+                execute(&self.db, "UPDATE teams SET deleted = 1");
+                let read = self.uploads.read(team_id, match_id).await;
+                assert!(read.is_err());
+                execute(&self.db, &self.then);
+                read
+            }
+        }
+        let api = FakeApi::start().await;
+        let back = "UPDATE teams SET deleted = 0";
+        for (then, step, left) in [
+            // back; still removed; back without the match
+            (back.to_string(), UploadStep::Failed, 2),
+            (String::new(), UploadStep::Failed, 2),
+            (
+                format!("{back}; UPDATE matches SET deleted = 1"),
+                UploadStep::Dropped,
+                1,
+            ),
+        ] {
+            let db = migrated_v018().await;
+            let queue = QueueManager::new(
+                Arc::new(SqliteQueue::new(db.clone())),
+                Arc::new(SqliteQueue::new(db.clone())),
+            );
+            let source = Meanwhile {
+                db: db.clone(),
+                uploads: SqliteUploads::new(db.clone(), en()),
+                then,
+            };
+            let provider = Scout4AllServerAddonsProvider::new(&api.url);
+            let done = upload_next(&source, &queue, &provider).await.unwrap();
+            assert_eq!(done, step);
+            execute(&db, back);
+            assert_eq!(in_database(&db).await.len(), left);
+        }
+        assert_eq!(api.requests(), Vec::<String>::new());
     }
 
     /// The training of the team stays on the device (TODO/021 §2): with

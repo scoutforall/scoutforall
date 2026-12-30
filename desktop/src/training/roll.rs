@@ -20,7 +20,7 @@ use {
     scout4all_keys::{BACK_KEY, KeyCombination, key},
     scout4all_mobile::{
         MobileError, Scout4All,
-        training::{AttendanceRowRecord, GuestChoice},
+        training::{AttendanceRowRecord, AttendanceSheetRecord, GuestChoice},
     },
 };
 
@@ -67,6 +67,8 @@ enum Over {
 pub struct Roll {
     session_id: String,
     team_id: String,
+    /// the sheet as it was read: what differs was changed here
+    read: AttendanceSheetRecord,
     rows: Vec<AttendanceRowRecord>,
     selected: usize,
     over: Option<Over>,
@@ -98,7 +100,8 @@ impl Roll {
         Ok(Roll {
             session_id,
             team_id,
-            rows: sheet.rows,
+            rows: sheet.rows.clone(),
+            read: sheet,
             selected: 0,
             over: None,
             error: None,
@@ -226,7 +229,11 @@ impl Roll {
     }
 
     fn save(&mut self, core: &Scout4All) -> Done {
-        match core.save_attendance(self.session_id.clone(), self.rows.clone()) {
+        match core.edit_attendance(
+            self.session_id.clone(),
+            self.read.clone(),
+            self.rows.clone(),
+        ) {
             Ok(()) => Done::Saved,
             Err(e) => {
                 self.error = Some(e.to_string());
@@ -528,5 +535,58 @@ impl Roll {
             .spacing(10),
             c,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {super::*, scout4all_mobile::training::SessionDraft};
+
+    /// Two windows on the same attendance: each writes its own players, one
+    /// changed in both is told by name.
+    #[test]
+    fn an_attendance_edited_in_two_windows_keeps_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let core =
+            Scout4All::for_tests(dir.path().to_string_lossy().into_owned(), "it".into()).unwrap();
+        let team = core.tutorial_team().unwrap();
+        let draft = SessionDraft {
+            start: Some("2030-03-04T18:00".into()),
+            ..core.new_session_draft()
+        };
+        let id = core.save_session(team.clone(), None, draft).unwrap().id;
+        let open = || Roll::new(&core, id.clone(), team.clone()).unwrap();
+        let (mut one, mut other, mut late) = (open(), open(), open());
+        let write = |roll: &mut Roll, row: usize, status: AttendanceStatus| {
+            roll.selected = row;
+            roll.set(status);
+            roll.save(&core)
+        };
+        assert!(matches!(
+            write(&mut one, 0, AttendanceStatus::Late),
+            Done::Saved
+        ));
+        assert!(matches!(
+            write(&mut other, 1, AttendanceStatus::Absent),
+            Done::Saved
+        ));
+        let saved = core.session_attendance(id.clone()).unwrap().rows;
+        let of = |row: usize| {
+            let person = &one.rows[row].person_id;
+            saved.iter().find(|r| r.person_id == *person).unwrap()
+        };
+        assert_eq!(
+            (of(0).status, of(1).status),
+            (AttendanceStatus::Late, AttendanceStatus::Absent)
+        );
+        assert!(matches!(
+            write(&mut late, 0, AttendanceStatus::Absent),
+            Done::Stay
+        ));
+        let why = late.error.clone().unwrap();
+        assert!(
+            why.starts_with(&format!("{}: Questo campo è cambiato", of(0).name)),
+            "{why}"
+        );
     }
 }

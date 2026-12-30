@@ -1114,7 +1114,7 @@ mod tests {
         let team_id = Uuid::parse_str(&team).unwrap();
         let videos = SqliteVideoProfiles(db.clone());
         let changed = moved.automatic();
-        videos.write(&team_id, &m.id, &changed).await.unwrap();
+        videos.write_now(&team_id, &m.id, &changed).await.unwrap();
         let rows_then = rows(&db);
 
         restore_video_folder(&device, "v0.18.0");
@@ -1135,7 +1135,7 @@ mod tests {
         assert_eq!(rows(&db), rows_then);
 
         // the video of the folder back in the app: the same, the folder goes
-        videos.write(&team_id, &m.id, &moved).await.unwrap();
+        videos.write_now(&team_id, &m.id, &moved).await.unwrap();
         let migrated = device.migrate(&db).await;
         assert_eq!((migrated.already, migrated.videos), (1, 0));
         assert_eq!(migrated.left, vec![]);

@@ -170,7 +170,7 @@ mod tests {
                     .unwrap();
                 for (side, event) in &touches {
                     p.set_writer
-                        .append_touch(&m, 1, *side, event)
+                        .append_touch_now(&m, 1, *side, event)
                         .await
                         .unwrap();
                 }

@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -525,6 +526,27 @@ fun CycleFormScreen(
     }
 }
 
+private val CycleDraftSaver = listSaver<CycleDraft, String?>(
+    save = { listOf(it.title, it.start, it.weeks, it.end, it.objectives, it.notes, it.parent) },
+    restore = {
+        CycleDraft(
+            title = it[0].orEmpty(),
+            start = it[1],
+            weeks = it[2].orEmpty(),
+            end = it[3],
+            objectives = it[4].orEmpty(),
+            notes = it[5].orEmpty(),
+            parent = it[6],
+        )
+    },
+)
+
+/** The fields of a cycle that tell what is wrong under themselves. */
+private val CYCLE_FIELDS = arrayOf(
+    TrainingField.TITLE, TrainingField.START, TrainingField.END, TrainingField.WEEKS, TrainingField.PARENT,
+    TrainingField.OBJECTIVES, TrainingField.NOTES,
+)
+
 @Composable
 private fun CycleFields(
     teamId: String,
@@ -538,6 +560,9 @@ private fun CycleFields(
 ) {
     val app = LocalContext.current.applicationContext as Scout4AllApplication
     val scope = rememberCoroutineScope()
+    // the draft as it was read, kept with what was written on it: what
+    // differs was changed here
+    val read = rememberSaveable(saver = CycleDraftSaver) { draft }
     val first = remember {
         draft.start?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             ?: app.clock.today().let { today ->
@@ -570,20 +595,17 @@ private fun CycleFields(
         scope.launch {
             failure = try {
                 val saved = app.core {
-                    it.saveCycle(
-                        teamId, level, cycleId,
-                        draft.copy(
-                            title = title,
-                            start = start?.toString(),
-                            weeks = weeks,
-                            end = end?.toString(),
-                            objectives = objectives,
-                            notes = notes,
-                            parent = parent,
-                        ),
-                        children,
-                        detach,
+                    val written = CycleDraft(
+                        title = title,
+                        start = start?.toString(),
+                        weeks = weeks,
+                        end = end?.toString(),
+                        objectives = objectives,
+                        notes = notes,
+                        parent = parent,
                     )
+                    if (cycleId == null) it.saveCycle(teamId, level, null, written, children, detach)
+                    else it.editCycle(level, cycleId, read, written, detach)
                 }
                 onSaved(saved.id)
                 null
@@ -608,6 +630,8 @@ private fun CycleFields(
                 Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.tr_session_title)) },
                 singleLine = true,
+                isError = ErrorFor(failure, TrainingField.TITLE) != null,
+                supportingText = noteOf(ErrorFor(failure, TrainingField.TITLE)),
             )
             DayField(stringResource(R.string.tr_cycle_start), start, onDay = { d -> edit { start = d } }, error = ErrorFor(failure, TrainingField.START), busy = busyDays)
             if (level == Level.PROGRAM) {
@@ -626,12 +650,13 @@ private fun CycleFields(
                             parent = id
                         }
                     },
+                    error = ErrorFor(failure, TrainingField.PARENT),
                 )
             }
-            Lines(R.string.tr_objectives, objectives) { edit { objectives = it } }
-            NotesField(notes) { edit { notes = it } }
+            Lines(R.string.tr_objectives, objectives, ErrorFor(failure, TrainingField.OBJECTIVES)) { edit { objectives = it } }
+            NotesField(notes, ErrorFor(failure, TrainingField.NOTES)) { edit { notes = it } }
         }
-        FailureDialog(failure.elsewhere(TrainingField.START, TrainingField.END, TrainingField.WEEKS)) { failure = null }
+        FailureDialog(failure.elsewhere(*CYCLE_FIELDS)) { failure = null }
         Button(
             onClick = { save(false) },
             enabled = !busy,

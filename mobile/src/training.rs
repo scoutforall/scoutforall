@@ -2,10 +2,10 @@
 //! attendance, series, duplicates, cycles, the agenda, the totals and the
 //! sheets. The dates travel as text: `YYYY-MM-DD` a day, `YYYY-MM-DDTHH:MM`
 //! a moment (local, without offset, as the core keeps them).
-use super::{MatchStanding, MobileError, Scout4All, failed, parse_id};
+use super::{MatchStanding, MobileError, Scout4All, failed, parse_id, venues::venue_field};
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use scout4all_core::{
-    errors::AppError,
+    errors::{AppError, FormError},
     providers::{
         sqlite::{persons::SqlitePersons, training::SqliteTraining, venues::SqliteVenues},
         training_agenda::TrainingAgenda,
@@ -19,17 +19,18 @@ use scout4all_core::{
         training::{Context, SessionOptions, microcycle_sheet, session_sheet},
     },
     training::{
-        Activity, ActivityHit, ActivityStatus, AttendanceInput, AttendanceRow, AttendanceStatus,
-        Move, SessionInput, SessionStatus, TrainingSession,
+        Activity, ActivityHit, ActivityStatus, AttendanceInput, AttendanceRow, AttendanceSheet,
+        AttendanceStatus, Move, SessionInput, SessionStatus, TrainingSession,
         agenda::{
             AgendaEvent, AgendaItem, MatchState, Period, appointments, busy_days, by_day, hours,
             lanes,
         },
         cycles::{
-            Child, Cycle, CycleForm, Level, Span, Window, proposed_container, proposed_microcycle,
+            Child, Cycle, CycleForm, CycleFormError, Level, Span, Window, proposed_container,
+            proposed_microcycle,
         },
         duplicate::{DuplicateCycleInput, DuplicateInput},
-        form::{ActivityForm, ActivityFormError, SessionForm, SessionFormError},
+        form::{ActivityForm, ActivityFormError, SessionForm, SessionFormError, TrainingPart},
         overlap::{Slot, SlotKind},
         series::{Band, SeriesEdit, SeriesInput, SeriesScope},
         totals::{AttendanceReport, Scope, Totals},
@@ -104,6 +105,55 @@ pub enum TrainingField {
     Coordinates,
     /// the link of the map of a gym
     MapLink,
+    Venue,
+    Title,
+    Objectives,
+    Notes,
+    FinalRemarks,
+    Microcycle,
+    Status,
+    Description,
+    /// the cycle that holds a cycle
+    Parent,
+    Address,
+    Pinned,
+}
+
+impl From<TrainingPart> for TrainingField {
+    fn from(part: TrainingPart) -> Self {
+        match part {
+            TrainingPart::Start | TrainingPart::Window => TrainingField::Start,
+            TrainingPart::Duration => TrainingField::Duration,
+            TrainingPart::ActualDuration => TrainingField::ActualDuration,
+            TrainingPart::Venue => TrainingField::Venue,
+            TrainingPart::Title => TrainingField::Title,
+            TrainingPart::Objectives => TrainingField::Objectives,
+            TrainingPart::Notes => TrainingField::Notes,
+            TrainingPart::FinalRemarks => TrainingField::FinalRemarks,
+            TrainingPart::Microcycle => TrainingField::Microcycle,
+            TrainingPart::Status => TrainingField::Status,
+            TrainingPart::Name => TrainingField::Name,
+            TrainingPart::Description => TrainingField::Description,
+            TrainingPart::Planned => TrainingField::Planned,
+            TrainingPart::Actual => TrainingField::Actual,
+            TrainingPart::Parent => TrainingField::Parent,
+            TrainingPart::Address => TrainingField::Address,
+            TrainingPart::MapLink => TrainingField::MapLink,
+            TrainingPart::Coordinates => TrainingField::Coordinates,
+            TrainingPart::Pinned => TrainingField::Pinned,
+        }
+    }
+}
+
+/// The field an error of a form of the training is about, if of one.
+pub(crate) fn form_field(e: &FormError) -> Option<TrainingField> {
+    match e {
+        FormError::Session(e) => Some(session_form_field(*e)),
+        FormError::Activity(e) => Some(activity_form_field(*e)),
+        FormError::Cycle(e) => Some(cycle_form_field(*e)),
+        FormError::Venue(e) => Some(venue_field(*e)),
+        FormError::Competition(_) | FormError::Attendance { .. } => None,
+    }
 }
 
 /// A session, as saved.
@@ -761,6 +811,7 @@ fn session_form_field(e: SessionFormError) -> TrainingField {
         SessionFormError::InvalidStart => TrainingField::Start,
         SessionFormError::InvalidDuration => TrainingField::Duration,
         SessionFormError::InvalidActualDuration => TrainingField::ActualDuration,
+        SessionFormError::Changed(part) => part.into(),
     }
 }
 
@@ -769,6 +820,16 @@ fn activity_form_field(e: ActivityFormError) -> TrainingField {
         ActivityFormError::EmptyName => TrainingField::Name,
         ActivityFormError::InvalidPlanned => TrainingField::Planned,
         ActivityFormError::InvalidActual => TrainingField::Actual,
+        ActivityFormError::Changed(part) => part.into(),
+    }
+}
+
+fn cycle_form_field(e: CycleFormError) -> TrainingField {
+    match e {
+        CycleFormError::InvalidStart => TrainingField::Start,
+        CycleFormError::InvalidWeeks => TrainingField::Weeks,
+        CycleFormError::InvalidEnd => TrainingField::End,
+        CycleFormError::Changed(part) => part.into(),
     }
 }
 
@@ -805,8 +866,35 @@ impl Scout4All {
         Ok(session_draft_of(&SessionForm::of(&session)))
     }
 
-    /// Creates a session of the team (no `session_id`) or updates the one
-    /// with it. A session that overlaps another or a match: `Overlap`.
+    /// Saves what was changed in `draft` since it was `read`, on the
+    /// session as it's now; its time, duration and gym, when changed, also
+    /// to the other planned sessions of its series the scope reaches. The
+    /// same field changed elsewhere meanwhile is an error of that field; an
+    /// overlap stops everything (`Overlap`): nothing is saved.
+    pub fn edit_session(
+        &self,
+        session_id: String,
+        read: SessionDraft,
+        draft: SessionDraft,
+        scope: SeriesScope,
+    ) -> Result<SessionRecord, MobileError> {
+        let written = self.runtime.block_on(self.training().edit_session(
+            &parse_id(&session_id)?,
+            &session_form_of(read)?,
+            &session_form_of(draft)?,
+            scope,
+        ))?;
+        let now = self.clock.now();
+        written
+            .first()
+            .map(|s| session_record(s, now))
+            .ok_or_else(|| failed(format!("session {session_id}")))
+    }
+
+    /// Creates a session of the team (no `session_id`), or lays the draft
+    /// down on the one with it: the apps save one being edited with
+    /// `edit_session`. A session that overlaps another or a match:
+    /// `Overlap`.
     pub fn save_session(
         &self,
         team_id: String,
@@ -826,13 +914,15 @@ impl Scout4All {
         Ok(session_record(&session, self.clock.now()))
     }
 
-    /// Whether saving the draft (or, with none, removing the session) asks
+    /// Whether saving the draft made from the one `read` (or, with none,
+    /// removing the session) asks
     /// "this, this and the following, the whole series": the session is in
     /// a series with other planned sessions, and the draft changes the time,
     /// the duration or the gym (what goes to the others).
     pub fn asks_series_scope(
         &self,
         session_id: String,
+        read: Option<SessionDraft>,
         draft: Option<SessionDraft>,
     ) -> Result<bool, MobileError> {
         let training = self.training();
@@ -851,41 +941,20 @@ impl Scout4All {
                         && s.status == SessionStatus::Planned
                 }),
         };
-        match (others, draft) {
+        match (others, read.zip(draft)) {
             (false, _) => Ok(false),
             (true, None) => Ok(true),
-            (true, Some(draft)) => {
-                let input = self.session_input(draft)?;
+            (true, Some((read, draft))) => {
+                let (read, draft) = (session_form_of(read)?, session_form_of(draft)?);
+                let input = SessionForm::merged(&read, &draft, &SessionForm::of(&session))
+                    .and_then(SessionForm::validate)
+                    .map_err(|e| AppError::from(FormError::Session(e)))?;
                 Ok(
                     !SeriesEdit::between(&session, input.start, input.duration_min, input.venue_id)
                         .is_empty(),
                 )
             }
         }
-    }
-
-    /// Saves the session, and its time, duration and gym to the other
-    /// planned sessions of its series the scope reaches. An overlap stops
-    /// everything (`Overlap`).
-    pub fn save_session_in_series(
-        &self,
-        session_id: String,
-        draft: SessionDraft,
-        scope: SeriesScope,
-    ) -> Result<SessionRecord, MobileError> {
-        let input = self.session_input(draft)?;
-        let written = self
-            .runtime
-            .block_on(self.training().update_session_in_series(
-                &parse_id(&session_id)?,
-                input,
-                scope,
-            ))?;
-        let now = self.clock.now();
-        written
-            .first()
-            .map(|s| session_record(s, now))
-            .ok_or_else(|| failed(format!("session {session_id}")))
     }
 
     /// Cancels the session, or reopens it (planned).
@@ -984,27 +1053,38 @@ impl Scout4All {
         Ok(hits.iter().map(hit_record).collect())
     }
 
-    /// Adds an activity at the end of the session (no `activity_id`) or
-    /// updates the one with it.
+    /// Saves what was changed in `draft` since it was `read`, on the
+    /// activity as it's now; as `edit_session`.
+    pub fn edit_activity(
+        &self,
+        activity_id: String,
+        read: ActivityDraft,
+        draft: ActivityDraft,
+    ) -> Result<ActivityRecord, MobileError> {
+        let activity = self.runtime.block_on(self.training().edit_activity(
+            &parse_id(&activity_id)?,
+            &activity_form_of(read),
+            &activity_form_of(draft),
+        ))?;
+        Ok(activity_record(&activity))
+    }
+
+    /// Adds an activity at the end of the session (no `activity_id`), or
+    /// lays the draft down on the one with it: the apps save one being
+    /// edited with `edit_activity`.
     pub fn save_activity(
         &self,
         session_id: String,
         activity_id: Option<String>,
         draft: ActivityDraft,
     ) -> Result<ActivityRecord, MobileError> {
-        let input = ActivityForm {
-            name: draft.name,
-            description: draft.description,
-            planned: draft.planned,
-            actual: draft.actual,
-            notes: draft.notes,
-            status: draft.status,
-        }
-        .validate()
-        .map_err(|e| MobileError::InvalidTraining {
-            field: activity_form_field(e),
-            reason: e.message(self.language.labels()),
-        })?;
+        let input =
+            activity_form_of(draft)
+                .validate()
+                .map_err(|e| MobileError::InvalidTraining {
+                    field: activity_form_field(e),
+                    reason: e.message(self.language.labels()),
+                })?;
         let training = self.training();
         let activity = match activity_id {
             Some(id) => self
@@ -1094,26 +1174,36 @@ impl Scout4All {
             .collect())
     }
 
-    /// Saves exactly these rows as the attendance of the session.
+    /// Saves what was changed in `rows` since the sheet was `read`, player
+    /// by player, on the attendance as it's now. Of a player changed
+    /// elsewhere too, an error that names them, and nothing is saved.
+    pub fn edit_attendance(
+        &self,
+        session_id: String,
+        read: AttendanceSheetRecord,
+        rows: Vec<AttendanceRowRecord>,
+    ) -> Result<(), MobileError> {
+        let read = AttendanceSheet {
+            recorded: read.recorded,
+            rows: attendance_rows(read.rows)?,
+        };
+        let rows = inputs_of(&attendance_rows(rows)?);
+        Ok(self.runtime.block_on(self.training().edit_attendance(
+            &parse_id(&session_id)?,
+            &read,
+            &rows,
+        ))?)
+    }
+
+    /// Saves exactly these rows as the attendance of the session, whatever
+    /// it is now: the apps save the ones the user changed with
+    /// `edit_attendance`.
     pub fn save_attendance(
         &self,
         session_id: String,
         rows: Vec<AttendanceRowRecord>,
     ) -> Result<(), MobileError> {
-        let rows = rows
-            .into_iter()
-            .map(|r| {
-                Ok(AttendanceInput::from(&AttendanceRow {
-                    person_id: parse_id(&r.person_id)?,
-                    name: r.name,
-                    number: r.number,
-                    status: r.status,
-                    note: r.note,
-                    guest: r.guest,
-                    makeup: r.makeup,
-                }))
-            })
-            .collect::<Result<Vec<_>, MobileError>>()?;
+        let rows = inputs_of(&attendance_rows(rows)?);
         Ok(self.runtime.block_on(
             self.training()
                 .save_attendance(&parse_id(&session_id)?, rows),
@@ -1235,7 +1325,28 @@ impl Scout4All {
         Ok(cycle_draft_of(&CycleForm::of(&cycle)))
     }
 
-    /// Creates a cycle of the team (no `id`) or updates the one with it.
+    /// Saves what was changed in `draft` since it was `read`, on the cycle
+    /// as it's now, as `edit_session`; `detach` as in `save_cycle`.
+    pub fn edit_cycle(
+        &self,
+        level: Level,
+        id: String,
+        read: CycleDraft,
+        draft: CycleDraft,
+        detach: bool,
+    ) -> Result<CycleRecord, MobileError> {
+        let cycle = self.runtime.block_on(self.training().edit_cycle(
+            level,
+            &parse_id(&id)?,
+            &cycle_form_of(read)?,
+            &cycle_form_of(draft)?,
+            detach,
+        ))?;
+        Ok(cycle_record(&cycle))
+    }
+
+    /// Creates a cycle of the team (no `id`), or lays the draft down on the
+    /// one with it: the apps save one being edited with `edit_cycle`.
     /// `children` are the free ones to put in a new cycle (cycles of the
     /// level below, or sessions); `detach` lets an edit leave out the
     /// children that fall out of the new window (`ChildrenOutside` tells).
@@ -1248,37 +1359,11 @@ impl Scout4All {
         children: Vec<String>,
         detach: bool,
     ) -> Result<CycleRecord, MobileError> {
-        let form = CycleForm {
-            title: draft.title,
-            start: draft
-                .start
-                .as_deref()
-                .map(|d| parse_day(d, TrainingField::Start))
-                .transpose()?,
-            weeks: draft.weeks,
-            end: draft
-                .end
-                .as_deref()
-                .map(|d| parse_day(d, TrainingField::End))
-                .transpose()?,
-            objectives: draft.objectives,
-            notes: draft.notes,
-            parent: opt_id(&draft.parent)?,
-        };
+        let form = cycle_form_of(draft)?;
         let input = form
             .validate(level)
             .map_err(|e| MobileError::InvalidTraining {
-                field: match e {
-                    scout4all_core::training::cycles::CycleFormError::InvalidStart => {
-                        TrainingField::Start
-                    }
-                    scout4all_core::training::cycles::CycleFormError::InvalidWeeks => {
-                        TrainingField::Weeks
-                    }
-                    scout4all_core::training::cycles::CycleFormError::InvalidEnd => {
-                        TrainingField::End
-                    }
-                },
+                field: cycle_form_field(e),
                 reason: e.message(self.language.labels()),
             })?;
         let training = self.training();
@@ -1668,18 +1753,7 @@ impl Scout4All {
 impl Scout4All {
     /// The draft checked, as the provider wants it.
     fn session_input(&self, draft: SessionDraft) -> Result<SessionInput, MobileError> {
-        let form = SessionForm {
-            start: draft.start.as_deref().map(parse_moment).transpose()?,
-            duration: draft.duration,
-            actual_duration: draft.actual_duration,
-            venue: opt_id(&draft.venue)?,
-            title: draft.title,
-            objectives: draft.objectives,
-            notes: draft.notes,
-            final_remarks: draft.final_remarks,
-            microcycle: opt_id(&draft.microcycle)?,
-            status: draft.status,
-        };
+        let form = session_form_of(draft)?;
         form.validate().map_err(|e| MobileError::InvalidTraining {
             field: session_form_field(e),
             reason: e.message(self.language.labels()),
@@ -1704,6 +1778,41 @@ impl Scout4All {
     }
 }
 
+fn attendance_rows(rows: Vec<AttendanceRowRecord>) -> Result<Vec<AttendanceRow>, MobileError> {
+    rows.into_iter()
+        .map(|r| {
+            Ok(AttendanceRow {
+                person_id: parse_id(&r.person_id)?,
+                name: r.name,
+                number: r.number,
+                status: r.status,
+                note: r.note,
+                guest: r.guest,
+                makeup: r.makeup,
+            })
+        })
+        .collect()
+}
+
+fn inputs_of(rows: &[AttendanceRow]) -> Vec<AttendanceInput> {
+    rows.iter().map(AttendanceInput::from).collect()
+}
+
+fn session_form_of(draft: SessionDraft) -> Result<SessionForm, MobileError> {
+    Ok(SessionForm {
+        start: draft.start.as_deref().map(parse_moment).transpose()?,
+        duration: draft.duration,
+        actual_duration: draft.actual_duration,
+        venue: opt_id(&draft.venue)?,
+        title: draft.title,
+        objectives: draft.objectives,
+        notes: draft.notes,
+        final_remarks: draft.final_remarks,
+        microcycle: opt_id(&draft.microcycle)?,
+        status: draft.status,
+    })
+}
+
 fn session_draft_of(form: &SessionForm) -> SessionDraft {
     SessionDraft {
         start: form.start.map(moment),
@@ -1719,6 +1828,17 @@ fn session_draft_of(form: &SessionForm) -> SessionDraft {
     }
 }
 
+fn activity_form_of(draft: ActivityDraft) -> ActivityForm {
+    ActivityForm {
+        name: draft.name,
+        description: draft.description,
+        planned: draft.planned,
+        actual: draft.actual,
+        notes: draft.notes,
+        status: draft.status,
+    }
+}
+
 fn activity_draft_of(form: &ActivityForm) -> ActivityDraft {
     ActivityDraft {
         name: form.name.clone(),
@@ -1728,6 +1848,26 @@ fn activity_draft_of(form: &ActivityForm) -> ActivityDraft {
         notes: form.notes.clone(),
         status: form.status,
     }
+}
+
+fn cycle_form_of(draft: CycleDraft) -> Result<CycleForm, MobileError> {
+    Ok(CycleForm {
+        title: draft.title,
+        start: draft
+            .start
+            .as_deref()
+            .map(|d| parse_day(d, TrainingField::Start))
+            .transpose()?,
+        weeks: draft.weeks,
+        end: draft
+            .end
+            .as_deref()
+            .map(|d| parse_day(d, TrainingField::End))
+            .transpose()?,
+        objectives: draft.objectives,
+        notes: draft.notes,
+        parent: opt_id(&draft.parent)?,
+    })
 }
 
 fn cycle_draft_of(form: &CycleForm) -> CycleDraft {
@@ -2171,25 +2311,26 @@ mod tests {
         assert_eq!(made.created.len(), 3);
         let first = made.created[0].clone();
         // a change of gym and minutes asks where it goes; a title doesn't
+        let read = app.session_draft(first.id.clone()).unwrap();
         let changed = SessionDraft {
             venue: Some(campo.clone()),
             duration: "60".into(),
-            ..app.session_draft(first.id.clone()).unwrap()
+            ..read.clone()
         };
         assert!(
-            app.asks_series_scope(first.id.clone(), Some(changed.clone()))
+            app.asks_series_scope(first.id.clone(), Some(read.clone()), Some(changed.clone()))
                 .unwrap()
         );
         let titled = SessionDraft {
             title: "Battuta".into(),
-            ..app.session_draft(first.id.clone()).unwrap()
+            ..read.clone()
         };
         assert!(
-            !app.asks_series_scope(first.id.clone(), Some(titled))
+            !app.asks_series_scope(first.id.clone(), Some(read.clone()), Some(titled))
                 .unwrap()
         );
-        assert!(app.asks_series_scope(first.id.clone(), None).unwrap());
-        app.save_session_in_series(first.id.clone(), changed, SeriesScope::All)
+        assert!(app.asks_series_scope(first.id.clone(), None, None).unwrap());
+        app.edit_session(first.id.clone(), read, changed, SeriesScope::All)
             .unwrap();
         assert!(
             app.training_sessions(team.clone())
@@ -2202,7 +2343,131 @@ mod tests {
         assert_eq!(app.training_sessions(team.clone()).unwrap().len(), 1);
         // a session alone never asks
         let alone = app.training_sessions(team).unwrap()[0].id.clone();
-        assert!(!app.asks_series_scope(alone, None).unwrap());
+        assert!(!app.asks_series_scope(alone, None, None).unwrap());
+    }
+
+    /// The minutes of a session of a series changed by another window: a
+    /// title written here goes nowhere else, nothing is asked.
+    #[test]
+    fn what_another_window_changed_does_not_ask_for_the_series() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir);
+        let team = team(&app, "Cortona");
+        let series = SeriesDraft {
+            from: "2030-03-04".into(),
+            to: "2030-03-15".into(),
+            bands: vec![SeriesBand {
+                weekday: 1,
+                time: "18:30".into(),
+                duration_min: 90,
+                venue: None,
+            }],
+        };
+        let made = app.create_series(team, vec![series], false).unwrap();
+        let id = made.created[0].id.clone();
+        let read = app.session_draft(id.clone()).unwrap();
+        let longer = SessionDraft {
+            duration: "120".into(),
+            ..read.clone()
+        };
+        app.edit_session(id.clone(), read.clone(), longer, SeriesScope::This)
+            .unwrap();
+        let titled = SessionDraft {
+            title: "Battuta".into(),
+            ..read.clone()
+        };
+        assert!(
+            !app.asks_series_scope(id.clone(), Some(read.clone()), Some(titled.clone()))
+                .unwrap()
+        );
+        let saved = app
+            .edit_session(id, read, titled, SeriesScope::This)
+            .unwrap();
+        assert_eq!((saved.title.as_str(), saved.duration_min), ("Battuta", 120));
+    }
+
+    /// The same field changed in two windows: the field, and why.
+    #[test]
+    fn a_field_changed_elsewhere_is_told_under_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir);
+        let team = team(&app, "Cortona");
+        let field = |e: Result<(), MobileError>| match e {
+            Err(MobileError::InvalidTraining { field, reason }) => {
+                assert!(reason.starts_with("Questo campo è cambiato"), "{reason}");
+                field
+            }
+            other => panic!("not refused: {other:?}"),
+        };
+        let id = session(&app, &team, "2030-03-11T18:00").id;
+        let read = app.session_draft(id.clone()).unwrap();
+        let write = |remarks: &str| {
+            let draft = SessionDraft {
+                final_remarks: remarks.into(),
+                ..read.clone()
+            };
+            app.edit_session(id.clone(), read.clone(), draft, SeriesScope::This)
+                .map(|_| ())
+        };
+        write("Bene").unwrap();
+        assert_eq!(field(write("Male")), TrainingField::FinalRemarks);
+
+        let activity = app
+            .save_activity(
+                id.clone(),
+                None,
+                ActivityDraft {
+                    name: "Battuta".into(),
+                    ..app.new_activity_draft()
+                },
+            )
+            .unwrap()
+            .id;
+        let read = app.activity_draft(id.clone(), activity.clone()).unwrap();
+        let write = |name: &str| {
+            let draft = ActivityDraft {
+                name: name.into(),
+                ..read.clone()
+            };
+            app.edit_activity(activity.clone(), read.clone(), draft)
+                .map(|_| ())
+        };
+        write("Ricezione").unwrap();
+        assert_eq!(field(write("Muro")), TrainingField::Name);
+
+        let level = Level::Microcycle;
+        let draft = CycleDraft {
+            start: Some("2030-03-11".into()),
+            weeks: "1".into(),
+            ..app.new_cycle_draft()
+        };
+        let cycle = app
+            .save_cycle(team.clone(), level, None, draft, vec![], false)
+            .unwrap()
+            .id;
+        let read = app.cycle_draft(level, cycle.clone()).unwrap();
+        let write = |weeks: &str| {
+            let draft = CycleDraft {
+                weeks: weeks.into(),
+                ..read.clone()
+            };
+            app.edit_cycle(level, cycle.clone(), read.clone(), draft, false)
+                .map(|_| ())
+        };
+        write("2").unwrap();
+        assert_eq!(field(write("3")), TrainingField::Start);
+
+        let gym = gym(&app, "Palestra");
+        let read = app.venue_draft(gym.clone()).unwrap();
+        let write = |name: &str| {
+            let draft = crate::venues::VenueDraft {
+                name: name.into(),
+                ..read.clone()
+            };
+            app.edit_venue(gym.clone(), read.clone(), draft).map(|_| ())
+        };
+        write("Palasport").unwrap();
+        assert_eq!(field(write("Campo")), TrainingField::VenueName);
     }
 
     /// Each entry of the dialog is a series: Thursday moves with Thursdays.
@@ -2231,11 +2496,12 @@ mod tests {
         assert_eq!(made.created.len(), 4);
         let thursday = made.created[1].clone();
         assert_eq!(thursday.start, "2030-03-07T20:30");
+        let read = app.session_draft(thursday.id.clone()).unwrap();
         let earlier = SessionDraft {
             start: Some("2030-03-07T19:30".into()),
-            ..app.session_draft(thursday.id.clone()).unwrap()
+            ..read.clone()
         };
-        app.save_session_in_series(thursday.id, earlier, SeriesScope::All)
+        app.edit_session(thursday.id, read, earlier, SeriesScope::All)
             .unwrap();
         let starts: Vec<String> = app
             .training_sessions(team)

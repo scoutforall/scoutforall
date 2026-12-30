@@ -67,6 +67,15 @@ impl Deletion {
     }
 }
 
+/// Whether the match can be deleted from the team: B leaves it to A.
+fn deletable(m: &MatchListing) -> bool {
+    match m {
+        MatchListing::Match { deletable, .. } | MatchListing::Unreadable { deletable, .. } => {
+            *deletable
+        }
+    }
+}
+
 /// A player to remove: from the team, or from the registry (so from every
 /// team: D16).
 struct PlayerDeletion {
@@ -575,7 +584,8 @@ impl TeamScreen {
     /// The deletion of the match chosen, with its videos: asked before,
     /// as once gone they aren't known any more.
     fn match_deletion(&self, s: &Strings) -> Result<Option<Deletion>, MobileError> {
-        let chosen = self.matches.get(self.game).map(|m| match m {
+        let chosen = self.matches.get(self.game).filter(|m| deletable(m));
+        let chosen = chosen.map(|m| match m {
             MatchListing::Match {
                 id, opponent, date, ..
             } => (id.clone(), format!("{opponent} · {}", s.day(date))),
@@ -634,12 +644,15 @@ impl TeamScreen {
         };
         match (deleted, mode) {
             (Ok(()), Mode::Delete(Deletion::Team(..))) => {
-                self.not_deleted = video_removal::not_deleted(&video_removal::delete(doomed), s);
+                self.not_deleted =
+                    video_removal::not_deleted(&video_removal::delete(&self.core, doomed), s);
                 Outcome::Back
             }
             (deleted, _) => {
                 self.error = match deleted {
-                    Ok(()) => video_removal::not_deleted(&video_removal::delete(doomed), s),
+                    Ok(()) => {
+                        video_removal::not_deleted(&video_removal::delete(&self.core, doomed), s)
+                    }
                     Err(e) => Some(e.to_string()),
                 };
                 self.reload();
@@ -684,12 +697,16 @@ impl TeamScreen {
                     s.delete_team_text,
                     &[name.clone(), counts.removed.to_string()],
                 );
-                match counts.kept {
+                let text = match counts.kept {
                     0 => text,
                     kept => format!(
                         "{text} {}",
                         ui::fill(s.delete_team_kept, &[kept.to_string(), name])
                     ),
+                };
+                match &counts.unfinished {
+                    None => text,
+                    Some(unfinished) => format!("{text}\n\n{unfinished}"),
                 }
             }
         }
@@ -1101,8 +1118,11 @@ impl TeamScreen {
                         ("s".to_string(), s.analysis.to_string()),
                         ("p".to_string(), s.programming.to_string()),
                     ],
+                    match (panel, self.matches.get(self.game)) {
+                        (Panel::Matches, Some(m)) if !deletable(m) => vec![],
+                        _ => vec![("⌫".to_string(), remove.to_string())],
+                    },
                     vec![
-                        ("⌫".to_string(), remove.to_string()),
                         ("⇧⌫".to_string(), s.delete_team.to_string()),
                         ("Esc".to_string(), s.back.to_string()),
                     ],
@@ -1441,7 +1461,7 @@ impl TeamScreen {
                         c,
                     )
                 }
-                MatchListing::Unreadable { folder, reason } => ui::box_row(
+                MatchListing::Unreadable { folder, reason, .. } => ui::box_row(
                     ui::icon(theme::icons::ERROR_OUTLINE, 22.0, c.danger),
                     column![ui::body(folder.clone()).font(theme::fonts().bold)]
                         .push(
@@ -1455,23 +1475,23 @@ impl TeamScreen {
                     c,
                 ),
             };
-            row![
-                row,
-                ui::tip(
-                    ui::icon_button(
-                        theme::icons::DELETE,
+            row![row]
+                .push(deletable(m).then(|| {
+                    ui::tip(
+                        ui::icon_button(
+                            theme::icons::DELETE,
+                            s.delete_match,
+                            Message::DeleteMatch(i),
+                            false,
+                            c,
+                        ),
                         s.delete_match,
-                        Message::DeleteMatch(i),
-                        false,
                         c,
-                    ),
-                    s.delete_match,
-                    c,
-                ),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center)
-            .into()
+                    )
+                }))
+                .spacing(4)
+                .align_y(Alignment::Center)
+                .into()
         });
         let list: Element<'a, Message> =
             match self.matches.is_empty() {
@@ -1625,7 +1645,7 @@ mod tests {
         let mut of_a = MatchScreen::new(core.clone(), a.clone(), m).unwrap();
         assert!(matches!(of_a.key(s, key!(s)), game::Outcome::Stats));
 
-        // removing B: its match stays to A; removing A: one stays, one goes
+        // removing B: its match stays to A; removing A: B sees it as before
         team.key(s, key!(shift - backspace));
         let Mode::Delete(deletion) = &team.mode else {
             unreachable!("the deletion of the team, to confirm")
@@ -1636,7 +1656,7 @@ mod tests {
              statistiche. I suoi giocatori restano nell'anagrafica. Le partite contro altre \
              squadre (1) restano a loro, senza lo scouting di Cascina."
         );
-        let mut team = TeamScreen::new(core.clone(), a).unwrap();
+        let mut team = TeamScreen::new(core.clone(), a.clone()).unwrap();
         team.key(s, key!(shift - delete));
         let Mode::Delete(deletion) = &team.mode else {
             unreachable!("the deletion of the team, to confirm")
@@ -1649,8 +1669,56 @@ mod tests {
         let listed = TeamScreen::new(core, b).unwrap().matches;
         assert!(matches!(
             listed.as_slice(),
-            [MatchListing::Match { opponent, scouted_by: None, .. }] if opponent == "Cortona"
+            [MatchListing::Match { opponent, scouted_by: Some(of), .. }]
+                if opponent == "Cortona" && of == &a
         ));
+    }
+
+    /// B leaves the match to A: not deleted from its list, while A is
+    /// there.
+    #[test]
+    fn b_does_not_delete_the_match_of_a() {
+        let s = strings(LanguageEnum::It);
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(&dir);
+        let (a, m) = crate::scouting::tests::both_sides_started(&core);
+        let of_b = core.match_form(a.clone(), m.clone()).unwrap();
+        let b = of_b.opponent_team.unwrap().to_string();
+        let asked = |team: &str| {
+            let mut screen = TeamScreen::new(core.clone(), team.into()).unwrap();
+            assert_eq!(screen.matches.len(), 1);
+            screen.update(s, Message::DeleteMatch(0));
+            matches!(screen.mode, Mode::Delete(Deletion::Match(..)))
+        };
+        assert!(asked(&a));
+        assert!(!asked(&b));
+        assert!(core.delete_match(b.clone(), m).is_err());
+        core.delete_team(a).unwrap();
+        assert!(asked(&b));
+    }
+
+    /// A match in progress nobody could finish without the team: told in
+    /// the question of its deletion.
+    #[test]
+    fn the_matches_nobody_can_finish_are_told_before() {
+        let s = strings(LanguageEnum::It);
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(&dir);
+        let (team, m) = crate::scouting::tests::both_sides_started(&core);
+        let scouting = core.scouting(team.clone(), m).unwrap();
+        scouting
+            .choose_eval(scout4all_core::shapes::enums::EvalEnum::Perfect)
+            .unwrap();
+        let mut screen = TeamScreen::new(core, team).unwrap();
+        screen.key(s, key!(shift - delete));
+        let Mode::Delete(deletion) = &screen.mode else {
+            unreachable!("the deletion of the team, to confirm")
+        };
+        let text = screen.deletion_text(s, deletion);
+        assert!(
+            text.ends_with("\n\nPartite in corso che non si potranno più finire: 1."),
+            "{text}"
+        );
     }
 
     #[test]

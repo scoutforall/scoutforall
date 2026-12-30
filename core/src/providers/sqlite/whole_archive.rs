@@ -14,7 +14,7 @@
 //! manifest, and the preferences of the archive in `preferences.json`:
 //! - the rows not removed; those removed only when what's exported tells
 //!   of them (a player of a match, a gym, a competition, the team of a
-//!   match);
+//!   match); not the matches no team sees any more (`rows::seen_sql`);
 //! - the persons whole, in a team or not;
 //! - the contacts only when asked for;
 //! - the video of the matches, not its files: of those the archive holds
@@ -37,7 +37,9 @@ use crate::{
             Contacts, Kind, MANIFEST, Manifest, Row, Scope, WHOLE_FORMAT, cited_by, ids, invalid,
             json_of_ids, load, pretty, select, staged_replays, without_contacts,
         },
-        archive_assets, sqlite, training_archive,
+        archive_assets,
+        rows::seen_sql,
+        sqlite, training_archive,
     },
     settings::ARCHIVE_KEYS,
     storage::{Store, StoreEntry, layout, write_json},
@@ -109,7 +111,7 @@ pub fn contents(db: &Database, folder: &Path) -> Result<Contents, AppError> {
         Ok(Contents {
             teams: count("teams WHERE deleted = 0")?,
             persons: count("persons WHERE deleted = 0")?,
-            matches: count("matches WHERE deleted = 0")?,
+            matches: count(&format!("matches m WHERE {}", seen_sql("m")))?,
             sessions: count(
                 "training_sessions s JOIN teams t ON t.id = s.team_id
                  WHERE s.deleted = 0 AND t.deleted = 0",
@@ -123,13 +125,14 @@ pub fn contents(db: &Database, folder: &Path) -> Result<Contents, AppError> {
     })
 }
 
-/// The saved paths of the video of the matches not removed.
+/// The saved paths of the video of the matches seen.
 fn video_paths(tx: &Connection) -> Result<Vec<String>, AppError> {
-    tx.prepare(
+    tx.prepare(&format!(
         "SELECT DISTINCT p.path FROM match_video_paths p
          JOIN match_video_files f ON f.id = p.file_id
-         JOIN matches m ON m.id = f.match_id WHERE m.deleted = 0 AND f.deleted = 0",
-    )
+         JOIN matches m ON m.id = f.match_id WHERE {} AND f.deleted = 0",
+        seen_sql("m")
+    ))
     .and_then(|mut statement| {
         statement
             .query_map([], |row| row.get(0))?
@@ -432,14 +435,19 @@ const OF_VIDEOS: &str = "match_id IN (SELECT match_id FROM match_videos WHERE de
 
 /// The rows exported, by table: see the module.
 fn tables(tx: &Connection) -> Result<Vec<(&'static str, Vec<Row>)>, AppError> {
-    let matches = json_of_ids(&ids(tx, "SELECT id FROM matches WHERE deleted = 0", &[])?);
+    let matches = json_of_ids(&ids(
+        tx,
+        &format!("SELECT m.id FROM matches m WHERE {}", seen_sql("m")),
+        &[],
+    )?);
     // the teams of the matches too, whatever their flag
     let teams = ids(
         tx,
         "SELECT id FROM teams WHERE deleted = 0
-         UNION SELECT team_a FROM matches WHERE deleted = 0
-         UNION SELECT team_b FROM matches WHERE deleted = 0 AND team_b IS NOT NULL",
-        &[],
+         UNION SELECT team_a FROM matches WHERE id IN (SELECT value FROM json_each(?1))
+         UNION SELECT team_b FROM matches WHERE id IN (SELECT value FROM json_each(?1))
+             AND team_b IS NOT NULL",
+        std::slice::from_ref(&matches),
     )?;
     let cited = json_of_ids(&cited_by(tx, &matches)?);
     let of_matches = [matches, json_of_ids(&teams), cited];

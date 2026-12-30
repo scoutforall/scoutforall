@@ -144,6 +144,8 @@ pub struct SessionEditor {
     pub form: Form,
     team_id: String,
     id: Option<String>,
+    /// the draft as it was read: what differs was changed here
+    read: SessionDraft,
     status: SessionStatus,
     venues: Vec<(String, String)>,
     /// the microcycles of the choice after the empty one: id and name
@@ -232,6 +234,7 @@ impl SessionEditor {
             ),
             team_id,
             id,
+            read: draft.clone(),
             status: draft.status,
             venues,
             microcycles: vec![],
@@ -246,6 +249,8 @@ impl SessionEditor {
         editor.form.busy = busy_days(core, &editor.team_id);
         editor.offer_microcycles(core, draft.microcycle.as_deref());
         editor.shape();
+        // as the form gives it back: a choice it doesn't offer isn't a change
+        editor.read = editor.draft();
         Ok(editor)
     }
 
@@ -417,7 +422,7 @@ impl SessionEditor {
         // a session of a series whose time, duration or gym changed: where
         // does it go?
         let asks = self.id.as_ref().is_some_and(|id| {
-            core.asks_series_scope(id.clone(), Some(self.draft()))
+            core.asks_series_scope(id.clone(), Some(self.read.clone()), Some(self.draft()))
                 .unwrap_or(false)
         });
         match asks {
@@ -433,11 +438,9 @@ impl SessionEditor {
     /// of its series the scope reaches.
     fn write(&mut self, core: &Scout4All, scope: SeriesScope) -> Edited {
         self.asking = None;
-        let saved = match (&self.id, scope) {
-            (Some(id), SeriesScope::ThisAndFollowing | SeriesScope::All) => {
-                core.save_session_in_series(id.clone(), self.draft(), scope)
-            }
-            _ => core.save_session(self.team_id.clone(), self.id.clone(), self.draft()),
+        let saved = match &self.id {
+            Some(id) => core.edit_session(id.clone(), self.read.clone(), self.draft(), scope),
+            None => core.save_session(self.team_id.clone(), None, self.draft()),
         };
         match saved {
             Ok(saved) => Edited::Saved(saved.id),
@@ -455,6 +458,12 @@ impl SessionEditor {
                 match field {
                     TrainingField::Duration => DURATION,
                     TrainingField::ActualDuration => ACTUAL,
+                    TrainingField::Venue => LOCATION,
+                    TrainingField::Title => TITLE,
+                    TrainingField::Objectives => OBJECTIVES,
+                    TrainingField::Notes => NOTES,
+                    TrainingField::FinalRemarks => REMARKS,
+                    TrainingField::Microcycle => MICROCYCLE,
                     _ => DATE,
                 },
                 e.to_string(),
@@ -835,6 +844,22 @@ pub struct ActivityEditor {
     pub form: Form,
     session_id: String,
     id: Option<String>,
+    /// the draft as it was read: what differs was changed here
+    read: ActivityDraft,
+}
+
+fn activity_draft(form: &Form) -> ActivityDraft {
+    ActivityDraft {
+        name: form.text(NAME),
+        description: form.text(DESCRIPTION),
+        planned: form.text(PLANNED),
+        actual: form.text(ACTIVITY_ACTUAL),
+        notes: form.text(ACTIVITY_NOTES),
+        status: STATUSES
+            .get(form.index(STATUS))
+            .copied()
+            .unwrap_or(ActivityStatus::Planned),
+    }
 }
 
 impl ActivityEditor {
@@ -867,32 +892,28 @@ impl ActivityEditor {
                     .unwrap_or(0),
             ),
         ];
+        let form = Form::new(
+            match id {
+                Some(_) => s.edit_activity,
+                None => s.new_activity,
+            },
+            fields,
+        );
         Ok(ActivityEditor {
-            form: Form::new(
-                match id {
-                    Some(_) => s.edit_activity,
-                    None => s.new_activity,
-                },
-                fields,
-            ),
+            read: activity_draft(&form),
+            form,
             session_id,
             id,
         })
     }
 
     fn save(&mut self, core: &Scout4All) -> Edited {
-        let draft = ActivityDraft {
-            name: self.form.text(NAME),
-            description: self.form.text(DESCRIPTION),
-            planned: self.form.text(PLANNED),
-            actual: self.form.text(ACTIVITY_ACTUAL),
-            notes: self.form.text(ACTIVITY_NOTES),
-            status: STATUSES
-                .get(self.form.index(STATUS))
-                .copied()
-                .unwrap_or(ActivityStatus::Planned),
+        let draft = activity_draft(&self.form);
+        let saved = match &self.id {
+            Some(id) => core.edit_activity(id.clone(), self.read.clone(), draft),
+            None => core.save_activity(self.session_id.clone(), None, draft),
         };
-        match core.save_activity(self.session_id.clone(), self.id.clone(), draft) {
+        match saved {
             Ok(saved) => Edited::Saved(saved.id),
             Err(e) => {
                 match &e {
@@ -900,6 +921,9 @@ impl ActivityEditor {
                         match field {
                             TrainingField::Planned => PLANNED,
                             TrainingField::Actual => ACTIVITY_ACTUAL,
+                            TrainingField::Description => DESCRIPTION,
+                            TrainingField::Notes => ACTIVITY_NOTES,
+                            TrainingField::Status => STATUS,
                             _ => NAME,
                         },
                         e.to_string(),
@@ -1207,5 +1231,80 @@ mod tests {
             editor.form.invalid.as_ref().map(|(at, _)| *at),
             Some(DURATION)
         );
+    }
+
+    const CHANGED: &str = "Questo campo è cambiato nel frattempo";
+
+    /// Two windows on the same session: each writes its own fields, and a
+    /// field changed in both is told under it.
+    #[test]
+    fn a_session_edited_in_two_windows_keeps_both() {
+        let (_dir, core, team, _, _) = two_teams();
+        let s = crate::strings::strings(scout4all_core::shapes::enums::LanguageEnum::It);
+        let draft = SessionDraft {
+            start: Some("2030-03-04T18:00".into()),
+            ..core.new_session_draft()
+        };
+        let id = core.save_session(team.clone(), None, draft).unwrap().id;
+        let open = || SessionEditor::new(&core, s, team.clone(), Some(id.clone()), None).unwrap();
+        let (mut one, mut other, mut late) = (open(), open(), open());
+        let write = |editor: &mut SessionEditor, field: usize, text: &str| {
+            editor.update(&core, Message::Input(field, text.into()));
+            editor.save(&core)
+        };
+        assert!(matches!(
+            write(&mut one, TITLE, "Battuta"),
+            Edited::Saved(_)
+        ));
+        assert!(matches!(
+            write(&mut other, DURATION, "120"),
+            Edited::Saved(_)
+        ));
+        let saved = core.session_draft(id.clone()).unwrap();
+        assert_eq!(
+            (saved.title.as_str(), saved.duration.as_str()),
+            ("Battuta", "120")
+        );
+        assert!(matches!(write(&mut late, TITLE, "Muro"), Edited::Stay));
+        let (field, why) = late.form.invalid.clone().unwrap();
+        assert_eq!(field, TITLE);
+        assert!(why.starts_with(CHANGED), "{why}");
+    }
+
+    #[test]
+    fn an_activity_edited_in_two_windows_keeps_both() {
+        let (_dir, core, team, _, _) = two_teams();
+        let s = crate::strings::strings(scout4all_core::shapes::enums::LanguageEnum::It);
+        let draft = SessionDraft {
+            start: Some("2030-03-04T18:00".into()),
+            ..core.new_session_draft()
+        };
+        let session = core.save_session(team, None, draft).unwrap().id;
+        let draft = ActivityDraft {
+            name: "Battuta".into(),
+            ..core.new_activity_draft()
+        };
+        let id = core.save_activity(session.clone(), None, draft).unwrap().id;
+        let open =
+            || ActivityEditor::new(&core, s, session.clone(), Some(id.clone()), None).unwrap();
+        let (mut one, mut other, mut late) = (open(), open(), open());
+        let write = |editor: &mut ActivityEditor, field: usize, text: &str| {
+            editor.update(&core, Message::Input(field, text.into()));
+            editor.save(&core)
+        };
+        assert!(matches!(write(&mut one, PLANNED, "20"), Edited::Saved(_)));
+        assert!(matches!(
+            write(&mut other, ACTIVITY_NOTES, "In salto"),
+            Edited::Saved(_)
+        ));
+        let saved = core.activity_draft(session.clone(), id.clone()).unwrap();
+        assert_eq!(
+            (saved.planned.as_str(), saved.notes.as_str()),
+            ("20", "In salto")
+        );
+        assert!(matches!(write(&mut late, PLANNED, "30"), Edited::Stay));
+        let (field, why) = late.form.invalid.clone().unwrap();
+        assert_eq!(field, PLANNED);
+        assert!(why.starts_with(CHANGED), "{why}");
     }
 }

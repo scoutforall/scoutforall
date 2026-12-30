@@ -21,7 +21,13 @@ use crate::{
     domain::{Home, TeamRef, sql::Sql},
     errors::AppError,
     localization::Language,
-    providers::sqlite::{matches::replayed, rows::team_row, sqlite, teams::read_team},
+    providers::sqlite::{
+        competitions::live_competition,
+        matches::replayed,
+        rows::{seen, team_row},
+        sqlite,
+        teams::read_any_team,
+    },
     shapes::{r#match::MatchSummary, team::TeamEntry},
 };
 use chrono::{DateTime, FixedOffset};
@@ -32,8 +38,11 @@ use uuid::Uuid;
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The row of the match as it replays now: written, or removed when the
-/// match isn't there or doesn't replay.
+/// match isn't seen or doesn't replay.
 pub(crate) fn refresh(tx: &Transaction, match_id: Uuid) -> Result<(), AppError> {
+    if !seen(tx, match_id)? {
+        return forget(tx, match_id);
+    }
     let team_a: Option<Uuid> = tx
         .query_row(
             "SELECT team_a FROM matches WHERE id = ?1 AND deleted = 0",
@@ -43,7 +52,7 @@ pub(crate) fn refresh(tx: &Transaction, match_id: Uuid) -> Result<(), AppError> 
         .optional()
         .map_err(sqlite)?;
     let summary = team_a.and_then(|team| {
-        read_team(tx, &team)
+        read_any_team(tx, &team)
             .and_then(|team| replayed(tx, &team, &match_id.to_string(), &Language::default()))
             .ok()
             .map(|(m, status)| MatchSummary::of(&m, &status))
@@ -82,10 +91,12 @@ pub(crate) fn save(
     .map_err(sqlite)
 }
 
-/// The competition the match is played in, read from the match.
+/// The competition the match is played in, none when it's removed, read
+/// from the match.
 pub(crate) fn competition_of(tx: &Transaction, match_id: Uuid) -> Result<Option<Uuid>, AppError> {
     tx.query_row(
-        "SELECT competition_id FROM matches WHERE id = ?1",
+        "SELECT competition_id FROM matches WHERE id = ?1
+         AND competition_id IN (SELECT id FROM competitions WHERE deleted = 0)",
         [Sql(match_id)],
         |r| r.get::<_, Option<Sql<Uuid>>>(0).map(|c| c.map(|c| c.0)),
     )
@@ -94,10 +105,12 @@ pub(crate) fn competition_of(tx: &Transaction, match_id: Uuid) -> Result<Option<
     .map(Option::flatten)
 }
 
-/// The team B of the match, none for a name only, read from the match.
+/// The team B of the match, none for a name only or a removed team, read
+/// from the match.
 pub(crate) fn opponent_of(tx: &Transaction, match_id: Uuid) -> Result<Option<Uuid>, AppError> {
     tx.query_row(
-        "SELECT team_b FROM matches WHERE id = ?1",
+        "SELECT team_b FROM matches WHERE id = ?1
+         AND team_b IN (SELECT id FROM teams WHERE deleted = 0)",
         [Sql(match_id)],
         |r| r.get::<_, Option<Sql<Uuid>>>(0).map(|c| c.map(|c| c.0)),
     )
@@ -169,11 +182,14 @@ pub(crate) fn cached(
     };
     // the name of B as the match reads it (`MatchRows::entry`)
     let opponent = match TeamRef::from_columns(team_b, team_b_name)? {
-        TeamRef::Name(name) => Some(name),
-        TeamRef::Team(b) => team_row(tx, b)?.map(|b| b.name),
+        TeamRef::Name(name) => Some((name, None)),
+        TeamRef::Team(b) => team_row(tx, b)?.map(|b| (b.name, (!b.deleted).then_some(b.id))),
     };
-    Ok(opponent.map(|opponent| MatchSummary {
+    let competition_id = live_competition(tx, summary.competition_id)?.map(|c| c.id);
+    Ok(opponent.map(|(opponent, opponent_team)| MatchSummary {
         opponent,
+        opponent_team,
+        competition_id,
         ..summary
     }))
 }

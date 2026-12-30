@@ -521,4 +521,62 @@ mod tests {
             StoredProfile::Newer(newer)
         );
     }
+
+    /// The files changed by who edits, on those changed in between: added,
+    /// removed, moved, each once.
+    #[test]
+    fn the_files_of_two_editors_are_merged() {
+        let ids: Vec<Uuid> = (0..5).map(|_| new_id()).collect();
+        let file = |i: usize| VideoFile {
+            id: Some(ids[i]),
+            path: format!("{i}.mp4"),
+            ..VideoFile::default()
+        };
+        let of = |files: &[usize]| VideoProfile {
+            files: files.iter().map(|i| file(*i)).collect(),
+            ..VideoProfile::default()
+        };
+        let merged = |read: &[usize], mine: &[usize], now: &[usize]| {
+            VideoProfile::merged(&of(read), &of(mine), &of(now)).map(|p| {
+                p.files
+                    .iter()
+                    .map(|f| ids.iter().position(|id| f.id == Some(*id)).unwrap())
+                    .collect::<Vec<_>>()
+            })
+        };
+        // nothing in between: as edited
+        assert_eq!(merged(&[0, 1], &[1, 2, 0], &[0, 1]), Some(vec![1, 2, 0]));
+        // nothing edited: as it is
+        assert_eq!(merged(&[0, 1], &[0, 1], &[2, 1]), Some(vec![2, 1]));
+        assert_eq!(merged(&[0], &[0, 1], &[2, 0]), Some(vec![2, 0, 1]));
+        assert_eq!(merged(&[0, 1], &[1], &[0, 1, 2]), Some(vec![1, 2]));
+        assert_eq!(merged(&[0, 1], &[1, 0], &[0, 1, 2]), Some(vec![1, 2, 0]));
+        assert_eq!(merged(&[0, 1], &[1, 0], &[1, 0, 2]), Some(vec![1, 0, 2]));
+        // moved two ways
+        assert_eq!(merged(&[0, 1, 2], &[1, 0, 2], &[0, 2, 1]), None);
+        // changed by who edits, removed in between
+        let mut changed = of(&[0, 1]);
+        changed.files[1].path = "copy.mp4".into();
+        assert_eq!(
+            VideoProfile::merged(&of(&[0, 1]), &changed, &of(&[0])),
+            None
+        );
+        // and the other way round
+        assert_eq!(
+            VideoProfile::merged(&of(&[0, 1]), &of(&[0]), &changed),
+            None
+        );
+        // what was only learned of it isn't a change, nor its place
+        let mut known = of(&[1, 0]);
+        known.files[0].size = Some(7);
+        known.files[0].name = Some("gara.mp4".into());
+        let left = Some(of(&[0]));
+        assert_eq!(VideoProfile::merged(&of(&[0, 1]), &of(&[0]), &known), left);
+        assert_eq!(VideoProfile::merged(&of(&[0, 1]), &known, &of(&[0])), left);
+        // the same file added by both, each with its id: once
+        let mut same = of(&[0, 3]);
+        same.files[1].path = "2.mp4".into();
+        let now = of(&[0, 2]);
+        assert_eq!(VideoProfile::merged(&of(&[0]), &same, &now), Some(now));
+    }
 }

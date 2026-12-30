@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import io.github.naighes.scout4all.core.MobileException
 import io.github.naighes.scout4all.core.RemovableVideo
 import java.io.File
 import java.io.IOException
@@ -70,38 +71,59 @@ private fun deletable(context: Context, uri: Uri): Boolean {
 }
 
 /** The files told by the core that the app can really delete: the documents
- * it can't are left out, the others given the weight only the app knows. */
+ * it can't are left out, and so are the ones of another size than the one
+ * saved (another file); the others as only the app can see them now. */
 internal suspend fun deletableVideos(context: Context, files: List<RemovableVideo>): List<RemovableVideo> =
     withContext(Dispatchers.IO) {
         files.mapNotNull { video ->
             when {
                 !video.document -> video
-                deletable(context, Uri.parse(video.source)) ->
-                    video.copy(size = sizeOf(context, video.source)?.toULong())
+                deletable(context, Uri.parse(video.source)) -> {
+                    val now = seenOf(context, video.source)
+                    video.copy(size = now?.size, modifiedMs = now?.modifiedMs)
+                        .takeIf { video.size == null || now == null || video.size == now.size }
+                }
                 else -> null
             }
         }
     }
 
 /** The files deleted for good, after their removal from the app: the names of
- * the ones that couldn't go. */
-internal suspend fun deleteVideos(context: Context, files: List<RemovableVideo>): List<String> =
-    withContext(Dispatchers.IO) {
-        files.filterNot { video ->
-            try {
-                when {
-                    video.document ->
-                        DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(video.source))
-                    else -> File(video.source).delete()
-                }
-            } catch (_: IOException) {
-                false
-            } catch (_: RuntimeException) {
-                // what the provider throws: not allowed, not supported
-                false
-            }
-        }.map { it.name }
+ * the ones that couldn't go. One that a match came to use since the question
+ * stays where it is, and so does another file put in its place: asked again
+ * just before each goes. */
+internal suspend fun deleteVideos(app: Scout4AllApplication, files: List<RemovableVideo>): List<String> {
+    return files.filterNot { video ->
+        val free = try {
+            app.core { it.stillRemovable(listOf(video)) }.isNotEmpty()
+        } catch (_: MobileException) {
+            // not known: not touched
+            false
+        }
+        free && withContext(Dispatchers.IO) { deleted(app, video) }
+    }.map { it.name }
+}
+
+/** The file deleted, if it still can be. */
+private fun deleted(context: Context, video: RemovableVideo): Boolean = try {
+    when {
+        !video.document -> File(video.source).delete()
+        asSeen(context, video) ->
+            DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(video.source))
+        else -> false
     }
+} catch (_: IOException) {
+    false
+} catch (_: RuntimeException) {
+    // what the provider throws: not allowed, not supported
+    false
+}
+
+/** Whether the document is still the one seen when asked. */
+private fun asSeen(context: Context, video: RemovableVideo): Boolean {
+    val now = seenOf(context, video.source)
+    return now?.size == video.size && now?.modifiedMs == video.modifiedMs
+}
 
 /** The permission to write the document or the folder chosen kept, to delete
  * its videos when asked: not all of them give it. */

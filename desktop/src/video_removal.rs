@@ -16,7 +16,7 @@ use {
         Alignment, Color, Element, Length,
         widget::{Column, column, container, row, scrollable, text},
     },
-    scout4all_mobile::video_removal::RemovableVideo,
+    scout4all_mobile::{Scout4All, video_removal::RemovableVideo},
     std::path::{Path, PathBuf},
 };
 
@@ -112,15 +112,21 @@ impl Removal {
 }
 
 /// Deletes `files`, after their removal from the app: the ones that
-/// couldn't go, and why.
-pub fn delete(files: Vec<Doomed>) -> Vec<String> {
+/// couldn't go, and why. One that a match came to use since the question
+/// stays where it is, and so does another file put at its path: asked again
+/// just before each goes.
+pub fn delete(core: &Scout4All, files: Vec<Doomed>) -> Vec<String> {
     files
         .iter()
         .filter_map(|file| {
             let path = PathBuf::from(&file.video.source);
-            let gone = match file.trash {
-                true => to_trash(&path),
-                false => std::fs::remove_file(&path).map_err(|e| e.to_string()),
+            let gone = match (core.still_removable(vec![file.video.clone()]), file.trash) {
+                (Err(why), _) => Err(why.to_string()),
+                (Ok(free), _) if free.is_empty() => {
+                    return Some(path.display().to_string());
+                }
+                (Ok(_), true) => to_trash(&path),
+                (Ok(_), false) => std::fs::remove_file(&path).map_err(|e| e.to_string()),
             };
             gone.err().map(|why| format!("{} ({why})", path.display()))
         })
@@ -451,16 +457,19 @@ mod tests {
 
     fn video(source: &str, document: bool) -> RemovableVideo {
         RemovableVideo {
+            file_id: None,
             path: source.into(),
             source: source.into(),
             name: "gara.mp4".into(),
             document,
             in_archive: false,
             size: Some(2_000_000),
+            modified_ms: None,
             left_without: vec![VideoUser {
                 team: "Italia".into(),
                 opponent: "Polonia".into(),
                 day: "2026-11-26".into(),
+                match_id: "m".into(),
             }],
         }
     }
@@ -565,18 +574,29 @@ mod tests {
     fn the_files_deleted() {
         let s = crate::strings::strings(LanguageEnum::It);
         let dir = tempfile::tempdir().unwrap();
-        let doomed = |name: &str, trash: bool| Doomed {
-            video: video(&dir.path().join(name).display().to_string(), false),
-            trash,
+        let archive = dir.path().join("archive");
+        std::fs::create_dir(&archive).unwrap();
+        let core = Scout4All::for_tests(archive.display().to_string(), "it".into()).unwrap();
+        let doomed = |name: &str, trash: bool| {
+            let path = dir.path().join(name);
+            let seen = std::fs::metadata(&path).ok();
+            let modified = seen.as_ref().and_then(|m| m.modified().ok());
+            let since = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            let video = RemovableVideo {
+                size: seen.map(|m| m.len()),
+                modified_ms: since.and_then(|d| i64::try_from(d.as_millis()).ok()),
+                ..video(&path.display().to_string(), false)
+            };
+            Doomed { video, trash }
         };
         std::fs::write(dir.path().join("a.mp4"), b"a").unwrap();
         std::fs::write(dir.path().join("b.mp4"), b"b").unwrap();
-        assert!(delete(vec![doomed("a.mp4", true)]).is_empty());
-        assert!(delete(vec![doomed("b.mp4", false)]).is_empty());
+        assert!(delete(&core, vec![doomed("a.mp4", true)]).is_empty());
+        assert!(delete(&core, vec![doomed("b.mp4", false)]).is_empty());
         assert!(dir.path().join("a.mp4.trashed").is_file());
         assert!(!dir.path().join("b.mp4").exists());
         assert!(!dir.path().join("b.mp4.trashed").exists());
-        let left = delete(vec![doomed("gone.mp4", true)]);
+        let left = delete(&core, vec![doomed("gone.mp4", true)]);
         assert!(not_deleted(&left, s).unwrap().contains("gone.mp4"));
         assert_eq!(not_deleted(&[], s), None);
     }

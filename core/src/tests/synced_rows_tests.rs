@@ -51,6 +51,7 @@ mod tests {
     use crate::{
         assets,
         constants::DEFAULT_MAX_SUBSTITUTIONS,
+        errors::AppError,
         localization::Language,
         match_form::{MatchInput, Opponent, RosterNumber},
         providers::{
@@ -590,11 +591,11 @@ mod tests {
         set_one(&p, &a, &m, 2).await;
         let read = p.match_reader.read_single(&a, &m.id).await.unwrap();
         watch(&p.db, &["sets", "set_lineups", "events"]);
-        p.set_writer.update(&m, &read.sets[0]).await.unwrap();
+        p.set_writer.update_now(&m, &read.sets[0]).await.unwrap();
         assert_eq!(written(&p.db), Vec::<String>::new());
         let mut set = read.sets[0].clone();
         set.initial_positions.swap(1, 2);
-        p.set_writer.update(&m, &set).await.unwrap();
+        p.set_writer.update_now(&m, &set).await.unwrap();
         assert_eq!(written(&p.db), ["UPDATE set_lineups"]);
         let read = p.match_reader.read_single(&a, &m.id).await.unwrap();
         assert_eq!(read.sets[0].initial_positions, set.initial_positions);
@@ -636,7 +637,7 @@ mod tests {
         .tied_to(EventRef::of_a(1, 0), clock::start(), 5)
         .corrected(EventRef::of_a(1, 1), 100)
         .corrected(EventRef::of_a(1, 2), 200);
-        videos.write(&a.id, &m.id, &first).await.unwrap();
+        videos.write_now(&a.id, &m.id, &first).await.unwrap();
         // tying drops the corrections or not: read what's there
         let saved = profile_of(&p, &a, &m).await;
         assert_eq!(saved.corrections.len(), 2);
@@ -649,14 +650,14 @@ mod tests {
                 "match_video_corrections",
             ],
         );
-        videos.write(&a.id, &m.id, &saved).await.unwrap();
+        videos.write_now(&a.id, &m.id, &saved).await.unwrap();
         assert_eq!(written(&p.db), Vec::<String>::new());
         // one moved, wherever it goes: only its row
         for (from, to) in [(0, 3), (3, 0), (1, 2), (2, 1), (0, 1), (3, 1)] {
             let mut moved = profile_of(&p, &a, &m).await;
             let one = moved.files.remove(from);
             moved.files.insert(to, one);
-            videos.write(&a.id, &m.id, &moved).await.unwrap();
+            videos.write_now(&a.id, &m.id, &moved).await.unwrap();
             assert_eq!(
                 written(&p.db),
                 ["UPDATE match_video_files"],
@@ -674,40 +675,51 @@ mod tests {
         for (from, earlier) in [(0, false), (1, true), (1, false), (2, true), (3, true)] {
             let before = profile_of(&p, &a, &m).await.files;
             let id = before[from].id.unwrap();
-            videos.move_file(&a.id, &m.id, &id, earlier).await.unwrap();
+            let past = if earlier { from - 1 } else { from + 1 };
+            let moved = videos
+                .move_file(&a.id, &m.id, &id, &before[past].id.unwrap(), earlier)
+                .await
+                .unwrap();
             assert_eq!(
                 some_text(&p.db, "SELECT group_concat(id) FROM temp.moved"),
                 Some(id.to_string())
             );
             sql(&p.db, "DELETE FROM temp.moved");
             let mut expected = before;
-            expected.swap(from, if earlier { from - 1 } else { from + 1 });
+            expected.swap(from, past);
             assert_eq!(profile_of(&p, &a, &m).await.files, expected);
+            assert_eq!(moved.profile.files, expected);
         }
-        // at the end already: nothing
+        // not next to each other any more, or gone: nothing
         written(&p.db);
-        let files = profile_of(&p, &a, &m).await.files;
-        for (i, earlier) in [(0, true), (3, false)] {
-            let id = files[i].id.unwrap();
-            videos.move_file(&a.id, &m.id, &id, earlier).await.unwrap();
+        let ids: Vec<Uuid> = profile_of(&p, &a, &m)
+            .await
+            .files
+            .iter()
+            .filter_map(|f| f.id)
+            .collect();
+        for (file, past, earlier) in [
+            (ids[0], ids[2], false),
+            (ids[0], ids[1], true),
+            (new_id(), ids[0], true),
+            (ids[0], new_id(), false),
+        ] {
+            assert!(matches!(
+                videos.move_file(&a.id, &m.id, &file, &past, earlier).await,
+                Err(AppError::Changed(_))
+            ));
         }
         assert_eq!(written(&p.db), Vec::<String>::new());
-        assert!(
-            videos
-                .move_file(&a.id, &m.id, &new_id(), true)
-                .await
-                .is_err()
-        );
         // one correction, one file less
         let now = profile_of(&p, &a, &m).await;
         videos
-            .write(&a.id, &m.id, &now.corrected(EventRef::of_a(1, 1), 150))
+            .write_now(&a.id, &m.id, &now.corrected(EventRef::of_a(1, 1), 150))
             .await
             .unwrap();
         assert_eq!(written(&p.db), ["UPDATE match_video_corrections"]);
         let mut less = profile_of(&p, &a, &m).await;
         less.files.pop();
-        videos.write(&a.id, &m.id, &less).await.unwrap();
+        videos.write_now(&a.id, &m.id, &less).await.unwrap();
         assert_eq!(written(&p.db), ["UPDATE match_video_files"]);
         assert_eq!(
             count(
@@ -734,14 +746,14 @@ mod tests {
         .tied_to(last, clock::start(), 5)
         .corrected(EventRef::of_a(1, 0), 100)
         .corrected(last, 200);
-        videos.write(&a.id, &m.id, &first).await.unwrap();
+        videos.write_now(&a.id, &m.id, &first).await.unwrap();
         let before = profile_of(&p, &a, &m).await;
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         let mut shown = profile_of(&p, &a, &m).await;
         assert_eq!(shown.corrections.len(), 1);
         assert_eq!(shown.anchor.as_ref().unwrap().event, None);
         shown.files.push(file("b"));
-        videos.write(&a.id, &m.id, &shown).await.unwrap();
+        videos.write_now(&a.id, &m.id, &shown).await.unwrap();
         sql(&p.db, "UPDATE events SET deleted = 0");
         let back = profile_of(&p, &a, &m).await;
         assert_eq!(back.anchor, before.anchor);
@@ -764,7 +776,7 @@ mod tests {
             files: vec![file("a"), file("b")],
             ..Default::default()
         };
-        videos.write(&a.id, &m.id, &profile).await.unwrap();
+        videos.write_now(&a.id, &m.id, &profile).await.unwrap();
         let before = profile_of(&p, &a, &m).await;
         p.match_writer.remove(&a.id, &m.id).await.unwrap();
         assert!(videos.read(&a.id, &m.id).await.is_err());

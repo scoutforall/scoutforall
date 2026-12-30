@@ -9,6 +9,7 @@ mod tests {
         domain::{Competition, CompetitionFormat, Stage},
         match_form::{CompetitionInput, MatchForm, MatchInput},
         providers::{
+            match_reader::MatchReader,
             match_writer::MatchWriter,
             sqlite::{competitions::SqliteCompetitions, rows::match_rows},
             team_writer::{TeamInput, TeamWriter},
@@ -301,7 +302,8 @@ mod tests {
             })
         );
         let left = row(&p, &m);
-        assert_eq!(left.competition_id, None);
+        // the match isn't written: it has it again if it comes back
+        assert_eq!(left.competition_id, Some(serie_c.id));
         assert_eq!(
             (left.stage, left.round.as_deref()),
             (Some(Stage::Regular), Some("Andata – giornata 1"))
@@ -319,7 +321,37 @@ mod tests {
             ..form
         };
         let input = form.validate(&a, Some(&m)).unwrap();
-        p.match_writer.update(&m, input).await.unwrap();
+        p.match_writer.update(&m, input.clone()).await.unwrap();
+        // the form didn't tell of it: it stays
+        assert_eq!(row(&p, &m).competition_id, Some(serie_c.id));
+        let summaries = p.match_reader.read_summaries(&a).await.unwrap();
+        let told: Vec<bool> = summaries
+            .iter()
+            .flatten()
+            .map(|s| s.competition_id.is_some())
+            .collect();
+        assert_eq!(told.iter().filter(|c| **c).count(), 1);
+        let back = |deleted: u8| {
+            p.db.write(|tx| {
+                tx.execute(
+                    "UPDATE competitions SET deleted = ?1 WHERE name = 'Serie C'",
+                    [deleted],
+                )
+                .map_err(crate::providers::sqlite::sqlite)
+            })
+            .unwrap()
+        };
+        back(0);
+        let (_, competition) = p.match_reader.details(&a, &m.id).unwrap();
+        assert_eq!(competition.map(|c| c.id), Some(serie_c.id));
+        back(1);
+        // another chosen instead: the link is lost
+        let chosen = MatchInput {
+            competition: Some(new("Coppa")),
+            ..input
+        };
+        p.match_writer.update(&m, chosen).await.unwrap();
+        assert_eq!(row(&p, &m).competition_id, Some(named(&p, "Coppa").id));
 
         assert!(competitions(&p).remove(serie_c.id).is_err());
         assert!(competitions(&p).update(&serie_c).is_err());

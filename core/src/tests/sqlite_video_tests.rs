@@ -11,11 +11,12 @@ mod tests {
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::adapters::{EventRefs, SetRows, VideoRows},
+        errors::AppError,
         localization::Language,
         providers::{
             match_reader::MatchReader,
             match_writer::MatchWriter,
-            set_writer::SetWriter,
+            set_writer::{SetRead, SetWriter},
             sqlite::{
                 Database,
                 archive::{Subject, export},
@@ -48,8 +49,8 @@ mod tests {
         team_writer: Box<dyn TeamWriter + Send + Sync>,
         match_writer: Box<dyn MatchWriter + Send + Sync>,
         match_reader: Box<dyn MatchReader + Send + Sync>,
-        set_writer: Box<dyn SetWriter + Send + Sync>,
-        videos: Box<dyn VideoProfiles>,
+        set_writer: SqliteSetWriter,
+        videos: SqliteVideoProfiles,
     }
 
     fn database() -> Database {
@@ -66,8 +67,8 @@ mod tests {
             team_writer: Box::new(SqliteTeamWriter::new(db.clone())),
             match_writer: Box::new(SqliteMatchWriter::new(db.clone())),
             match_reader: Box::new(SqliteMatchReader::new(db.clone(), language.clone())),
-            set_writer: Box::new(SqliteSetWriter::new(db.clone(), language)),
-            videos: Box::new(SqliteVideoProfiles(db.clone())),
+            set_writer: SqliteSetWriter::new(db.clone(), language),
+            videos: SqliteVideoProfiles(db.clone()),
         }
     }
 
@@ -249,7 +250,7 @@ mod tests {
         assert_eq!(read(&p, &team, &m).await, StoredProfile::Missing);
 
         let saved = profile();
-        p.videos.write(&team.id, &m.id, &saved).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &saved).await.unwrap();
         assert_eq!(
             read(&p, &team, &m).await,
             StoredProfile::Profile(saved.clone()),
@@ -263,7 +264,7 @@ mod tests {
         }
         .automatic()
         .corrected(event(1), 250);
-        p.videos.write(&team.id, &m.id, &changed).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &changed).await.unwrap();
         assert_eq!(
             read(&p, &team, &m).await,
             StoredProfile::Profile(changed.clone()),
@@ -278,7 +279,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        p.videos.write(&team.id, &m.id, &bare).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &bare).await.unwrap();
         assert_eq!(read(&p, &team, &m).await, StoredProfile::Profile(bare),);
     }
 
@@ -290,7 +291,10 @@ mod tests {
         let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
         assert_eq!(p.videos.uses().await.unwrap(), vec![]);
-        p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
+        p.videos
+            .write_now(&team.id, &m.id, &profile())
+            .await
+            .unwrap();
         let uses = p.videos.uses().await.unwrap();
         let paths: Vec<&str> = uses.iter().map(|u| u.path.as_str()).collect();
         assert_eq!(
@@ -314,14 +318,14 @@ mod tests {
             files: [profile().files, vec![profile().files[0].clone()]].concat(),
             ..profile()
         };
-        p.videos.write(&team.id, &m.id, &three).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &three).await.unwrap();
         assert_eq!(video_rows(&db), (1, 3, 2));
 
         let one = VideoProfile {
             files: vec![profile().files[1].clone()],
             ..VideoProfile::default()
         };
-        p.videos.write(&team.id, &m.id, &one).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &one).await.unwrap();
         assert_eq!(video_rows(&db), (1, 1, 0));
         assert_eq!(
             count(
@@ -334,7 +338,10 @@ mod tests {
         assert_eq!(read(&p, &team, &m).await, StoredProfile::Profile(one));
 
         // as written: the offset of the start and every digit of it
-        p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
+        p.videos
+            .write_now(&team.id, &m.id, &profile())
+            .await
+            .unwrap();
         let start: String = db
             .read(|tx| {
                 Ok(tx
@@ -369,7 +376,10 @@ mod tests {
         let db = database();
         let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
-        p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
+        p.videos
+            .write_now(&team.id, &m.id, &profile())
+            .await
+            .unwrap();
         assert_eq!(
             identity(&db, "videos/20251108 182500.mp4"),
             (Some(1_234_567_890_123), Some(DIGEST.into()))
@@ -396,7 +406,7 @@ mod tests {
             files: vec![bare("a.mp4"), bare("b.mp4")],
             ..Default::default()
         };
-        p.videos.write(&team.id, &m.id, &old).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &old).await.unwrap();
         db.write(|tx| {
             tx.execute(
                 "UPDATE match_video_files SET size = 7, sha256 = ?1
@@ -407,7 +417,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        p.videos.write(&team.id, &m.id, &old).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &old).await.unwrap();
         assert_eq!(identity(&db, "a.mp4"), (Some(7), Some(DIGEST.into())));
         assert_eq!(identity(&db, "b.mp4"), (None, None));
         // what the profile says counts; a digest isn't of another size
@@ -419,7 +429,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        p.videos.write(&team.id, &m.id, &newer).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &newer).await.unwrap();
         assert_eq!(identity(&db, "a.mp4"), (Some(8), None));
     }
 
@@ -438,7 +448,7 @@ mod tests {
         .tied_to(event(7), start() + Duration::seconds(68), 1000)
         .corrected(event(2), 300)
         .corrected(event(6), 500);
-        p.videos.write(&team.id, &m.id, &saved).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &saved).await.unwrap();
         let reading = |m: MatchEntry| {
             let p = &p;
             let team = &team;
@@ -448,7 +458,7 @@ mod tests {
         // an event changed in its row keeps its correction
         let mut set = m.sets[0].clone();
         set.events[2].timestamp += Duration::seconds(1);
-        p.set_writer.update(&m, &set).await.unwrap();
+        p.set_writer.update_now(&m, &set).await.unwrap();
         assert_eq!(
             reading(m.clone()).await,
             StoredProfile::Profile(saved.clone())
@@ -457,17 +467,17 @@ mod tests {
         // an event after them: the same
         let player = team.players[0].id;
         p.set_writer
-            .append_event(&m, 1, &rally(player, 4)[0])
+            .append_event_now(&m, 1, &rally(player, 4)[0])
             .await
             .unwrap();
         assert_eq!(
             reading(m.clone()).await,
             StoredProfile::Profile(saved.clone())
         );
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
 
         // the event of the anchor undone: the anchor keeps its time
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         let untied = VideoProfile {
             anchor: saved.anchor.clone().map(|a| Anchor { event: None, ..a }),
             ..saved.clone()
@@ -479,9 +489,9 @@ mod tests {
 
         // a corrected event undone, then another in its place: not
         // corrected (with the files, the same index was)
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         p.set_writer
-            .append_event(&m, 1, &rally(player, 3)[0])
+            .append_event_now(&m, 1, &rally(player, 3)[0])
             .await
             .unwrap();
         let without = VideoProfile {
@@ -514,7 +524,10 @@ mod tests {
         let db = database();
         let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
-        p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
+        p.videos
+            .write_now(&team.id, &m.id, &profile())
+            .await
+            .unwrap();
         let rows = video_rows(&db);
         for wrong in [
             profile().corrected(event(8), 100),
@@ -528,7 +541,11 @@ mod tests {
                 ..VideoProfile::default()
             },
         ] {
-            let e = p.videos.write(&team.id, &m.id, &wrong).await.unwrap_err();
+            let e = p
+                .videos
+                .write_now(&team.id, &m.id, &wrong)
+                .await
+                .unwrap_err();
             assert!(e.to_string().contains("no event"), "{e}");
             assert_eq!(video_rows(&db), rows);
             assert_eq!(read(&p, &team, &m).await, StoredProfile::Profile(profile()));
@@ -561,7 +578,7 @@ mod tests {
             ..VideoProfile::default()
         };
         assert_eq!(written.correction(event(6)), Some(40));
-        p.videos.write(&team.id, &m.id, &written).await.unwrap();
+        p.videos.write_now(&team.id, &m.id, &written).await.unwrap();
         assert_eq!(video_rows(&db), (1, 0, 7));
         let StoredProfile::Profile(back) = read(&p, &team, &m).await else {
             panic!("no profile");
@@ -588,7 +605,10 @@ mod tests {
         let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
         let (other, theirs) = scouted_match(&p).await;
-        p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
+        p.videos
+            .write_now(&team.id, &m.id, &profile())
+            .await
+            .unwrap();
 
         for (team_id, match_id) in [
             (other.id, m.id.clone()),
@@ -600,7 +620,7 @@ mod tests {
             assert!(p.videos.read(&team_id, &match_id).await.is_err());
             assert!(
                 p.videos
-                    .write(&team_id, &match_id, &VideoProfile::default())
+                    .write_now(&team_id, &match_id, &VideoProfile::default())
                     .await
                     .is_err()
             );
@@ -614,7 +634,7 @@ mod tests {
         assert!(p.videos.read(&team.id, &m.id).await.is_err());
         assert!(
             p.videos
-                .write(&team.id, &m.id, &VideoProfile::default())
+                .write_now(&team.id, &m.id, &VideoProfile::default())
                 .await
                 .is_err()
         );
@@ -627,7 +647,10 @@ mod tests {
         let db = database();
         let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
-        p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
+        p.videos
+            .write_now(&team.id, &m.id, &profile())
+            .await
+            .unwrap();
         let id = Uuid::parse_str(&m.id).unwrap();
         for subject in [Subject::Match(id), Subject::TeamWithMatches(team.id)] {
             let names: Vec<String> =
@@ -657,7 +680,10 @@ mod tests {
         let db = database();
         let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
-        p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
+        p.videos
+            .write_now(&team.id, &m.id, &profile())
+            .await
+            .unwrap();
         p.videos
             .repoint_all(&[
                 repoint("videos/20251108 182500.mp4", "/new/a.mp4"),
@@ -718,7 +744,7 @@ mod tests {
             ..Default::default()
         };
         p.videos
-            .write(
+            .write_now(
                 &team.id,
                 &m.id,
                 &profile(vec![
@@ -730,7 +756,7 @@ mod tests {
             .await
             .unwrap();
         p.videos
-            .write(
+            .write_now(
                 &team.id,
                 &older.id,
                 &profile(vec![
@@ -772,7 +798,10 @@ mod tests {
         let db = database();
         let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
-        p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
+        p.videos
+            .write_now(&team.id, &m.id, &profile())
+            .await
+            .unwrap();
         let content = |size, digest: &str| Content {
             size,
             digest: digest.into(),
@@ -857,7 +886,10 @@ mod tests {
         let db = database();
         let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
-        p.videos.write(&team.id, &m.id, &profile()).await.unwrap();
+        p.videos
+            .write_now(&team.id, &m.id, &profile())
+            .await
+            .unwrap();
         db.write(|tx| {
             tx.execute_batch(
                 "CREATE TRIGGER refuse BEFORE UPDATE ON match_video_paths
@@ -903,5 +935,75 @@ mod tests {
         let none = EventRefs::of(&[removed]);
         assert_eq!(none.id(event(0)), None);
         assert!(VideoRows::of(&profile(), id, &none).is_err());
+    }
+    /// A video open while a touch is replaced: what's asked of that touch
+    /// isn't put on the one that took its place, the others still can.
+    #[tokio::test]
+    async fn a_change_on_a_touch_replaced_since_is_refused() {
+        let db = database();
+        let p = sqlite(&db);
+        let (team, m) = scouted_match(&p).await;
+        let first = VideoProfile {
+            anchor: Some(anchor_on(event(0), start(), 1_000)),
+            ..VideoProfile::default()
+        }
+        .corrected(event(7), 400);
+        p.videos.write_now(&team.id, &m.id, &first).await.unwrap();
+        let seen = p.videos.seen_now(&team.id, &m.id).await.unwrap();
+
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
+        p.set_writer
+            .append_event_now(&m, 1, &rally(team.players[1].id, 3)[0])
+            .await
+            .unwrap();
+        let now = read(&p, &team, &m).await;
+        for refused in [
+            seen.profile.corrected(event(7), 900),
+            seen.profile.corrected(event(7), 0),
+            seen.profile.tied_to(event(7), start(), 5_000),
+        ] {
+            assert!(matches!(
+                p.videos.write(&team.id, &m.id, &seen, &refused).await,
+                Err(AppError::Changed(_))
+            ));
+            assert_eq!(read(&p, &team, &m).await, now);
+        }
+        let other = seen.profile.corrected(event(2), 300);
+        let saved = p
+            .videos
+            .write(&team.id, &m.id, &seen, &other)
+            .await
+            .unwrap();
+        assert_eq!(saved.profile.correction(event(2)), Some(300));
+        assert_eq!(saved.profile.correction(event(7)), None);
+        // told apart from the ones read: the match is to be read again
+        assert_ne!(saved.events, seen.events);
+
+        // the set removed, and the same one scouted again
+        let seen = p.videos.seen_now(&team.id, &m.id).await.unwrap();
+        p.set_writer.remove(&m, 1).await.unwrap();
+        p.set_writer
+            .update(&m, SetRead::Missing, &m.sets[0])
+            .await
+            .unwrap();
+        assert!(matches!(
+            p.videos
+                .write(
+                    &team.id,
+                    &m.id,
+                    &seen,
+                    &seen.profile.corrected(event(1), 50)
+                )
+                .await,
+            Err(AppError::Changed(_))
+        ));
+        // back to the sync found by itself: of no touch
+        let automatic = seen.profile.automatic();
+        let saved = p
+            .videos
+            .write(&team.id, &m.id, &seen, &automatic)
+            .await
+            .unwrap();
+        assert_eq!(saved.profile, VideoProfile::default());
     }
 }

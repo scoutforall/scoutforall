@@ -25,7 +25,11 @@
 //! an event at a moment of it, or by shifting it.
 
 use crate::{
-    domain::Side, errors::AppError, shapes::r#match::MatchEntry, storage::layout,
+    domain::{Side, adapters::EventRefs},
+    errors::AppError,
+    merge::{merged, woven},
+    shapes::r#match::MatchEntry,
+    storage::layout,
     video_copy::Content,
 };
 use async_trait::async_trait;
@@ -168,6 +172,43 @@ impl VideoProfile {
         }
     }
 
+    /// The profiles `read` and `mine`, made from it, with their events as
+    /// `now` tells them, those gone since left out. `None` when what `mine`
+    /// changed is of an event gone: another one may have its place.
+    pub fn retold(
+        read: &Self,
+        mine: &Self,
+        now: impl Fn(EventRef) -> Option<EventRef>,
+    ) -> Option<(Self, Self)> {
+        let gone = |event: EventRef| now(event).is_none();
+        // back to the sync found by itself: of no event
+        let automatic = mine.anchor.is_none() && mine.corrections.is_empty();
+        let corrected = read
+            .corrections
+            .iter()
+            .chain(&mine.corrections)
+            .any(|c| gone(c.event) && read.correction(c.event) != mine.correction(c.event));
+        let tied = mine.anchor != read.anchor
+            && mine.anchor.as_ref().and_then(|a| a.event).is_some_and(gone);
+        match !automatic && (corrected || tied) {
+            true => None,
+            false => Some((read.with_events(&now), mine.with_events(&now))),
+        }
+    }
+
+    /// The profile `mine`, made from the one `read`, on the one saved
+    /// `now`: only what was changed changes, whatever was added, removed or
+    /// moved in between stays so. `None` when the same thing was changed to
+    /// something else in both.
+    pub fn merged(read: &Self, mine: &Self, now: &Self) -> Option<Self> {
+        Some(Self {
+            version: now.version,
+            files: merged_files(&read.files, &mine.files, &now.files)?,
+            anchor: merged(&read.anchor, mine.anchor.clone(), now.anchor.clone())?,
+            corrections: merged_corrections(read, mine, now)?,
+        })
+    }
+
     /// Back to the sync found by itself: no anchor, no correction.
     pub fn automatic(&self) -> VideoProfile {
         VideoProfile {
@@ -176,6 +217,140 @@ impl VideoProfile {
             ..self.clone()
         }
     }
+}
+
+fn merged_corrections(
+    read: &VideoProfile,
+    mine: &VideoProfile,
+    now: &VideoProfile,
+) -> Option<Vec<Correction>> {
+    let events = now.corrections.iter().chain(
+        mine.corrections
+            .iter()
+            .filter(|c| now.correction(c.event).is_none()),
+    );
+    events
+        .filter_map(|c| {
+            let of = |profile: &VideoProfile| profile.correction(c.event);
+            match merged(&of(read), of(mine), of(now)) {
+                None => Some(None),
+                Some(by_ms) => by_ms.map(|by_ms| {
+                    Some(Correction {
+                        event: c.event,
+                        by_ms,
+                    })
+                }),
+            }
+        })
+        .collect()
+}
+
+/// Whether the file is still as `read`, but for what was learned of it.
+fn same_file(read: &VideoFile, now: &VideoFile) -> bool {
+    fn learned<T: PartialEq>(read: &Option<T>, now: &Option<T>) -> bool {
+        read.is_none() || read == now
+    }
+    read.path == now.path
+        && read.start == now.start
+        && learned(&read.name, &now.name)
+        && learned(&read.size, &now.size)
+        && learned(&read.sha256, &now.sha256)
+}
+
+fn merged_files(
+    read: &[VideoFile],
+    mine: &[VideoFile],
+    now: &[VideoFile],
+) -> Option<Vec<VideoFile>> {
+    // one without an id is the one of its path
+    let known = |f: &VideoFile| {
+        f.id.or_else(|| {
+            read.iter()
+                .find(|r| !f.path.is_empty() && r.path == f.path)
+                .and_then(|r| r.id)
+        })
+    };
+    let mine: Vec<VideoFile> = mine
+        .iter()
+        .map(|f| VideoFile {
+            id: known(f),
+            ..f.clone()
+        })
+        .collect();
+    let of = |files: &[VideoFile], id: Option<Uuid>| {
+        files.iter().find(|f| id.is_some() && f.id == id).cloned()
+    };
+    let there = |files: &[VideoFile], f: &VideoFile| of(files, f.id).is_some();
+    // removed by one and changed by the other, whoever came first: what was
+    // only learned of it (its name, what it is) doesn't count
+    let clash = |one: &[VideoFile], other: &[VideoFile]| {
+        read.iter().any(|r| {
+            !there(one, r) && of(other, r.id).is_some_and(|changed| !same_file(r, &changed))
+        })
+    };
+    if clash(&mine, now) || clash(now, &mine) {
+        return None;
+    }
+    // added by both, each with an id of its own: the one saved
+    let twice = |f: &VideoFile| {
+        let added = |n: &&VideoFile| !there(read, n) && n.path == f.path;
+        !there(read, f) && !f.path.is_empty() && now.iter().any(|n| added(&n))
+    };
+    let merged_file = |read: &VideoFile, mine: VideoFile, now: VideoFile| {
+        Some(VideoFile {
+            id: now.id,
+            path: merged(&read.path, mine.path, now.path)?,
+            name: merged(&read.name, mine.name, now.name)?,
+            start: merged(&read.start, mine.start, now.start)?,
+            size: merged(&read.size, mine.size, now.size)?,
+            sha256: merged(&read.sha256, mine.sha256, now.sha256)?,
+        })
+    };
+    // those that stay: not removed by anyone
+    let files: Vec<VideoFile> = now
+        .iter()
+        .filter(|f| !there(read, f) || there(&mine, f))
+        .map(|f| match (of(read, f.id), of(&mine, f.id)) {
+            (Some(read), Some(mine)) => merged_file(&read, mine, f.clone()),
+            _ => Some(f.clone()),
+        })
+        .chain(
+            mine.iter()
+                // one removed in between doesn't come back
+                .filter(|f| !there(now, f) && !there(read, f) && !twice(f))
+                .map(|f| Some(f.clone())),
+        )
+        .collect::<Option<_>>()?;
+    // the order: of who moved a file, the others each after the one before it
+    let both = |files: &[VideoFile], other: &[VideoFile]| -> Vec<Option<Uuid>> {
+        files
+            .iter()
+            .filter(|f| there(read, f) && there(other, f))
+            .map(|f| f.id)
+            .collect()
+    };
+    let same = |other: &[VideoFile]| both(read, other) == both(other, read);
+    let (first, second) = match (same(&mine), same(now)) {
+        (true, _) => (now, mine.as_slice()),
+        (false, true) => (mine.as_slice(), now),
+        (false, false) if both(&mine, now) == both(now, &mine) => (now, mine.as_slice()),
+        (false, false) => return None,
+    };
+    let stays = |list: &[VideoFile]| -> Vec<VideoFile> {
+        list.iter()
+            .filter_map(|f| match f.id {
+                Some(id) => of(&files, Some(id)),
+                None => files.iter().find(|x| x.id.is_none() && *x == f).cloned(),
+            })
+            .collect()
+    };
+    let (first, second) = (stays(first), stays(second));
+    let added: Vec<VideoFile> = second
+        .iter()
+        .filter(|f| !first.contains(f))
+        .cloned()
+        .collect();
+    Some(woven(first, &second, &added))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -262,6 +437,25 @@ pub enum StoredProfile {
     /// Written by a newer version: not read, and not to overwrite.
     Newer(u8),
     Profile(VideoProfile),
+}
+
+/// A profile as it was read, with the events its references told then: an
+/// index may be of another event later.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReadVideo {
+    pub profile: VideoProfile,
+    pub events: EventRefs,
+}
+
+/// A match as one of its sides sees it with its video, read together.
+#[derive(Debug, Clone)]
+pub struct SeenVideo {
+    pub the_match: MatchEntry,
+    pub stored: StoredProfile,
+    pub events: EventRefs,
+    /// seen by B: for each of its events the one of A of the same touch
+    /// (`MatchRows::origins_of_b`)
+    pub origins: Option<Vec<(u8, Vec<Option<usize>>)>>,
 }
 
 /// A file of the video of a match, with what tells the match.
@@ -395,23 +589,31 @@ pub trait VideoProfiles: Send + Sync {
     /// other files.
     async fn identify(&self, paths: &[String], content: &Content) -> Result<usize, AppError>;
 
-    /// Moves the file one place earlier or later: only it changes place, so
-    /// what's synced is the file the user moved.
+    /// Moves the file past the one next to it, `past`: only it changes
+    /// place, so what's synced is the file the user moved. The video as it
+    /// is then; `AppError::Changed`, nothing saved, when they aren't one
+    /// after the other any more.
     async fn move_file(
         &self,
         team_id: &Uuid,
         match_id: &str,
         file_id: &Uuid,
+        past: &Uuid,
         earlier: bool,
-    ) -> Result<(), AppError>;
+    ) -> Result<ReadVideo, AppError>;
 
-    /// Saves the profile of the match of team A `team_id`.
+    /// Saves the profile of the match of team A `team_id`, made from the
+    /// one `read`: only what was changed is written, on the profile saved
+    /// now (`VideoProfile::merged`), told as it is then. The same thing
+    /// changed in between to something else, or of an event gone since
+    /// (`VideoProfile::retold`): `AppError::Changed`, nothing saved.
     async fn write(
         &self,
         team_id: &Uuid,
         match_id: &str,
+        read: &ReadVideo,
         profile: &VideoProfile,
-    ) -> Result<(), AppError>;
+    ) -> Result<ReadVideo, AppError>;
 }
 
 /// The extensions of a video, the raw one of a recording cut short too.

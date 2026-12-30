@@ -174,7 +174,7 @@ fun VideoScreen(request: VideoRequest, onBack: () -> Unit) {
     if (montage) MontageDialog(model) { montage = false }
     model.error?.let { NoticeDialog(Notice.error(it), model::dismissError) }
     model.copying?.let { CopyDialog(it, model::cancelCopy) }
-    model.removing?.let { (_, file) -> FileRemovalDialog(file, model::confirmRemoval, model::keepFile) }
+    model.removing?.let { file -> FileRemovalDialog(file, model::confirmRemoval, model::keepFile) }
     if (model.copying == null && model.told.isNotEmpty()) NoticeDialog(toldNotice(model.told), model::dismissTold)
     Turning()
     Immersive(landscape)

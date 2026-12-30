@@ -17,7 +17,7 @@ mod tests {
     use crate::tests::ids::{new_id, sequence};
     use EventTypeEnum::*;
     use chrono::{DateTime, FixedOffset, NaiveDate, NaiveTime, Utc};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use uuid::Uuid;
 
     /// The home team is ours: the setter 1, outside hitters 2 and 5,
@@ -1855,9 +1855,15 @@ PR;3;C;O;Rigore;;;;;";
             OpponentChoice, match_date, match_plan, opponent_plan, team_plan,
         };
         let dvw = parse(text.as_bytes()).expect("expected a DataVolley file");
-        let team = team_plan(&dvw, side, choice, &sequence()).expect("a team");
-        let opponent = opponent_plan(&dvw, side, &team.team, OpponentChoice::Name, &sequence())
-            .expect("team B");
+        let team = team_plan(&dvw, side, choice, &HashSet::new()).expect("a team");
+        let opponent = opponent_plan(
+            &dvw,
+            side,
+            &team.team,
+            OpponentChoice::Name,
+            &HashSet::new(),
+        )
+        .expect("team B");
         let day = NaiveDate::from_ymd_opt(2015, 1, 25).expect("a date");
         let offset = chrono::FixedOffset::east_opt(3600).expect("an offset");
         let labels = crate::localization::Language::default().labels();
@@ -1885,14 +1891,29 @@ PR;3;C;O;Rigore;;;;;";
         crate::dvw::import::OpponentPlan,
         crate::dvw::import::MatchPlan,
     ) {
+        planned_beside(text, side, choice, opponent, &HashSet::new())
+    }
+
+    /// The same, with the teams and the persons `taken` here already.
+    fn planned_beside(
+        text: &str,
+        side: Side,
+        choice: crate::dvw::import::TeamChoice,
+        opponent: crate::dvw::import::OpponentChoice,
+        taken: &HashSet<Uuid>,
+    ) -> (
+        crate::dvw::import::TeamPlan,
+        crate::dvw::import::OpponentPlan,
+        crate::dvw::import::MatchPlan,
+    ) {
         use crate::dvw::import::{match_date, match_plan, opponent_plan, team_plan};
         let text = text.replace(
             "01/25/2015;;2014/2015;Test;;;;",
             "01/25/2015;;2014/2015;Serie C Maschile;Andata;;1;",
         );
         let dvw = parse(text.as_bytes()).expect("expected a DataVolley file");
-        let team = team_plan(&dvw, side, choice, &sequence()).expect("a team");
-        let b = opponent_plan(&dvw, side, &team.team, opponent, &sequence()).expect("team B");
+        let team = team_plan(&dvw, side, choice, taken).expect("a team");
+        let b = opponent_plan(&dvw, side, &team.team, opponent, taken).expect("team B");
         let day = NaiveDate::from_ymd_opt(2015, 1, 25).expect("a date");
         let offset = chrono::FixedOffset::east_opt(3600).expect("an offset");
         let labels = crate::localization::labels(crate::shapes::enums::LanguageEnum::It);
@@ -2629,7 +2650,6 @@ PR;3;C;O;Rigore;;;;;";
                 sqlite::{
                     Database,
                     matches::{SqliteMatchReader, SqliteMatchWriter},
-                    sets::SqliteSetWriter,
                     teams::{SqliteTeamReader, SqliteTeamWriter},
                 },
                 team_reader::TeamReader,
@@ -2661,7 +2681,6 @@ PR;3;C;O;Rigore;;;;;";
             team_writer: SqliteTeamWriter,
             match_reader: SqliteMatchReader,
             match_writer: SqliteMatchWriter,
-            set_writer: SqliteSetWriter,
             queued: Queued,
         }
 
@@ -2677,7 +2696,6 @@ PR;3;C;O;Rigore;;;;;";
                     team_writer: SqliteTeamWriter::new(db.clone()),
                     match_reader: SqliteMatchReader::new(db.clone(), Language::default()),
                     match_writer: SqliteMatchWriter::new(db.clone()),
-                    set_writer: SqliteSetWriter::new(db.clone(), Language::default()),
                     queued: Queued::default(),
                     db,
                 }
@@ -2696,10 +2714,8 @@ PR;3;C;O;Rigore;;;;;";
                     team,
                     &opponent,
                     plan,
-                    &self.team_writer,
-                    &self.match_reader,
-                    &self.match_writer,
-                    &self.set_writer,
+                    &self.db,
+                    &Language::default(),
                     &self.queued,
                     crate::tests::clock::now(),
                 )
@@ -2716,10 +2732,8 @@ PR;3;C;O;Rigore;;;;;";
                     team,
                     opponent,
                     plan,
-                    &self.team_writer,
-                    &self.match_reader,
-                    &self.match_writer,
-                    &self.set_writer,
+                    &self.db,
+                    &Language::default(),
                     &self.queued,
                     crate::tests::clock::now(),
                 )
@@ -2762,6 +2776,32 @@ PR;3;C;O;Rigore;;;;;";
                 self.db
                     .write(|tx| Ok(tx.execute(sql, []).expect("written")))
                     .expect("written");
+            }
+
+            fn taken(&self) -> HashSet<Uuid> {
+                crate::providers::sqlite::dvw_import::taken(&self.db).expect("the ids here")
+            }
+
+            /// Every id the import gave, table by table.
+            fn ids(&self) -> Vec<String> {
+                [
+                    "SELECT id FROM teams",
+                    "SELECT id FROM persons",
+                    "SELECT id FROM competitions",
+                    "SELECT id FROM venues",
+                    "SELECT id FROM matches",
+                    "SELECT id || ' ' || set_number || ' ' || seq AS id FROM events",
+                    "SELECT team_id || ' ' || person_id || ' ' || number AS id FROM match_roster",
+                ]
+                .iter()
+                .map(|sql| {
+                    self.text(&format!(
+                        "SELECT count(*) || ': ' || coalesce(group_concat(id, ','), '')
+                         FROM ({sql} ORDER BY 1)"
+                    ))
+                    .unwrap_or_default()
+                })
+                .collect()
             }
 
             async fn team(&self, id: &Uuid) -> crate::shapes::team::TeamEntry {
@@ -2823,7 +2863,7 @@ PR;3;C;O;Rigore;;;;;";
             use crate::dvw::import::{OpponentChoice, TeamIssue, opponent_plan, team_plan};
             let text = three_sets_won().text();
             let sound = parse(text.as_bytes()).expect("a file");
-            let ours = team_plan(&sound, Side::Home, new_team(), &sequence()).expect("team A");
+            let ours = team_plan(&sound, Side::Home, new_team(), &HashSet::new()).expect("team A");
             for (from, to, number) in [
                 ("\n0;8;8;", "\n0;1;8;", 1),
                 ("\n1;18;18;", "\n1;11;18;", 11),
@@ -2831,10 +2871,10 @@ PR;3;C;O;Rigore;;;;;";
                 assert!(text.contains(from));
                 let file = parse(text.replace(from, to).as_bytes()).expect("a file");
                 let b = |choice| {
-                    opponent_plan(&file, Side::Home, &ours.team, choice, &sequence()).err()
+                    opponent_plan(&file, Side::Home, &ours.team, choice, &HashSet::new()).err()
                 };
                 for issue in [
-                    team_plan(&file, Side::Home, new_team(), &sequence()).err(),
+                    team_plan(&file, Side::Home, new_team(), &HashSet::new()).err(),
                     b(OpponentChoice::New { country: None }),
                     b(OpponentChoice::Name),
                 ] {
@@ -2854,7 +2894,7 @@ PR;3;C;O;Rigore;;;;;";
             let file = |text: &str| parse(text.as_bytes()).expect("a file");
             let text = three_sets_won().text();
             let ours =
-                team_plan(&file(&text), Side::Home, new_team(), &sequence()).expect("a team");
+                team_plan(&file(&text), Side::Home, new_team(), &HashSet::new()).expect("a team");
             // our number 5 plays with the 1, the 5 is of her sister
             let sisters = text
                 .replace(";P1;Surname1;Name1;", ";P1;Surname5;Name5;")
@@ -2863,7 +2903,7 @@ PR;3;C;O;Rigore;;;;;";
                 &file(&sisters),
                 Side::Home,
                 TeamChoice::Existing(&ours.team),
-                &sequence(),
+                &HashSet::new(),
             )
             .expect("a team");
             let ids: std::collections::HashSet<Uuid> = plan.numbers.values().copied().collect();
@@ -2910,7 +2950,7 @@ PR;3;C;O;Rigore;;;;;";
                 &dvw,
                 Side::Home,
                 TeamChoice::Existing(&saved_team),
-                &sequence(),
+                &HashSet::new(),
             )
             .expect("a team");
             let mut more = again.clone();
@@ -2958,6 +2998,187 @@ PR;3;C;O;Rigore;;;;;";
             ));
             assert_eq!(p.imported_already(&name, &plan).await, None);
             p.save(&again, &plan).await.expect("saved again");
+        }
+
+        /// The same file on two devices that know nothing of each other: the
+        /// same rows, for the sync to see one import.
+        #[tokio::test]
+        async fn two_devices_make_the_same_ids() {
+            use crate::dvw::import::OpponentChoice;
+            let import = || async {
+                let p = Providers::new();
+                let (team, b, plan) = planned_against(
+                    &three_sets_won().text(),
+                    Side::Home,
+                    new_team(),
+                    OpponentChoice::New { country: None },
+                );
+                // the generator of the ids never gives one twice
+                p.save_with(&team, &b, &plan).await.expect("saved");
+                p.ids()
+            };
+            let (one, other) = (import().await, import().await);
+            assert_eq!(one, other);
+            // the file has no gym
+            assert_eq!(
+                one.iter().filter(|ids| ids.starts_with("0:")).count(),
+                1,
+                "{one:?}"
+            );
+        }
+
+        /// Nothing removed is written over: the match imported again after
+        /// its removal is another one, and so are the team and its players.
+        #[tokio::test]
+        async fn what_was_removed_is_not_written_over() {
+            use crate::dvw::import::OpponentChoice;
+            let p = Providers::new();
+            let text = three_sets_won().text();
+            let import = |taken: HashSet<Uuid>| {
+                planned_beside(&text, Side::Home, new_team(), OpponentChoice::Name, &taken)
+            };
+            let (team, b, plan) = import(p.taken());
+            let first = p.save_with(&team, &b, &plan).await.expect("saved");
+            p.execute("UPDATE matches SET deleted = 1");
+            // into the same team: the match alone is new
+            let there = p.team(&team.team.id).await;
+            let (same, b, plan) = planned_beside(
+                &text,
+                Side::Home,
+                TeamChoice::Existing(&there),
+                OpponentChoice::Name,
+                &p.taken(),
+            );
+            assert_eq!(same.new_players.len(), 0);
+            let second = p.save_with(&same, &b, &plan).await.expect("saved again");
+            assert_ne!(first.id, second.id);
+            assert_eq!(second.sets.len(), 3);
+            p.execute("UPDATE matches SET deleted = 1");
+            p.execute("UPDATE teams SET deleted = 1");
+            let (new, b, plan) = import(p.taken());
+            assert_ne!(new.team.id, team.team.id);
+            p.save_with(&new, &b, &plan).await.expect("a new team");
+            assert_eq!(p.sql("SELECT count(*) FROM teams"), 2);
+            assert_eq!(p.matches(), 1);
+        }
+
+        /// The match corrected since (another day), then the same file: it's
+        /// still that match, refused.
+        #[tokio::test]
+        async fn a_match_moved_to_another_day_is_still_the_one_of_the_file() {
+            let p = Providers::new();
+            let text = three_sets_won().text();
+            let (team, plan) = planned_for(&text, Side::Home, new_team()).expect("a match");
+            let saved = p.save(&team, &plan).await.expect("saved");
+            p.execute("UPDATE matches SET start = '2015-02-01T18:00:00+01:00'");
+            let there = p.team(&team.team.id).await;
+            let (again, plan) =
+                planned_for(&text, Side::Home, TeamChoice::Existing(&there)).expect("a match");
+            let refused = p.save(&again, &plan).await.expect_err("refused");
+            let it = crate::localization::labels(crate::shapes::enums::LanguageEnum::It);
+            assert_eq!(refused.message(it), it.match_already_exists);
+            assert!(matches!(
+                refused,
+                AppError::Match(MatchError::MatchAlreadyExists(id)) if id == saved.id
+            ));
+            assert_eq!(p.matches(), 1);
+        }
+
+        /// A tournament: the same day, the same sets, another opponent is
+        /// another match. The one renamed since is known by its id.
+        #[tokio::test]
+        async fn another_opponent_is_another_match() {
+            let p = Providers::new();
+            let text = three_sets_won().text();
+            let other = text.replace("Visiting", "Other");
+            assert_ne!(text, other);
+            let (team, plan) = planned_for(&text, Side::Home, new_team()).expect("a match");
+            let first = p.save(&team, &plan).await.expect("saved");
+            let there = p.team(&team.team.id).await;
+            let (again, plan) =
+                planned_for(&other, Side::Home, TeamChoice::Existing(&there)).expect("a match");
+            let second = p.save(&again, &plan).await.expect("another match");
+            assert_ne!(first.id, second.id);
+            assert_eq!(p.matches(), 2);
+            p.execute("UPDATE matches SET team_b_name = 'Renamed' WHERE team_b_name = 'Visiting'");
+            for text in [&text, &other] {
+                let (again, plan) =
+                    planned_for(text, Side::Home, TeamChoice::Existing(&there)).expect("a match");
+                assert!(matches!(
+                    p.save(&again, &plan).await,
+                    Err(AppError::Match(MatchError::MatchAlreadyExists(_)))
+                ));
+            }
+            assert_eq!(p.matches(), 2);
+        }
+
+        /// A player the import made, renamed since: still that player.
+        #[tokio::test]
+        async fn a_player_renamed_since_is_found_again() {
+            let p = Providers::new();
+            let (team, plan) =
+                planned_for(&three_sets_won().text(), Side::Home, new_team()).expect("a match");
+            p.save(&team, &plan).await.expect("saved");
+            let one = team.numbers[&1];
+            p.execute(&format!(
+                "UPDATE persons SET name = 'Anna Huber' WHERE id = '{one}'"
+            ));
+            let there = p.team(&team.team.id).await;
+            let (again, _) = planned_for(
+                &five_sets().text(),
+                Side::Home,
+                TeamChoice::Existing(&there),
+            )
+            .expect("a match");
+            assert_eq!(again.new_players, Vec::<Uuid>::new());
+            assert_eq!(again.numbers[&1], one);
+        }
+
+        /// A training at the time of the match: nothing is saved, neither
+        /// the new team nor its players; and nothing is queued.
+        #[tokio::test]
+        async fn a_refused_match_leaves_nothing_behind() {
+            use crate::{
+                providers::{sqlite::training::SqliteTraining, training_writer::TrainingWriter},
+                training::form::SessionForm,
+            };
+            let p = Providers::new();
+            let (five, plan) =
+                planned_for(&five_sets().text(), Side::Home, new_team()).expect("a match");
+            let first = p.save(&five, &plan).await.expect("saved");
+            p.execute("UPDATE matches SET deleted = 1");
+            // the team without two of its players, a training that evening
+            for number in [1, 2] {
+                p.execute(&format!(
+                    "UPDATE persons SET name = 'Anna Huber {number}' WHERE id = '{}'",
+                    five.numbers[&number]
+                ));
+                p.execute(&format!(
+                    "UPDATE team_members SET number = {} WHERE person_id = '{}'",
+                    number + 50,
+                    five.numbers[&number]
+                ));
+            }
+            let there = p.team(&five.team.id).await;
+            let start = plan.entry.date.naive_local();
+            let session = SessionForm {
+                start: Some(start),
+                ..SessionForm::default()
+            };
+            SqliteTraining::new(p.db.clone())
+                .create_session(&there.id, session.validate().expect("a session"))
+                .await
+                .expect("a session");
+            let text = three_sets_won()
+                .text()
+                .replace(";P3;Surname3;Name3;", ";P3;Nuova;Maria;");
+            let (more, plan) =
+                planned_for(&text, Side::Home, TeamChoice::Existing(&there)).expect("a match");
+            assert_eq!(more.new_players.len(), 1);
+            let before = p.ids();
+            assert!(p.save(&more, &plan).await.is_err());
+            assert_eq!(p.ids(), before);
+            assert_eq!(p.queued(), vec![(five.team.id, first.id)]);
         }
 
         /// Another match of the same day (other scores): not the same, a
@@ -3118,8 +3339,14 @@ PR;3;C;O;Rigore;;;;;";
                 OpponentChoice::New { country: None },
             );
             assert_eq!(p.imported_already(&other, &plan).await, Some(saved.id));
-            let (team, name, plan) =
-                planned_against(&text, Side::Visiting, new_team(), OpponentChoice::Name);
+            let (team, name, plan) = planned_beside(
+                &text,
+                Side::Visiting,
+                new_team(),
+                OpponentChoice::Name,
+                &p.taken(),
+            );
+            assert_ne!(team.team.id, visiting.id, "another team of the same name");
             assert_eq!(p.imported_already(&name, &plan).await, None);
             p.save_with(&team, &name, &plan).await.expect("saved");
             assert_eq!(p.matches(), 2);
@@ -3355,10 +3582,8 @@ PR;3;C;O;Rigore;;;;;";
                 &team,
                 &b,
                 &plan,
-                &p.team_writer,
-                &p.match_reader,
-                &p.match_writer,
-                &p.set_writer,
+                &p.db,
+                &Language::default(),
                 &other,
                 crate::tests::clock::now(),
             )

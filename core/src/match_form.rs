@@ -6,6 +6,7 @@ use crate::{
     constants::{DEFAULT_MAX_SUBSTITUTIONS, MAX_ROSTER, MAX_ROSTER_WITHOUT_LIBERO, MIN_ROSTER},
     domain::{Competition, CompetitionFormat, Home, Match, ScoutingMode, Stage, TeamRef},
     localization::Labels,
+    merge,
     player_form::parse_number,
     shapes::{
         country::CountryCode,
@@ -16,7 +17,7 @@ use crate::{
     },
 };
 use chrono::{DateTime, FixedOffset};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use uuid::Uuid;
 
 /// What the user filled in: the substitutions are text, as typed; the date
@@ -156,6 +157,22 @@ impl MatchInput {
     }
 }
 
+/// A field of the form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchPart {
+    Opponent,
+    Date,
+    Court,
+    Venue,
+    Competition,
+    Friendly,
+    Stage,
+    Round,
+    MaxSubstitutions,
+    Notes,
+    Roster,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchFormError {
     EmptyOpponent,
@@ -181,6 +198,8 @@ pub enum MatchFormError {
     InvalidRosterNumber,
     /// two players of the score sheet with the same number
     RosterNumberInUse,
+    /// changed here and, since the form was read, elsewhere
+    Changed(MatchPart),
 }
 
 impl MatchFormError {
@@ -194,6 +213,7 @@ impl MatchFormError {
                 | MatchFormError::RosterWithoutLibero
                 | MatchFormError::InvalidRosterNumber
                 | MatchFormError::RosterNumberInUse
+                | MatchFormError::Changed(MatchPart::Roster)
         )
     }
 
@@ -212,6 +232,7 @@ impl MatchFormError {
             RosterWithoutLibero => labels.roster_without_libero,
             InvalidRosterNumber => labels.number_must_be_between_0_and_99,
             RosterNumberInUse => labels.roster_number_in_use,
+            Changed(_) => labels.field_changed,
         }
         .to_string()
     }
@@ -232,10 +253,11 @@ impl MatchForm {
     pub fn of(m: &MatchEntry, row: &Match, competition: Option<&Competition>) -> Self {
         Self {
             opponent: m.opponent.clone(),
-            date: Some(m.date),
+            // what `MatchWriter::edit` checks is still so
+            date: Some(row.start),
             home: row.home == Home::A,
-            max_substitutions: m.max_substitutions.to_string(),
-            notes: m.notes.clone(),
+            max_substitutions: row.max_substitutions.to_string(),
+            notes: row.notes.clone(),
             roster: Some(m.roster.clone()).filter(|r| !r.is_empty()),
             opponent_team: match row.team_b {
                 TeamRef::Team(id) => Some(id),
@@ -250,10 +272,131 @@ impl MatchForm {
             competition_format: competition.map(|c| c.format),
             stage: row.stage,
             round: row.round.clone().unwrap_or_default(),
-            numbers: vec![],
+            // as they are: a correction is told from what was read
+            numbers: saved_numbers(m),
             both: row.scouting == ScoutingMode::Both,
             venue: row.venue_id,
             callups_later: false,
+        }
+    }
+
+    /// The form of the roster of team B alone, `m` from its side: none
+    /// chosen when it has none.
+    pub fn of_b(m: &MatchEntry) -> Self {
+        Self {
+            both: true,
+            roster: Some(m.roster.clone()).filter(|r| !r.is_empty()),
+            numbers: saved_numbers(m),
+            ..Self::default()
+        }
+    }
+
+    /// `merged` for the roster of team B alone.
+    pub fn merged_of_b(read: &Self, mine: &Self, now: &Self) -> Result<Self, MatchFormError> {
+        Self::merged_roster(read, mine, now)
+            .map(|(roster, numbers)| Self {
+                roster,
+                numbers,
+                ..mine.clone()
+            })
+            .ok_or(MatchFormError::Changed(MatchPart::Roster))
+    }
+
+    /// What was changed in `mine` since the form was `read`, on the match as
+    /// it's `now`; the first field changed in both to different values.
+    /// Compared as they are saved. The roster goes player by player: who was
+    /// put on it, taken off it or given another number here, the others as
+    /// they are now.
+    pub fn merged(read: &Self, mine: &Self, now: &Self) -> Result<Self, MatchFormError> {
+        fn from<'a, K: PartialEq>(
+            (read, mine, now): (&MatchForm, &'a MatchForm, &'a MatchForm),
+            part: MatchPart,
+            key: impl Fn(&MatchForm) -> K,
+        ) -> Result<&'a MatchForm, MatchFormError> {
+            merge::from(read, mine, now, key).ok_or(MatchFormError::Changed(part))
+        }
+        let all = (read, mine, now);
+        let opponent = from(all, MatchPart::Opponent, Self::opponent_input)?;
+        // a form tells the minutes, not the seconds
+        let date = from(all, MatchPart::Date, |f| {
+            f.date.map(|d| d.format("%Y-%m-%dT%H:%M%:z").to_string())
+        })?;
+        let court = from(all, MatchPart::Court, Self::court)?;
+        let competition = from(all, MatchPart::Competition, Self::competition_input)?;
+        let max = from(all, MatchPart::MaxSubstitutions, |f| {
+            let written = || f.max_substitutions.trim().to_string();
+            parse_max_substitutions(&f.max_substitutions)
+                .map_or_else(written, |max| max.to_string())
+        })?;
+        let (roster, numbers) = Self::merged_roster(read, mine, now)
+            .ok_or(MatchFormError::Changed(MatchPart::Roster))?;
+        Ok(Self {
+            opponent: opponent.opponent.clone(),
+            opponent_team: opponent.opponent_team,
+            create_opponent: opponent.create_opponent,
+            opponent_country: opponent.opponent_country,
+            date: date.date,
+            home: court.home,
+            neutral: court.neutral,
+            venue: from(all, MatchPart::Venue, |f| f.venue)?.venue,
+            competition: competition.competition.clone(),
+            competition_id: competition.competition_id,
+            competition_format: competition.competition_format,
+            friendly: from(all, MatchPart::Friendly, |f| f.friendly)?.friendly,
+            stage: from(all, MatchPart::Stage, |f| f.stage)?.stage,
+            round: from(all, MatchPart::Round, |f| f.round.trim().to_string())?
+                .round
+                .clone(),
+            max_substitutions: max.max_substitutions.clone(),
+            notes: from(all, MatchPart::Notes, |f| f.notes.trim().to_string())?
+                .notes
+                .clone(),
+            roster,
+            numbers,
+            // chosen at the creation, never changed
+            both: now.both,
+            callups_later: mine.callups_later,
+        })
+    }
+
+    /// The roster of `merged` and its numbers; `None` when the same player
+    /// changed in both, or two different first rosters were chosen.
+    fn merged_roster(
+        read: &Self,
+        mine: &Self,
+        now: &Self,
+    ) -> Option<(Option<Vec<Uuid>>, Vec<RosterNumber>)> {
+        let of = |f: &Self| (f.roster.clone(), f.numbers.clone());
+        let players = |f: &Self| -> BTreeSet<Uuid> { f.roster.iter().flatten().copied().collect() };
+        // a player on the roster, with the number given in the form if any
+        let on = |f: &Self, player: Uuid| {
+            players(f)
+                .contains(&player)
+                .then(|| f.numbers.iter().find(|n| n.player == player).copied())
+        };
+        // put on by both, here without a number of its own: as it is now
+        let merged = |player: Uuid| match (on(read, player), on(mine, player), on(now, player)) {
+            (None, Some(None), Some(there)) => Some(Some(there)),
+            (was, here, there) => merge::merged(&was, here, there),
+        };
+        match (&read.roster, &mine.roster, &now.roster) {
+            (None, None, _) => Some(of(now)),
+            (None, Some(_), None) => Some(of(mine)),
+            (None, Some(_), Some(_)) if players(mine) != players(now) => None,
+            _ => {
+                let all: BTreeSet<Uuid> = [read, mine, now].into_iter().flat_map(players).collect();
+                let kept: Vec<(Uuid, Option<RosterNumber>)> = all
+                    .into_iter()
+                    .map(|player| merged(player).map(|on| on.map(|number| (player, number))))
+                    .collect::<Option<Vec<_>>>()?
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                Some((
+                    Some(kept.iter().map(|(player, _)| *player).collect()),
+                    kept.iter().filter_map(|(_, number)| *number).collect(),
+                ))
+            }
         }
     }
 
@@ -582,6 +725,19 @@ impl MatchForm {
             )),
         }
     }
+}
+
+/// The numbers and roles the roster of the match has, as saved.
+pub fn saved_numbers(m: &MatchEntry) -> Vec<RosterNumber> {
+    m.roster
+        .iter()
+        .filter_map(|id| m.team.find_player(*id))
+        .map(|p| RosterNumber {
+            player: p.id,
+            number: p.number,
+            role: p.role,
+        })
+        .collect()
 }
 
 /// One or two digits, surrounding spaces aside, and not zero.

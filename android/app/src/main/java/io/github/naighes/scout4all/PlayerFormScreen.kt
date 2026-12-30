@@ -193,7 +193,7 @@ class PlayerFormViewModel(
     /** The nationality chosen: the prefix follows it until another one is
      * chosen or a number is written. */
     fun nationality(code: String) {
-        change(null) { it.copy(nationality = code) }
+        change(PlayerField.NATIONALITY) { it.copy(nationality = code) }
         viewModelScope.launch {
             val proposed = try {
                 app.core { it.proposedPhoneCountry(teamId, code) }
@@ -293,7 +293,13 @@ class PlayerFormViewModel(
 
     fun save(namesakeConfirmed: Boolean = false) = submit { core ->
         val editing = mutableState.value as PlayerFormState.Editing
-        val id = core.savePlayer(teamId, playerId, editing.form, namesakeConfirmed)
+        val person = editing.chosen
+        // what was changed since it was read: the rest as it is now
+        val id = when {
+            playerId != null -> core.editPlayer(teamId, playerId, editing.loaded, editing.form, namesakeConfirmed)
+            person != null -> core.editPlayer(teamId, person.id, person.form, editing.form, namesakeConfirmed)
+            else -> core.savePlayer(teamId, null, editing.form, namesakeConfirmed)
+        }
         // the id of the player is the one of the person
         when (val photo = editing.photo) {
             PhotoEdit.Keep -> {}
@@ -451,10 +457,12 @@ private fun PlayerFormContent(state: PlayerFormState.Editing, model: PlayerFormV
             )
             OutlinedTextField(
                 value = form.birthPlace,
-                onValueChange = { value -> model.change(null) { it.copy(birthPlace = value) } },
+                onValueChange = { value -> model.change(PlayerField.BIRTH_PLACE) { it.copy(birthPlace = value) } },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.birth_place)) },
                 singleLine = true,
+                isError = error(PlayerField.BIRTH_PLACE) != null,
+                supportingText = noteOf(error(PlayerField.BIRTH_PLACE)),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
             )
             val nationalityName by produceState("", form.nationality) {
@@ -463,7 +471,7 @@ private fun PlayerFormContent(state: PlayerFormState.Editing, model: PlayerFormV
             val nationality = form.nationality?.let { code ->
                 CountryChoice(code, nationalityName)
             }
-            CountryField(stringResource(R.string.nationality), nationality, null) { choosingNationality = true }
+            CountryField(stringResource(R.string.nationality), nationality, error(PlayerField.NATIONALITY)) { choosingNationality = true }
             if (choosingNationality) CountryDialog(
                 stringResource(R.string.nationality), form.nationality,
                 onPick = { choice ->
@@ -484,24 +492,26 @@ private fun PlayerFormContent(state: PlayerFormState.Editing, model: PlayerFormV
                 supportingText = noteOf(error(PlayerField.HEIGHT)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
             )
-            FieldTitle(stringResource(R.string.dominant_hand), null)
+            FieldTitle(stringResource(R.string.dominant_hand), error(PlayerField.DOMINANT_HAND))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(DominantHand.RIGHT to R.string.right_hand, DominantHand.LEFT to R.string.left_hand).forEach { (hand, label) ->
                     FilterChip(
                         selected = form.dominantHand == hand,
-                        onClick = { model.change(null) { it.copy(dominantHand = if (form.dominantHand == hand) null else hand) } },
+                        onClick = { model.change(PlayerField.DOMINANT_HAND) { it.copy(dominantHand = if (form.dominantHand == hand) null else hand) } },
                         label = { Text(stringResource(label)) },
                     )
                 }
             }
             OutlinedTextField(
                 value = form.federationId,
-                onValueChange = { value -> model.change(null) { it.copy(federationId = value) } },
+                onValueChange = { value -> model.change(PlayerField.FEDERATION_ID) { it.copy(federationId = value) } },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.federation_id)) },
                 singleLine = true,
+                isError = error(PlayerField.FEDERATION_ID) != null,
+                supportingText = noteOf(error(PlayerField.FEDERATION_ID)),
             )
-            NotesField(form.notes) { notes -> model.change(null) { it.copy(notes = notes) } }
+            NotesField(form.notes, error(PlayerField.NOTES)) { notes -> model.change(PlayerField.NOTES) { it.copy(notes = notes) } }
             ContactFields(form, model, error)
         }
         state.error?.let { NoticeDialog(Notice.error(it), model::dismissError) }
@@ -678,11 +688,13 @@ private const val FIRST_BIRTH_YEAR = 1900
 
 /** Notes, on more lines: of a player or of a match. */
 @Composable
-fun NotesField(notes: String, onNotes: (String) -> Unit) = OutlinedTextField(
+fun NotesField(notes: String, error: String? = null, onNotes: (String) -> Unit) = OutlinedTextField(
     value = notes,
     onValueChange = onNotes,
     modifier = Modifier.fillMaxWidth(),
     label = { Text(stringResource(R.string.notes)) },
+    isError = error != null,
+    supportingText = noteOf(error),
     minLines = 3,
     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
 )

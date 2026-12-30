@@ -27,6 +27,7 @@ use crate::{
     db,
     domain::{LegacyId, adapters::TeamRows},
     errors::{AppError, IOError},
+    ids,
     legacy::{
         archive::{Archive, is_match_of, read_archive, roster_for},
         migrate::{already, insert_team_rows},
@@ -114,10 +115,11 @@ fn teams_for(
     }
 }
 
-/// The team with all its members, the removed ones too: a match of an
+/// The team, not removed, with all its members, the removed ones too: a match of an
 /// archive may tell of one no match here tells of.
 fn whole_team(tx: &Transaction, team: Uuid) -> Result<TeamEntry, AppError> {
     whole_team_rows(tx, team)?
+        .filter(|rows| !rows.row.deleted)
         .ok_or_else(|| not_found(&format!("team {team}")))?
         .entry()
 }
@@ -192,7 +194,8 @@ pub fn import_legacy_match(
     let (entry, id) = db.read(|tx| {
         let entry = whole_team(tx, team)?;
         // the same match again keeps its id: here, or removed here
-        let id = here(tx, team, &archived)?.map_or_else(|| db.new_id(), |(id, _)| id);
+        let id = here(tx, team, &archived)?
+            .map_or_else(|| ids::legacy_match(team, &archived.id), |(id, _)| id);
         Ok((entry, id))
     })?;
     match is_match_of(&archived, &entry) {

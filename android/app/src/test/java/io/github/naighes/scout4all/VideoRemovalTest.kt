@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -169,10 +170,15 @@ class VideoRemovalTest {
         }
         app.contentResolver.takePersistableUriPermission(Uri.parse(document("read")), Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val told = listOf("free", "kept", "gone", "read").map {
-            RemovableVideo(document(it), document(it), "$it.mp4", true, false, null, emptyList())
+            RemovableVideo(null, document(it), document(it), "$it.mp4", true, false, null, null, emptyList())
         }
         val found = runBlocking { deletableVideos(app, told) }
         assertEquals(listOf("free.mp4" to 7uL), found.map { it.name to it.size })
+        // of another size than the one saved: another file, not asked about
+        assertEquals(emptyList<RemovableVideo>(), runBlocking { deletableVideos(app, told.map { it.copy(size = 9uL) }) })
+        // another one in its place since
+        assertEquals(listOf("free.mp4"), runBlocking { deleteVideos(app, found.map { it.copy(size = 9uL) }) })
+        assertEquals(emptyList<String>(), DeletableDocumentsTest.deleted)
         assertEquals(emptyList<String>(), runBlocking { deleteVideos(app, found) })
         assertEquals(listOf(document("free")), DeletableDocumentsTest.deleted)
     }
@@ -218,5 +224,51 @@ class VideoRemovalTest {
         touch(R.string.video_delete_yes)
         rule.waitFor { !file.exists() }
         assertEquals(0, files(team, match))
+    }
+    private fun deleteAsked() {
+        rule.onNodeWithText(app.getString(R.string.video_delete_file_too, "").substringBefore(" ("), substring = true).performClick()
+        touch(R.string.delete)
+        rule.waitForText(string(R.string.video_deletion_title))
+        touch(R.string.video_understood)
+        touch(R.string.video_delete_yes)
+    }
+
+    /** Another match takes the file after the question: off this one, but
+     * not deleted. */
+    @Test
+    fun aFileTakenByAnotherMatchMeanwhileStays() {
+        val (file, team, match) = fileTakenOff()
+        val other = startFirstSet(team, "Arezzo")
+        core { c -> c.videoReview(team, other, MatchSide.A, null).addFiles(listOf(NewVideoFile(file.path, "a.mp4")), 7200) }
+        deleteAsked()
+        rule.waitForText(string(R.string.video_not_deleted, "a.mp4"))
+        assertEquals(0, files(team, match))
+        assertTrue(file.exists())
+    }
+
+    /** Another video put at its path after the question: it stays. */
+    @Test
+    fun anotherFilePutInItsPlaceStays() {
+        val (file, team, match) = fileTakenOff()
+        file.writeText("another video, longer")
+        deleteAsked()
+        rule.waitForText(string(R.string.video_not_deleted, "a.mp4"))
+        assertEquals(0, files(team, match))
+        assertEquals("another video, longer", file.readText())
+    }
+
+    /** Linked to another path after the question: nothing goes. */
+    @Test
+    fun aFileRelinkedMeanwhileStays() {
+        val (file, team, match) = fileTakenOff()
+        val copy = inArchive("copy.mp4")
+        core { c ->
+            val review = c.videoReview(team, match, MatchSide.A, null)
+            review.useCopy(review.files()[0].path, copy.path, null, null)
+        }
+        deleteAsked()
+        rule.waitFor { rule.onAllNodesWithTag(NOTICE_TAG).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, files(team, match))
+        assertTrue(file.exists() && copy.exists())
     }
 }

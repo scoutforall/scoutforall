@@ -40,6 +40,8 @@ const PINNED: usize = 6;
 pub struct VenueEditor {
     form: Form,
     id: Option<String>,
+    /// the draft as it was read: what differs was changed here
+    read: VenueDraft,
     /// the coordinates the link filled in, to follow it while it's written
     /// and to leave alone the ones written by hand
     filled: Option<(String, String)>,
@@ -51,6 +53,7 @@ impl VenueEditor {
             Some(id) => core.venue_draft(id.clone())?,
             None => core.new_venue_draft(),
         };
+        let read = draft.clone();
         let fields = vec![
             Field::text(s.venue_name, draft.name),
             Field::text(s.venue_address, draft.address),
@@ -69,6 +72,7 @@ impl VenueEditor {
                 fields,
             ),
             id,
+            read,
             filled: None,
         })
     }
@@ -130,18 +134,27 @@ impl VenueEditor {
                 }
             }
         }
-        match core.save_venue(self.id.clone(), draft) {
+        let saved = match &self.id {
+            Some(id) => core.edit_venue(id.clone(), self.read.clone(), draft),
+            None => core.save_venue(None, draft),
+        };
+        match saved {
             Ok(saved) => Some(saved.id),
             Err(e) => {
-                self.form.focused = match &e {
-                    MobileError::InvalidTraining { field, .. } => match field {
-                        TrainingField::Coordinates => LATITUDE,
-                        TrainingField::MapLink => LINK,
-                        _ => NAME,
-                    },
-                    _ => NAME,
-                };
-                self.form.fail(e.to_string());
+                match &e {
+                    MobileError::InvalidTraining { field, .. } => self.form.reject(
+                        match field {
+                            TrainingField::Coordinates => LATITUDE,
+                            TrainingField::MapLink => LINK,
+                            TrainingField::Address => ADDRESS,
+                            TrainingField::Notes => NOTES,
+                            TrainingField::Pinned => PINNED,
+                            _ => NAME,
+                        },
+                        e.to_string(),
+                    ),
+                    _ => self.form.fail(e.to_string()),
+                }
                 None
             }
         }
@@ -929,5 +942,34 @@ mod tests {
             .collect();
         assert_eq!(held.len(), 2);
         assert!(held.iter().all(|o| o.overlapping));
+    }
+
+    /// Two windows on the same gym: each writes its own fields, and a field
+    /// changed in both is told under it.
+    #[test]
+    fn a_gym_edited_in_two_windows_keeps_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(&dir);
+        let id = venue(&core, "Palasport");
+        let s = strings(LanguageEnum::It);
+        let open = || VenueEditor::new(&core, s, Some(id.clone())).unwrap();
+        let (mut one, mut other, mut late) = (open(), open(), open());
+        let write = |editor: &mut VenueEditor, field: usize, text: &str| {
+            editor
+                .form
+                .update(form::Message::Input(field, text.to_string()));
+            editor.save(&core)
+        };
+        assert!(write(&mut one, ADDRESS, "Via Roma 1").is_some());
+        assert!(write(&mut other, NOTES, "Chiavi al bar").is_some());
+        let saved = core.venue_draft(id.clone()).unwrap();
+        assert_eq!(
+            (saved.address.as_str(), saved.notes.as_str()),
+            ("Via Roma 1", "Chiavi al bar")
+        );
+        assert!(write(&mut late, ADDRESS, "Via Dante 2").is_none());
+        let (field, why) = late.form.invalid.clone().unwrap();
+        assert_eq!(field, ADDRESS);
+        assert!(why.starts_with("Questo campo è cambiato"), "{why}");
     }
 }

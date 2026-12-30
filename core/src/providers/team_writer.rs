@@ -86,6 +86,10 @@ pub trait TeamWriter {
     /// players, which `team` may have as they were.
     async fn save(&self, team: TeamInput) -> Result<TeamEntry, AppError>;
 
+    /// The data of a team changed, if it's still as `read`:
+    /// `AppError::Changed` when it isn't.
+    async fn edit(&self, read: &TeamEntry, team: TeamEntry) -> Result<TeamEntry, AppError>;
+
     /// Adds the players to the team (one there already is updated), the
     /// others as they are now; the team read back.
     async fn add_players(
@@ -94,7 +98,18 @@ pub trait TeamWriter {
         players: &[PlayerEntry],
     ) -> Result<TeamEntry, AppError>;
 
-    /// Saves the player alone; `team` is read back.
+    /// The player changed, or a person of the registry put in the team, if
+    /// they are still as `read` (`SqlitePersons::player`) and nobody else of
+    /// the team has the number: `AppError::Changed` when it isn't so.
+    async fn edit_player(
+        &self,
+        read: &PlayerEntry,
+        player: PlayerEntry,
+        team: &mut TeamEntry,
+    ) -> Result<PlayerEntry, AppError>;
+
+    /// Saves the player alone; `team` is read back. A new one with a number
+    /// taken since `team` was read is refused: `AppError::Changed`.
     async fn save_player(
         &self,
         player: PlayerInput,
@@ -106,6 +121,7 @@ pub trait TeamWriter {
     /// `player_form::removed` leaves them.
     async fn remove_player(&self, player_id: Uuid, team: &mut TeamEntry) -> Result<(), AppError>;
 
-    /// Removes the team with its matches, for good.
+    /// Removes the team: what only it has is no longer seen, nothing of it
+    /// is lost.
     async fn remove(&self, team_id: &Uuid) -> Result<(), AppError>;
 }

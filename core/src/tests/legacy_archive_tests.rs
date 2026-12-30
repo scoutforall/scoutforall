@@ -23,7 +23,7 @@ pub(crate) mod tests {
             },
             team_reader::TeamReader,
         },
-        shapes::{enums::LineupRulesEnum, r#match::MatchEntry, team::TeamEntry},
+        shapes::enums::LineupRulesEnum,
         tests::{
             EN, LEGACY_VERSIONS as VERSIONS, legacy_fixtures, legacy_scores,
             sqlite_archive_tests::tests::{contents, database, en, execute, migrated, rows},
@@ -102,26 +102,6 @@ pub(crate) mod tests {
         Uuid::parse_str(id).unwrap()
     }
 
-    /// The teams and their matches, but the ids of the matches (each
-    /// database gives its own), by day and opponent.
-    async fn without_ids(db: &Database) -> BTreeMap<Uuid, (TeamEntry, Vec<MatchEntry>)> {
-        contents(db)
-            .await
-            .into_iter()
-            .map(|(id, (team, matches))| {
-                let mut matches: Vec<MatchEntry> = matches
-                    .into_iter()
-                    .map(|m| MatchEntry {
-                        id: String::new(),
-                        ..m
-                    })
-                    .collect();
-                matches.sort_by(|a, b| (a.date, &a.opponent).cmp(&(b.date, &b.opponent)));
-                (id, (team, matches))
-            })
-            .collect()
-    }
-
     /// The scores of every match, by its id before the database.
     pub(crate) async fn scores(db: &Database) -> BTreeMap<String, Vec<(u8, u8)>> {
         let ids: Vec<(String, String, String)> = db
@@ -163,6 +143,8 @@ pub(crate) mod tests {
             matches: added,
             matches_here: 0,
             training: Default::default(),
+            back: Default::default(),
+            renumbered: vec![],
         }
     }
 
@@ -228,12 +210,9 @@ pub(crate) mod tests {
                 // nothing of the team changes
                 assert_eq!(of_match(&imported), only_matches(1), "{version} {id}");
             }
+            // the ids of the matches too: they come from where each was
             let folder = migrated(version).await;
-            assert_eq!(
-                without_ids(&db).await,
-                without_ids(&folder).await,
-                "{version}"
-            );
+            assert_eq!(contents(&db).await, contents(&folder).await, "{version}");
             assert_eq!(scores(&db).await, legacy_scores(version), "{version}");
             let cached: i64 = db
                 .read(|tx| {
