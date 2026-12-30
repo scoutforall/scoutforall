@@ -1155,10 +1155,10 @@ pub async fn save_import(
         match_writer.save_roster_of_b(&m, &plan.roster_b).await?;
     }
     finished.finished(saved_team.id, m.id.clone(), now).await;
-    Ok(MatchEntry {
-        sets: plan.entry.sets.clone(),
-        ..m
-    })
+    // as it was saved, not as it was planned; the team too, that now has who
+    // the match tells of (nobody is added)
+    let team_now = team_writer.add_players(&saved_team.id, &[]).await?;
+    match_reader.read_single(&team_now, &m.id).await
 }
 
 impl TeamIssue {

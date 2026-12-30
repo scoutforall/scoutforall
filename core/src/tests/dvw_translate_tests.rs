@@ -3208,11 +3208,19 @@ PR;3;C;O;Rigore;;;;;";
             enum Change {
                 Unused,
                 OfAnother,
+                /// from the team
                 Removed,
+                /// from the registry
+                Erased,
             }
             let text = three_sets_won().text();
             for of_b in [false, true] {
-                for change in [Change::Unused, Change::OfAnother, Change::Removed] {
+                for change in [
+                    Change::Unused,
+                    Change::OfAnother,
+                    Change::Removed,
+                    Change::Erased,
+                ] {
                     let p = Providers::new();
                     let named = |name: &str, side: Side| {
                         let dvw = parse(text.as_bytes()).expect("a file");
@@ -3261,6 +3269,10 @@ PR;3;C;O;Rigore;;;;;";
                             )
                             .await
                             .map(|_| ()),
+                        Change::Erased => {
+                            crate::providers::sqlite::persons::SqlitePersons::new(p.db.clone())
+                                .remove(&player.id)
+                        }
                         Change::Removed => {
                             p.team_writer.remove_player(player.id, &mut changed).await
                         }
@@ -3280,7 +3292,19 @@ PR;3;C;O;Rigore;;;;;";
                     );
                     let now = p.team(&changed.id).await;
                     let player = now.find_player(player.id).expect("told by the match");
-                    assert_eq!(player.deleted, change == Change::Removed);
+                    assert_eq!(
+                        player.deleted,
+                        matches!(change, Change::Removed | Change::Erased)
+                    );
+                    // what's given back is what was saved: an erased person
+                    // has no name left, one out of the team keeps it
+                    assert_eq!(player.name.is_empty(), change == Change::Erased);
+                    let read = p
+                        .match_reader
+                        .read_single(&p.team(&a.id).await, &saved.id)
+                        .await
+                        .expect("the match");
+                    assert_eq!(saved, read, "{of_b} {change:?}");
                     if !player.deleted {
                         assert_eq!(player.number, number);
                     }
