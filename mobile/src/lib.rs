@@ -58,7 +58,7 @@ use scout4all_core::{
     providers::{
         match_reader::MatchReader,
         match_writer::MatchWriter,
-        set_writer::SetWriter,
+        set_writer::{SetRead, SetWriter},
         sqlite::{
             Database,
             archive::{self as archives, Imported, Kind, Preview},
@@ -1398,6 +1398,8 @@ pub struct SetScore {
     pub number: u8,
     pub us: u8,
     pub them: u8,
+    /// won by a team: not one in progress, nor one left there
+    pub over: bool,
 }
 
 /// The points of each set of the match, in order.
@@ -1411,6 +1413,7 @@ fn set_scores(m: &MatchEntry) -> Result<Vec<SetScore>, AppError> {
                 number,
                 us: snapshot.as_ref().map_or(0, |s| s.score_us),
                 them: snapshot.as_ref().map_or(0, |s| s.score_them),
+                over: snapshot.is_some_and(|s| s.get_set_winner(number).is_some()),
             })
         })
         .collect()
@@ -4221,9 +4224,15 @@ impl Scouting {
 // one at a time, kept for a correction: no need to box
 #[allow(clippy::large_enum_variant)]
 enum Editing {
-    Own(EventEdit),
+    Own {
+        edit: EventEdit,
+        /// the set as read: it's saved only if it's still so
+        read: SetEntry,
+    },
     Both {
         edit: TouchEdit,
+        /// as `read` of a set of A alone, with the starts `a` and `b`
+        touches: Vec<(scout4all_core::domain::Side, EventEntry)>,
         a: SetEntry,
         b: SetEntry,
         team_b: TeamEntry,
@@ -4313,14 +4322,14 @@ impl Editing {
     /// The correction, whichever it is.
     fn correcting(&self) -> &dyn Correcting {
         match self {
-            Editing::Own(edit) => edit,
+            Editing::Own { edit, .. } => edit,
             Editing::Both { edit, .. } => edit,
         }
     }
 
     fn correcting_mut(&mut self) -> &mut dyn Correcting {
         match self {
-            Editing::Own(edit) => edit,
+            Editing::Own { edit, .. } => edit,
             Editing::Both { edit, .. } => edit,
         }
     }
@@ -5330,10 +5339,13 @@ impl Scout4All {
             reason: e.message(labels).to_string(),
         };
         let edit = match self.set_reader.read_touches(&m, set_number)? {
-            None => Editing::Own(
-                EventEdit::new(find_set(&m, set_number)?, index, m.max_substitutions)
-                    .map_err(failed)?,
-            ),
+            None => {
+                let read = find_set(&m, set_number)?;
+                Editing::Own {
+                    edit: EventEdit::new(read, index, m.max_substitutions).map_err(failed)?,
+                    read: read.clone(),
+                }
+            }
             Some(touches) => Editing::Both {
                 edit: TouchEdit::new(
                     &touches.a,
@@ -5346,6 +5358,7 @@ impl Scout4All {
                 team_b: self.read_match_of(&team_id, &match_id, MatchSide::B)?.team,
                 a: touches.a,
                 b: touches.b,
+                touches: touches.touches,
             },
         };
         Ok(Arc::new(Correction {
@@ -5363,15 +5376,30 @@ impl Scout4All {
             reason: e.message(labels).to_string(),
         };
         let saved = match &*correction.edit() {
-            Editing::Own(edit) => {
+            Editing::Own { edit, read } => {
                 let set = edit.apply().map_err(failed)?;
-                self.runtime
-                    .block_on(self.set_writer.update(&correction.current_match, &set))
+                self.runtime.block_on(self.set_writer.update(
+                    &correction.current_match,
+                    SetRead::A(read),
+                    &set,
+                ))
             }
-            Editing::Both { edit, a, b, .. } => {
+            Editing::Both {
+                edit,
+                a,
+                b,
+                touches: read,
+                ..
+            } => {
                 let touches = edit.apply().map_err(failed)?;
+                let read = SetRead::Both {
+                    a,
+                    b,
+                    touches: read,
+                };
                 self.runtime.block_on(self.set_writer.update_sides(
                     &correction.current_match,
+                    read,
                     a,
                     Some(b),
                     &touches,
@@ -9697,7 +9725,8 @@ pub(crate) mod tests {
             vec![SetScore {
                 number: 1,
                 us: 0,
-                them: 0
+                them: 0,
+                over: false,
             }]
         );
         assert!(app.set_start(team, m).is_err());
@@ -9759,7 +9788,8 @@ pub(crate) mod tests {
                 sets: vec![SetScore {
                     number: 1,
                     us: 0,
-                    them: 25
+                    them: 25,
+                    over: true,
                 }],
                 next: NextSetKind::Over,
                 scouted_by: Some(ScoutedBy {
@@ -9912,6 +9942,96 @@ pub(crate) mod tests {
         assert!(app.export_match(team.clone(), m.clone()).is_ok());
         // nobody could go on with it already
         assert_eq!(app.team_removal(team).unwrap().unfinished, None);
+    }
+
+    /// Two sessions, or a session and a correction, open on the same set:
+    /// the second to save finds it changed, and nothing saved is lost.
+    #[test]
+    fn a_set_changed_elsewhere_is_not_written_over() {
+        for both in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let app = app(&dir, "it");
+            let (team, m) = set_started_on_both_sides(&app);
+            if !both {
+                sql(
+                    &dir,
+                    "UPDATE matches SET scouting = 'a';
+                     UPDATE set_lineups SET deleted = 1 WHERE side = 'b'",
+                );
+            }
+            let open = || app.scouting(team.clone(), m.clone()).unwrap();
+            let events = || {
+                app.set_events(team.clone(), m.clone(), 1)
+                    .map(|set| (set.both, set.events))
+                    .unwrap()
+            };
+            let ace = |s: &Scouting| s.choose_eval(EvalEnum::Perfect);
+            let first = open();
+            ace(&first).unwrap();
+
+            // an old undo and an old touch, the other session a touch ahead
+            let (old, ahead) = (open(), open());
+            let correction = app.correction(team.clone(), m.clone(), 1, 0).unwrap();
+            ace(&ahead).unwrap();
+            let saved = events();
+            assert!(ace(&old).is_err());
+            assert!(first.undo().is_err());
+            assert!(app.save_correction(correction).is_err());
+            assert_eq!(events(), saved);
+            assert_eq!(
+                app.match_details(team.clone(), m.clone()).unwrap().sets,
+                vec![SetScore {
+                    number: 1,
+                    us: 2,
+                    them: 0,
+                    over: false
+                }]
+            );
+            // the one that is up to date goes on
+            ace(&ahead).unwrap();
+
+            // a removed set isn't made again by a correction left open, nor
+            // by a session
+            let correction = app.correction(team.clone(), m.clone(), 1, 0).unwrap();
+            sql(&dir, "UPDATE sets SET deleted = 1");
+            assert!(app.save_correction(correction).is_err());
+            assert!(ace(&ahead).is_err());
+            let sets = app.match_details(team.clone(), m.clone()).unwrap().sets;
+            assert_eq!(sets, vec![]);
+            sql(&dir, "UPDATE sets SET deleted = 0");
+
+            // a match removed with a session open on it
+            let open_still = open();
+            app.delete_match(team.clone(), m.clone()).unwrap();
+            assert!(ace(&open_still).is_err());
+            sql(&dir, "UPDATE matches SET deleted = 0");
+            assert_eq!(events().1.len(), 3 * saved.1.len() / 2);
+        }
+    }
+
+    /// Only the case of the name of the removed B changed in the form: it's
+    /// still B, back in the match with its team.
+    #[test]
+    fn a_removed_team_b_stays_whatever_the_case_of_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let (team, m) = set_started_on_both_sides(&app);
+        sql(
+            &dir,
+            "UPDATE matches SET scouting = 'a';
+             UPDATE set_lineups SET deleted = 1 WHERE side = 'b'",
+        );
+        let b = team_named(&app, "Livorno");
+        app.delete_team(b.clone()).unwrap();
+        let form = app.match_form(team.clone(), m.clone()).unwrap();
+        let written = MatchForm {
+            opponent: " LIVORNO".into(),
+            opponent_team: None,
+            ..form
+        };
+        app.save_match(team, Some(m.clone()), written).unwrap();
+        sql(&dir, "UPDATE teams SET deleted = 0");
+        assert!(app.match_details(b, m).unwrap().scouted_by.is_some());
     }
 
     /// Its team A removed, B sees the match, with its own statistics when
@@ -11051,6 +11171,7 @@ pub(crate) mod tests {
             number,
             us: 25,
             them: 0,
+            over: true,
         };
         assert_eq!(
             result,
@@ -11334,7 +11455,8 @@ pub(crate) mod tests {
             vec![SetScore {
                 number: 1,
                 us: 25,
-                them: 0
+                them: 0,
+                over: true,
             }]
         );
         assert!(app.scouting(team, m).is_err());
@@ -12997,7 +13119,8 @@ pub(crate) mod tests {
             vec![SetScore {
                 number: 1,
                 us: 3,
-                them: 1
+                them: 1,
+                over: false,
             }]
         );
         // there already: no team left to take it

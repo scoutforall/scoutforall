@@ -23,7 +23,7 @@ use crate::{
     providers::{
         match_reader::{MatchReader, PlayedOn},
         match_writer::MatchWriter,
-        set_writer::SetWriter,
+        set_writer::{SetRead, SetWriter},
         team_writer::{TeamInput, TeamWriter},
     },
     rally::{Incoherence, answer_evals, project},
@@ -1137,7 +1137,7 @@ pub async fn save_import(
         match (set, both) {
             (_, Some(both)) => {
                 set_writer
-                    .update_sides(&m, &both.a, Some(&both.b), &both.touches)
+                    .update_sides(&m, SetRead::Missing, &both.a, Some(&both.b), &both.touches)
                     .await?
             }
             (Some(set), None) => {
@@ -1146,7 +1146,9 @@ pub async fn save_import(
                     .iter()
                     .map(|e| (DomainSide::A, e.clone()))
                     .collect();
-                set_writer.update_sides(&m, set, None, &touches).await?
+                set_writer
+                    .update_sides(&m, SetRead::Missing, set, None, &touches)
+                    .await?
             }
             (None, None) => {}
         }

@@ -676,10 +676,10 @@ mod tests {
         assert_eq!(born_here(&other.db), 0);
         let mut corrected = set.clone();
         corrected.events[0].eval = Some(EvalEnum::Positive);
-        other.set_writer.update(&m, &corrected).await.unwrap();
+        other.set_writer.update_now(&m, &corrected).await.unwrap();
         other
             .set_writer
-            .append_event(&m, 1, &serve(&a))
+            .append_event_now(&m, 1, &serve(&a))
             .await
             .unwrap();
         // the set removed and made again: still not scouted here from the

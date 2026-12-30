@@ -569,10 +569,10 @@ mod tests {
         p.match_writer.update(&m, input.clone()).await.unwrap();
         // the sets change as those of any match against a name
         p.set_writer
-            .append_event(&m, 1, &their_error())
+            .append_event_now(&m, 1, &their_error())
             .await
             .unwrap();
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         bring_back(&p.db, &b);
         assert_eq!(
             (told(&p, &a).await.0, told(&p, &b).await.0),
@@ -632,12 +632,12 @@ mod tests {
             ..set.clone()
         };
         let w = &p.set_writer;
-        assert!(w.append_event(&m, 1, &their_error()).await.is_err());
-        let touch = w.append_touch(&m, 1, Side::A, &their_error()).await;
+        assert!(w.append_event_now(&m, 1, &their_error()).await.is_err());
+        let touch = w.append_touch_now(&m, 1, Side::A, &their_error()).await;
         assert!(touch.is_err());
-        assert!(w.remove_last_touch(&m, 1).await.is_err());
-        assert!(w.update(&m, &set).await.is_err());
-        assert!(w.update_sides(&m, &set, None, &[]).await.is_err());
+        assert!(w.remove_last_touch_now(&m, 1).await.is_err());
+        assert!(w.update_now(&m, &set).await.is_err());
+        assert!(w.update_sides_now(&m, &set, None, &[]).await.is_err());
         assert!(w.create_both(&m, &again, &again).await.is_err());
         assert!(w.remove(&m, 1).await.is_err());
         assert!(p.match_writer.save_roster_of_b(&m, &[]).await.is_err());
@@ -662,7 +662,7 @@ mod tests {
         bring_back(&p.db, &b);
         execute(&p.db, "UPDATE matches SET notes = ''");
         assert_eq!((told(&p, &a).await, told(&p, &b).await), seen);
-        assert!(w.remove_last_touch(&m, 1).await.unwrap().is_some());
+        assert!(w.remove_last_touch_now(&m, 1).await.unwrap().is_some());
     }
 
     /// Team A removed: B sees the match as it was, its opponent a name; it
@@ -705,8 +705,8 @@ mod tests {
             let venue = p.match_writer.save_venue_named(&m, "Gym", "").await;
             assert!(venue.is_err());
             let w = &p.set_writer;
-            assert!(w.append_event(&m, 1, &their_error()).await.is_err());
-            assert!(w.update(&m, &m.sets[0]).await.is_err());
+            assert!(w.append_event_now(&m, 1, &their_error()).await.is_err());
+            assert!(w.update_now(&m, &m.sets[0]).await.is_err());
             assert!(p.videos.read(&a.id, &m.id).await.is_err());
             assert!(p.videos.write(&b.id, &m.id, &video()).await.is_err());
             // B may import its own file of that match
@@ -802,11 +802,11 @@ mod tests {
             p.set_writer.remove(m, 2).await.unwrap();
             let old = count(&p.db, "SELECT count(*) FROM events");
             match sides {
-                false => p.set_writer.update(m, set).await.unwrap(),
+                false => p.set_writer.update_now(m, set).await.unwrap(),
                 true => {
                     let touches: Vec<_> = set.events.iter().map(|e| (Side::A, e.clone())).collect();
                     p.set_writer
-                        .update_sides(m, set, None, &touches)
+                        .update_sides_now(m, set, None, &touches)
                         .await
                         .unwrap()
                 }
@@ -836,7 +836,7 @@ mod tests {
             .unwrap();
         let m = scouted(&p, &a).await;
         p.set_writer
-            .append_event(&m, 1, &serve(a.players[0].id))
+            .append_event_now(&m, 1, &serve(a.players[0].id))
             .await
             .unwrap();
         // as an archive of before could have it: in a touch, not on the roster

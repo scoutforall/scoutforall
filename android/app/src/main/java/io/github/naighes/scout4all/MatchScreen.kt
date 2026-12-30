@@ -136,7 +136,6 @@ private fun MatchContent(
     modifier: Modifier,
 ) = Column(modifier) {
     MatchHeader(m)
-    val inProgress = (m.next as? NextSetKind.Resume)?.setNumber
     // the statistics of the match under its score, a button of their own;
     // the ones of a set touching it
     if (m.sets.isNotEmpty()) {
@@ -160,7 +159,7 @@ private fun MatchContent(
                 item { Text(stringResource(R.string.no_sets), Modifier.padding(16.dp)) }
             }
             items(m.sets, key = { it.number.toInt() }) {
-                SetRow(it, it.number == inProgress) { onSet(it.number.toInt()) }
+                SetRow(it) { onSet(it.number.toInt()) }
             }
             // after the sets, whole: the list scrolls when they are long
             if (m.notes.isNotEmpty()) {
@@ -214,7 +213,7 @@ private fun SeenByB(
             StatsButton { onStats(a.teamId) }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            items(m.sets, key = { it.number.toInt() }) { SetRow(it, inProgress = false, onClick = null) }
+            items(m.sets, key = { it.number.toInt() }) { SetRow(it, onClick = null) }
             if (m.notes.isNotEmpty()) {
                 item(key = "notes") { MatchNotes(m.notes) }
             }
@@ -285,8 +284,8 @@ private fun MatchNotes(notes: String) = Column(Modifier.fillMaxWidth().padding(1
 }
 
 @Composable
-private fun SetRow(set: SetScore, inProgress: Boolean, onClick: (() -> Unit)?) = ListItem(
-    supportingContent = if (inProgress) {
+private fun SetRow(set: SetScore, onClick: (() -> Unit)?) = ListItem(
+    supportingContent = if (!set.over) {
         { Text(stringResource(R.string.in_progress), color = MaterialTheme.colorScheme.primary) }
     } else {
         null
@@ -298,7 +297,7 @@ private fun SetRow(set: SetScore, inProgress: Boolean, onClick: (() -> Unit)?) =
             Modifier.readAs(stringResource(R.string.score_to, set.us.toInt(), set.them.toInt())),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
-            color = resultColor(!inProgress, set.us.toInt(), set.them.toInt()),
+            color = resultColor(set.over, set.us.toInt(), set.them.toInt()),
         )
     },
     modifier = onClick?.let { Modifier.clickable(onClick = it) } ?: Modifier,

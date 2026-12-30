@@ -46,7 +46,7 @@ mod tests {
         match_reader: Box<dyn MatchReader + Send + Sync>,
         match_writer: Box<dyn MatchWriter + Send + Sync>,
         set_reader: Box<dyn SetReader + Send + Sync>,
-        set_writer: Box<dyn SetWriter + Send + Sync>,
+        set_writer: SqliteSetWriter,
         queue_reader: Box<dyn QueueReader + Send + Sync>,
         queue_writer: Box<dyn QueueWriter + Send + Sync>,
     }
@@ -67,7 +67,7 @@ mod tests {
             match_reader: Box::new(SqliteMatchReader::new(db.clone(), language.clone())),
             match_writer: Box::new(SqliteMatchWriter::new(db.clone())),
             set_reader: Box::new(SqliteSetReader::new(db.clone(), language.clone())),
-            set_writer: Box::new(SqliteSetWriter::new(db.clone(), language.clone())),
+            set_writer: SqliteSetWriter::new(db.clone(), language.clone()),
             queue_reader: Box::new(SqliteQueue::new(db.clone())),
             queue_writer: Box::new(SqliteQueue::new(db.clone())),
         }
@@ -248,7 +248,7 @@ mod tests {
         let (team, m) = scouted_match(&p).await;
         let server = team.players[0].id;
         p.set_writer
-            .append_event(&m, 1, &serve(server))
+            .append_event_now(&m, 1, &serve(server))
             .await
             .unwrap();
         let m = p.match_reader.read_single(&team, &m.id).await.unwrap();
@@ -260,13 +260,16 @@ mod tests {
                 0
             )],
         );
-        let undone = p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        let undone = p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         assert_eq!(undone.map(|e| e.event_type), Some(EventTypeEnum::S));
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         let m = p.match_reader.read_single(&team, &m.id).await.unwrap();
         assert_eq!(summary(&m), vec![(vec![EventTypeEnum::S], 0, 0)]);
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
-        assert_eq!(p.set_writer.remove_last_event(&m, 1).await.unwrap(), None,);
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
+        assert_eq!(
+            p.set_writer.remove_last_event_now(&m, 1).await.unwrap(),
+            None,
+        );
     }
 
     /// A set saved again: its events changed, cut, added; a set removed
@@ -278,12 +281,12 @@ mod tests {
         let mut set = m.sets[0].clone();
         set.events[0].eval = Some(EvalEnum::Perfect);
         set.events.truncate(1);
-        p.set_writer.update(&m, &set).await.unwrap();
+        p.set_writer.update_now(&m, &set).await.unwrap();
         let read = p.set_reader.read_all(&m).await.unwrap();
         assert_eq!(read, vec![set.clone()]);
         set.events.push(their_error());
         set.events.push(serve(team.players[0].id));
-        p.set_writer.update(&m, &set).await.unwrap();
+        p.set_writer.update_now(&m, &set).await.unwrap();
         assert_eq!(p.set_reader.read_all(&m).await.unwrap(), vec![set],);
 
         p.set_writer.remove(&m, 1).await.unwrap();
@@ -598,7 +601,7 @@ mod tests {
             .remove_player(bench.id, &mut team)
             .await
             .unwrap();
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         p.set_writer.remove(&m, 1).await.unwrap();
         p.match_writer.remove(&team.id, &m.id).await.unwrap();
         p.team_writer.remove(&team.id).await.unwrap();
@@ -641,9 +644,9 @@ mod tests {
         let db = database();
         let p = sqlite(&db);
         let (team, m) = scouted_match(&p).await;
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         p.set_writer
-            .append_event(&m, 1, &serve(team.players[0].id))
+            .append_event_now(&m, 1, &serve(team.players[0].id))
             .await
             .unwrap();
         let places = |deleted: i64| -> String {
@@ -666,7 +669,7 @@ mod tests {
         p.set_writer.remove(&m, 1).await.unwrap();
         assert!(
             p.set_writer
-                .append_event(&m, 1, &serve(team.players[0].id))
+                .append_event_now(&m, 1, &serve(team.players[0].id))
                 .await
                 .is_err()
         );
@@ -690,7 +693,7 @@ mod tests {
         let before = (id(0), id(1));
         let mut set = m.sets[0].clone();
         set.events[1].timestamp += Duration::seconds(1);
-        p.set_writer.update(&m, &set).await.unwrap();
+        p.set_writer.update_now(&m, &set).await.unwrap();
         assert_eq!((id(0), id(1)), before);
         assert_eq!(count(&db, "SELECT count(*) FROM events"), 2);
     }
@@ -1123,7 +1126,7 @@ mod tests {
             .unwrap();
         let mut touch = serve(team.players[0].id);
         touch.target_player = Some(bench.id);
-        p.set_writer.append_event(&m, 1, &touch).await.unwrap();
+        p.set_writer.append_event_now(&m, 1, &touch).await.unwrap();
         p.team_writer
             .remove_player(bench.id, &mut team)
             .await
@@ -1131,7 +1134,7 @@ mod tests {
         let read = p.team_reader.read_single(&team.id).await.unwrap();
         assert!(read.find_player(bench.id).unwrap().deleted);
         // the event undone: no longer told of
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         let read = p.team_reader.read_single(&team.id).await.unwrap();
         assert!(read.find_player(bench.id).is_none());
     }

@@ -439,7 +439,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         }
-        sets.remove_last_event(&m, 1).await.unwrap();
+        sets.remove_last_event_now(&m, 1).await.unwrap();
         sets.remove(&m, 2).await.unwrap();
         matches.remove(&team.id, &gone.id).await.unwrap();
         teams.remove_player(ids[1], &mut team).await.unwrap();
@@ -1037,7 +1037,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         SqliteSetWriter::new(s.db.clone(), en())
-            .append_event(&s.m, 1, &serve(s.team.players[0].id))
+            .append_event_now(&s.m, 1, &serve(s.team.players[0].id))
             .await
             .unwrap();
         SqliteMatchWriter::new(s.db.clone())

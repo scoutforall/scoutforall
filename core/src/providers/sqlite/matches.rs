@@ -798,11 +798,13 @@ fn hidden_team_b(
     let Some(b) = row.team_b.team_id() else {
         return Ok(None);
     };
+    // as the forms compare the names written
+    let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
     Ok(team_row(tx, b)?
         .filter(|b| b.deleted)
         .filter(|b| match opponent {
             Opponent::Team(id) => *id == b.id,
-            Opponent::Name(name) => name.trim() == b.name.trim(),
+            Opponent::Name(name) => same(name, &b.name),
             Opponent::NewTeam { .. } => false,
         })
         .map(|b| TeamRef::Team(b.id)))

@@ -51,6 +51,7 @@ mod flags_tests;
 mod freeball_tests;
 pub(crate) mod ids;
 mod language_tests;
+mod latest;
 mod legacy_archive_tests;
 mod legacy_data_tests;
 mod legacy_fixtures_tests;

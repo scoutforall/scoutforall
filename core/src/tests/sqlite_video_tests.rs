@@ -48,7 +48,7 @@ mod tests {
         team_writer: Box<dyn TeamWriter + Send + Sync>,
         match_writer: Box<dyn MatchWriter + Send + Sync>,
         match_reader: Box<dyn MatchReader + Send + Sync>,
-        set_writer: Box<dyn SetWriter + Send + Sync>,
+        set_writer: SqliteSetWriter,
         videos: Box<dyn VideoProfiles>,
     }
 
@@ -66,7 +66,7 @@ mod tests {
             team_writer: Box::new(SqliteTeamWriter::new(db.clone())),
             match_writer: Box::new(SqliteMatchWriter::new(db.clone())),
             match_reader: Box::new(SqliteMatchReader::new(db.clone(), language.clone())),
-            set_writer: Box::new(SqliteSetWriter::new(db.clone(), language)),
+            set_writer: SqliteSetWriter::new(db.clone(), language),
             videos: Box::new(SqliteVideoProfiles(db.clone())),
         }
     }
@@ -448,7 +448,7 @@ mod tests {
         // an event changed in its row keeps its correction
         let mut set = m.sets[0].clone();
         set.events[2].timestamp += Duration::seconds(1);
-        p.set_writer.update(&m, &set).await.unwrap();
+        p.set_writer.update_now(&m, &set).await.unwrap();
         assert_eq!(
             reading(m.clone()).await,
             StoredProfile::Profile(saved.clone())
@@ -457,17 +457,17 @@ mod tests {
         // an event after them: the same
         let player = team.players[0].id;
         p.set_writer
-            .append_event(&m, 1, &rally(player, 4)[0])
+            .append_event_now(&m, 1, &rally(player, 4)[0])
             .await
             .unwrap();
         assert_eq!(
             reading(m.clone()).await,
             StoredProfile::Profile(saved.clone())
         );
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
 
         // the event of the anchor undone: the anchor keeps its time
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         let untied = VideoProfile {
             anchor: saved.anchor.clone().map(|a| Anchor { event: None, ..a }),
             ..saved.clone()
@@ -479,9 +479,9 @@ mod tests {
 
         // a corrected event undone, then another in its place: not
         // corrected (with the files, the same index was)
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         p.set_writer
-            .append_event(&m, 1, &rally(player, 3)[0])
+            .append_event_now(&m, 1, &rally(player, 3)[0])
             .await
             .unwrap();
         let without = VideoProfile {

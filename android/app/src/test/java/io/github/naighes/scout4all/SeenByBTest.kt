@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import io.github.naighes.scout4all.core.EvalEnum
 import io.github.naighes.scout4all.core.MatchForm
 import io.github.naighes.scout4all.core.MatchSide
 import org.junit.Assert.assertEquals
@@ -159,6 +160,23 @@ class SeenByBTest {
         }
         rule.waitForText(core { it.matchDetails(home, m) }.notice!!)
         rule.onNode(hasText(string(R.string.match_stats)) and hasClickAction()).assertExists()
+    }
+
+    /** The set left there by the removal of B is still in progress, not won
+     * nor lost. */
+    @Test
+    fun theSetNobodyCanFinishIsNotOver() {
+        val m = startFirstSetBoth(italia, "Livorno")
+        serve(italia, m, EvalEnum.PERFECT)
+        val b = checkNotNull(core { it.matchForm(italia, m) }.opponentTeam)
+        core { it.deleteTeam(b) }
+        rule.setContent {
+            Scout4AllTheme {
+                MatchScreen(italia, m, onBack = {}, onEdit = {}, onStartSet = {}, onResumeSet = {}, onSet = {}, onStats = {})
+            }
+        }
+        rule.waitForText(core { it.matchDetails(italia, m) }.notice!!)
+        rule.onNodeWithText(string(R.string.in_progress)).assertExists()
     }
 
     /** Its form is saved all the same: team B stays the one removed, not

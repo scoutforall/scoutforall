@@ -566,7 +566,7 @@ mod tests {
         loaded
             .p
             .set_writer
-            .append_event(&loaded.m, 1, &float_serve(&p))
+            .append_event_now(&loaded.m, 1, &float_serve(&p))
             .await
             .expect("expected the event to be saved");
         let m = loaded.reload().await;
@@ -655,7 +655,7 @@ mod tests {
         ];
         let m = loaded.reload().await;
         for e in &events {
-            writer.append_event(&m, 1, e).await.unwrap();
+            writer.append_event_now(&m, 1, e).await.unwrap();
         }
         let m = loaded.reload().await;
         let read: Vec<_> = m.sets[0].events.iter().map(known_fields).collect();
@@ -671,11 +671,11 @@ mod tests {
         let snapshot = m.get_set_snapshot(1).unwrap().unwrap();
         assert_eq!((snapshot.score_us, snapshot.score_them), (1, 0));
         // the undo takes them back one by one
-        let removed = writer.remove_last_event(&m, 1).await.unwrap().unwrap();
+        let removed = writer.remove_last_event_now(&m, 1).await.unwrap().unwrap();
         assert_eq!(removed.event_type, EventTypeEnum::A);
-        let removed = writer.remove_last_event(&m, 1).await.unwrap().unwrap();
+        let removed = writer.remove_last_event_now(&m, 1).await.unwrap().unwrap();
         assert_eq!(known_fields(&removed), (EventTypeEnum::OF, None, None));
-        let removed = writer.remove_last_event(&m, 1).await.unwrap().unwrap();
+        let removed = writer.remove_last_event_now(&m, 1).await.unwrap().unwrap();
         assert_eq!(
             known_fields(&removed),
             (EventTypeEnum::FB, Some(p.setter), None)
@@ -694,7 +694,7 @@ mod tests {
         let loaded = load(dir.path()).await;
         let writer = &loaded.p.set_writer;
         writer
-            .append_event(&loaded.m, 1, &float_serve(&p))
+            .append_event_now(&loaded.m, 1, &float_serve(&p))
             .await
             .unwrap();
         let spin = EventEntry {
@@ -704,9 +704,9 @@ mod tests {
         };
         // the float serve is "+": the rally goes on, so a dig and not a
         // second serve would come; the set writer doesn't care
-        writer.append_event(&loaded.m, 1, &spin).await.unwrap();
+        writer.append_event_now(&loaded.m, 1, &spin).await.unwrap();
         let removed = writer
-            .remove_last_event(&loaded.m, 1)
+            .remove_last_event_now(&loaded.m, 1)
             .await
             .unwrap()
             .unwrap();
@@ -728,7 +728,7 @@ mod tests {
         let removed = loaded
             .p
             .set_writer
-            .remove_last_event(&loaded.m, 1)
+            .remove_last_event_now(&loaded.m, 1)
             .await
             .unwrap()
             .unwrap();
@@ -770,7 +770,7 @@ mod tests {
         loaded
             .p
             .set_writer
-            .append_event(
+            .append_event_now(
                 &loaded.m,
                 1,
                 &EventEntry {
@@ -813,7 +813,7 @@ mod tests {
         loaded
             .p
             .set_writer
-            .remove_last_event(&loaded.m, 1)
+            .remove_last_event_now(&loaded.m, 1)
             .await
             .unwrap();
         let m = loaded.reload().await;
@@ -848,7 +848,7 @@ mod tests {
         loaded
             .p
             .set_writer
-            .append_event(&loaded.m, 1, &next)
+            .append_event_now(&loaded.m, 1, &next)
             .await
             .unwrap();
         let m = loaded.reload().await;

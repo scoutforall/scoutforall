@@ -590,11 +590,11 @@ mod tests {
         set_one(&p, &a, &m, 2).await;
         let read = p.match_reader.read_single(&a, &m.id).await.unwrap();
         watch(&p.db, &["sets", "set_lineups", "events"]);
-        p.set_writer.update(&m, &read.sets[0]).await.unwrap();
+        p.set_writer.update_now(&m, &read.sets[0]).await.unwrap();
         assert_eq!(written(&p.db), Vec::<String>::new());
         let mut set = read.sets[0].clone();
         set.initial_positions.swap(1, 2);
-        p.set_writer.update(&m, &set).await.unwrap();
+        p.set_writer.update_now(&m, &set).await.unwrap();
         assert_eq!(written(&p.db), ["UPDATE set_lineups"]);
         let read = p.match_reader.read_single(&a, &m.id).await.unwrap();
         assert_eq!(read.sets[0].initial_positions, set.initial_positions);
@@ -736,7 +736,7 @@ mod tests {
         .corrected(last, 200);
         videos.write(&a.id, &m.id, &first).await.unwrap();
         let before = profile_of(&p, &a, &m).await;
-        p.set_writer.remove_last_event(&m, 1).await.unwrap();
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
         let mut shown = profile_of(&p, &a, &m).await;
         assert_eq!(shown.corrections.len(), 1);
         assert_eq!(shown.anchor.as_ref().unwrap().event, None);

@@ -92,6 +92,9 @@ pub enum MatchError {
     MatchAlreadyExists(String),
     #[error("set outcome changed: {0}")]
     SetOutcomeChanged(String),
+    /// the set isn't any more as who writes it read it: nothing saved
+    #[error("set changed since it was read: {0}")]
+    SetChanged(String),
     /// a set this version doesn't replay, why in the language of the app
     #[error("set not valid: {0}")]
     SetNotValid(String),

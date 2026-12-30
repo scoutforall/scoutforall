@@ -9,7 +9,7 @@ use crate::{
     localization::Language,
     providers::{
         set_reader::SetReader,
-        set_writer::SetWriter,
+        set_writer::{SetRead, SetWriter},
         sqlite::{
             Database,
             matches::match_uuid,
@@ -120,6 +120,11 @@ impl SqliteSetWriter {
     pub fn new(db: Database, language: Language) -> Self {
         Self { db, language }
     }
+
+    #[cfg(test)]
+    pub(crate) fn db(&self) -> &Database {
+        &self.db
+    }
 }
 
 /// Whether the set is saved: `Some(true)` removed.
@@ -133,23 +138,52 @@ fn saved(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<Option<bool
     .map_err(sqlite)
 }
 
+/// An error when the set isn't as it was `read`: whoever writes would lose
+/// what was saved since. By what it holds, whatever its rows: a touch undone
+/// and told again the same is the same set.
+fn as_read(
+    tx: &Transaction,
+    match_id: Uuid,
+    set_number: u8,
+    read: SetRead<'_>,
+) -> Result<(), AppError> {
+    let sets = set_rows(tx, match_id)?;
+    let saved = sets.iter().find(|s| s.row.number == set_number);
+    let same = match (saved, read) {
+        (None, SetRead::Missing) => true,
+        (Some(saved), SetRead::A(set)) => saved.both().is_none() && saved.entry()? == *set,
+        (Some(saved), SetRead::Both { a, b, touches }) => saved
+            .both()
+            .is_some_and(|saved| saved.a == *a && saved.b == *b && saved.touches == touches),
+        (Some(_), SetRead::Missing) | (None, SetRead::A(_) | SetRead::Both { .. }) => false,
+    };
+    match same {
+        true => Ok(()),
+        false => Err(AppError::Match(MatchError::SetChanged(format!(
+            "set {set_number} of match {match_id}"
+        )))),
+    }
+}
+
 /// What of a match says whether its sets can change.
 struct Teams {
+    removed: bool,
     scouting: ScoutingMode,
     a_removed: bool,
     b_removed: bool,
 }
 
 fn teams_of(tx: &Transaction, match_id: Uuid) -> Result<Teams, AppError> {
-    let (a, b, scouting) = tx
+    let (a, b, scouting, gone) = tx
         .query_row(
-            "SELECT team_a, team_b, scouting FROM matches WHERE id = ?1",
+            "SELECT team_a, team_b, scouting, deleted FROM matches WHERE id = ?1",
             [Sql(match_id)],
             |r| {
                 Ok((
                     r.get::<_, Sql<Uuid>>(0)?.0,
                     r.get::<_, Option<Sql<Uuid>>>(1)?.map(|b| b.0),
                     r.get::<_, ScoutingMode>(2)?,
+                    r.get::<_, bool>(3)?,
                 ))
             },
         )
@@ -158,17 +192,22 @@ fn teams_of(tx: &Transaction, match_id: Uuid) -> Result<Teams, AppError> {
         .ok_or_else(|| not_found(&format!("match {match_id}")))?;
     let removed = |team: Uuid| team_row(tx, team).map(|team| team.is_some_and(|team| team.deleted));
     Ok(Teams {
+        removed: gone,
         scouting,
         a_removed: removed(a)?,
         b_removed: b.map_or(Ok(false), removed)?,
     })
 }
 
-/// An error when the sets and the touches of the match can't change: team
+/// An error when the sets and the touches of the match can't change: the
+/// match is removed (a session may still be open on it), or team
 /// A is removed (B only sees the match), or B is and both are scouted (its
 /// touches count but aren't shown). They can again once the team is back.
 fn changeable(tx: &Transaction, match_id: Uuid) -> Result<(), AppError> {
     let teams = teams_of(tx, match_id)?;
+    if teams.removed {
+        return Err(not_found(&format!("match {match_id}")));
+    }
     let removed = match (teams.a_removed, teams.b_removed, teams.scouting) {
         (true, _, _) => Some("A"),
         (false, true, ScoutingMode::Both) => Some("B"),
@@ -434,11 +473,13 @@ impl SetWriter for SqliteSetWriter {
         &self,
         m: &MatchEntry,
         set_number: u8,
+        read: SetRead<'_>,
         event: &EventEntry,
     ) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
         self.db.write(|tx| {
             played(tx, id, set_number)?;
+            as_read(tx, id, set_number, read)?;
             of_a_only(tx, id, set_number)?;
             upgrade(tx, id, set_number)?;
             append(
@@ -456,12 +497,14 @@ impl SetWriter for SqliteSetWriter {
         &self,
         m: &MatchEntry,
         set_number: u8,
+        read: SetRead<'_>,
         side: Side,
         event: &EventEntry,
     ) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
         self.db.write(|tx| {
             played(tx, id, set_number)?;
+            as_read(tx, id, set_number, read)?;
             on_both(tx, id, set_number)?;
             append_of(
                 tx,
@@ -480,10 +523,12 @@ impl SetWriter for SqliteSetWriter {
         &self,
         m: &MatchEntry,
         set_number: u8,
+        read: SetRead<'_>,
     ) -> Result<Option<(Side, EventEntry)>, AppError> {
         let id = match_uuid(&m.id)?;
         self.db.write(|tx| {
             played(tx, id, set_number)?;
+            as_read(tx, id, set_number, read)?;
             on_both(tx, id, set_number)?;
             let removed = events(tx, id, set_number)?
                 .pop()
@@ -499,10 +544,12 @@ impl SetWriter for SqliteSetWriter {
         &self,
         m: &MatchEntry,
         set_number: u8,
+        read: SetRead<'_>,
     ) -> Result<Option<EventEntry>, AppError> {
         let id = match_uuid(&m.id)?;
         self.db.write(|tx| {
             played(tx, id, set_number)?;
+            as_read(tx, id, set_number, read)?;
             of_a_only(tx, id, set_number)?;
             upgrade(tx, id, set_number)?;
             let removed = events_of_a(tx, id, set_number)?
@@ -516,11 +563,17 @@ impl SetWriter for SqliteSetWriter {
 
     /// The set as `set` has it: its events in their places, a changed one
     /// updated in its row, the ones beyond removed or appended.
-    async fn update(&self, m: &MatchEntry, set: &SetEntry) -> Result<(), AppError> {
+    async fn update(
+        &self,
+        m: &MatchEntry,
+        read: SetRead<'_>,
+        set: &SetEntry,
+    ) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
         let rows = SetRows::of(set, id, self.db.ids())?;
         self.db.write(|tx| {
             of_a_only(tx, id, set.set_number)?;
+            as_read(tx, id, set.set_number, read)?;
             about_to_write(tx, id, set.set_number)?;
             let saved = events_of_a(tx, id, set.set_number)?;
             rewrite(tx, &rows, &saved)?;
@@ -531,6 +584,7 @@ impl SetWriter for SqliteSetWriter {
     async fn update_sides(
         &self,
         m: &MatchEntry,
+        read: SetRead<'_>,
         a: &SetEntry,
         b: Option<&SetEntry>,
         touches: &[(Side, EventEntry)],
@@ -557,6 +611,7 @@ impl SetWriter for SqliteSetWriter {
             (None, false) => Err(not_coherent("touches of B without its lineup".into())),
         }?;
         self.db.write(|tx| {
+            as_read(tx, id, a.set_number, read)?;
             about_to_write(tx, id, a.set_number)?;
             let saved = events(tx, id, a.set_number)?;
             rewrite(tx, &rows, &saved)?;

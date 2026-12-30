@@ -1951,7 +1951,14 @@ mod tests {
         let mut session = next(SetTypeCounts::new());
         middle_attacks(&mut session, &s.players).await;
         assert_eq!(shown(&session, 6), [One, Two, C, DoubleC, Fast]);
-        // and the matches before, after them: B and 7, then the default
+        // and the matches before, after them: B and 7, then the default;
+        // the set as it started
+        while set_writer
+            .remove_last_event_now(&m, 2)
+            .await
+            .unwrap()
+            .is_some()
+        {}
         let mut session = next([(B, 5), (Seven, 1)].into_iter().collect());
         middle_attacks(&mut session, &s.players).await;
         assert_eq!(shown(&session, 6), [One, Two, B, Seven, Fast]);
