@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::tests::PutTeam;
     use crate::{
         analytics::{
             queue_manager::QueueManager,
@@ -18,7 +19,6 @@ pub(crate) mod tests {
                 upload::SqliteUploads,
             },
             team_reader::TeamReader,
-            team_writer::{TeamInput, TeamWriter},
         },
         server_addons::Scout4AllServerAddonsProvider,
         shapes::{
@@ -241,11 +241,7 @@ pub(crate) mod tests {
                 country: CountryCode::parse("IT"),
                 ..self.p.team_reader.read_single(&m.team.id).await.unwrap()
             };
-            self.p
-                .team_writer
-                .save(TeamInput::Existing(team.clone()))
-                .await
-                .unwrap();
+            self.p.team_writer.put(team.clone()).await.unwrap();
             self.p.match_reader.read_single(&team, &m.id).await.unwrap()
         }
 

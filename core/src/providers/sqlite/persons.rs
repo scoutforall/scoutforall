@@ -116,8 +116,8 @@ impl SqlitePersons {
                     deleted: false,
                 };
                 tx.execute(
-                    "INSERT INTO persons (id, name) VALUES (?1, ?2)",
-                    rusqlite::params![Sql(person.id), person.name],
+                    "INSERT INTO persons (id, name, created_at) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![Sql(person.id), person.name, Sql(self.0.now())],
                 )
                 .map_err(sqlite)
                 .map(|_| person)
@@ -128,24 +128,34 @@ impl SqlitePersons {
     pub fn remove(&self, person_id: &Uuid) -> Result<(), AppError> {
         let id = Sql(*person_id);
         self.0.write(|tx| {
-            let found = tx
+            let found: bool = tx
                 .execute(
                     "UPDATE persons SET deleted = 1, name = '', birth_date = NULL,
                          height_cm = NULL, notes = '', nationality = NULL,
                          dominant_hand = NULL, federation_id = '', email = '',
                          phone = '', birth_place = '', created_at = NULL
-                     WHERE id = ?1",
+                     WHERE id = ?1
+                       AND (deleted, name, birth_date, height_cm, notes, nationality,
+                            dominant_hand, federation_id, email, phone, birth_place, created_at)
+                           IS NOT (1, '', NULL, NULL, '', NULL, NULL, '', '', '', '', NULL)",
                     [id],
                 )
+                .and_then(|_| {
+                    tx.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM persons WHERE id = ?1)",
+                        [id],
+                        |row| row.get(0),
+                    )
+                })
                 .map_err(sqlite)?;
             match found {
-                0 => Err(not_found(&format!("person {person_id}"))),
-                _ => Ok(()),
+                false => Err(not_found(&format!("person {person_id}"))),
+                true => Ok(()),
             }?;
             // their photo goes with them
             crate::assets::set_person_photo(tx, self.0.ids(), &person_id.to_string(), None)?;
             tx.execute(
-                "UPDATE team_members SET deleted = 1 WHERE person_id = ?1",
+                "UPDATE team_members SET deleted = 1 WHERE person_id = ?1 AND deleted = 0",
                 [id],
             )
             // what the lists show doesn't come from the persons, but the

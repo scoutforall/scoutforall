@@ -53,7 +53,11 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap(), sequence())
+        Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        )
     }
 
     fn sqlite(db: &Database) -> Providers {
@@ -223,12 +227,18 @@ mod tests {
             .unwrap()
     }
 
-    /// Rows of the three tables of the video.
+    /// Rows not removed of the three tables of the video.
     fn video_rows(db: &Database) -> (i64, i64, i64) {
         (
-            count(db, "SELECT count(*) FROM match_videos"),
-            count(db, "SELECT count(*) FROM match_video_files"),
-            count(db, "SELECT count(*) FROM match_video_corrections"),
+            count(db, "SELECT count(*) FROM match_videos WHERE deleted = 0"),
+            count(
+                db,
+                "SELECT count(*) FROM match_video_files WHERE deleted = 0",
+            ),
+            count(
+                db,
+                "SELECT count(*) FROM match_video_corrections WHERE deleted = 0",
+            ),
         )
     }
 
@@ -598,8 +608,8 @@ mod tests {
         assert_eq!(video_rows(&db), (1, 2, 2));
         assert_eq!(read(&p, &other, &theirs).await, StoredProfile::Missing);
 
-        // a match removed: its video goes with it (of this device, D16),
-        // no longer read, nor saved
+        // a match removed: its video stays with it, no longer read,
+        // nor saved
         p.match_writer.remove(&team.id, &m.id).await.unwrap();
         assert!(p.videos.read(&team.id, &m.id).await.is_err());
         assert!(
@@ -608,7 +618,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert_eq!(video_rows(&db), (0, 0, 0));
+        assert_eq!(video_rows(&db), (1, 2, 2));
     }
 
     /// Its paths are of this computer: an archive leaves it out.

@@ -39,6 +39,7 @@ async fn main() {
         db::open(&base.join(layout::DATABASE)).expect("expected the database of the data folder"),
         // it only reads
         scout4all_core::ids::in_sequence(),
+        std::sync::Arc::new(chrono::DateTime::default),
     );
     let teams = SqliteTeamReader::new(db.clone());
     let matches = SqliteMatchReader::new(db, language);

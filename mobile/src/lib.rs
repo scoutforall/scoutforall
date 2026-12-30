@@ -4150,6 +4150,23 @@ impl Scout4All {
         self.save_video_of(&m.team.id.to_string(), m, profile)
     }
 
+    /// The file `file_id` of the video of the match of team A `team_id` one
+    /// place earlier or later.
+    pub(crate) fn move_video_file(
+        &self,
+        team_id: &str,
+        m: &MatchEntry,
+        file_id: &Uuid,
+        earlier: bool,
+    ) -> Result<(), MobileError> {
+        self.runtime
+            .block_on(
+                self.videos
+                    .move_file(&self.read_team(team_id)?.id, &m.id, file_id, earlier),
+            )
+            .map_err(failed)
+    }
+
     /// The same for the match of team A `team_id`, as either side sees it
     /// (the profile is A's: the match of B has B's team).
     pub fn save_video_of(
@@ -4415,15 +4432,17 @@ fn open_chosen(
     data_dir: &Path,
     labels: &Labels,
     new_id: &NewId,
+    clock: &Arc<dyn Clock>,
 ) -> Result<(Database, Option<OpenArchive>, Option<String>), MobileError> {
     let default = |notice| {
-        open_database(&data_dir.join(layout::DATABASE), labels, new_id).map(|db| (db, None, notice))
+        open_database(&data_dir.join(layout::DATABASE), labels, new_id, clock)
+            .map(|db| (db, None, notice))
     };
     match chosen_archive(runtime, store) {
         None => default(None),
         Some(id) => {
             let folder = data_dir.join(layout::archive_folder(&id));
-            match open_database(&folder.join(layout::DATABASE), labels, new_id) {
+            match open_database(&folder.join(layout::DATABASE), labels, new_id, clock) {
                 Ok(db) => Ok((
                     db,
                     Some(OpenArchive {
@@ -4472,8 +4491,14 @@ impl Scout4All {
             .map_err(|e| MobileError::Failed {
                 reason: e.to_string(),
             })?;
-        let (db, archive, unopened) =
-            open_chosen(&runtime, &*store, &data_dir, language.labels(), &new_id)?;
+        let (db, archive, unopened) = open_chosen(
+            &runtime,
+            &*store,
+            &data_dir,
+            language.labels(),
+            &new_id,
+            &clock,
+        )?;
         // only the data folder has what the versions before it left
         let notice = match archive {
             Some(_) => None,
@@ -6859,9 +6884,16 @@ struct Tutorial {
 
 /// The database of the app, its errors in `labels` (not in the global
 /// language of the errors, which another app may change meanwhile).
-fn open_database(file: &Path, labels: &Labels, new_id: &NewId) -> Result<Database, MobileError> {
+fn open_database(
+    file: &Path,
+    labels: &Labels,
+    new_id: &NewId,
+    clock: &Arc<dyn Clock>,
+) -> Result<Database, MobileError> {
     db::open(file)
-        .map(|connection| Database::new(connection, new_id.clone()))
+        .map(|connection| {
+            Database::new(connection, new_id.clone(), clock::utc_now_of(clock.clone()))
+        })
         .map_err(|e| MobileError::Failed {
             reason: e.message(labels),
         })
@@ -7884,9 +7916,12 @@ pub(crate) mod tests {
         sql(&dir, &format!("PRAGMA user_version = {newer}"));
         set_errors_language(Language::new(LanguageEnum::En));
         let it = Language::new(LanguageEnum::It);
-        let e = open_database(&file, it.labels(), &in_sequence())
-            .err()
-            .unwrap();
+        let e = {
+            let clock: Arc<dyn Clock> = Arc::new(TestClock::new());
+            open_database(&file, it.labels(), &in_sequence(), &clock)
+        }
+        .err()
+        .unwrap();
         assert_eq!(reason_of(e), labels(LanguageEnum::It).io_database_newer);
     }
 

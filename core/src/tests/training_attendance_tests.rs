@@ -31,7 +31,11 @@ mod tests {
     }
 
     fn providers() -> P {
-        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let db = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         P {
             teams: SqliteTeamWriter::new(db.clone()),
             persons: SqlitePersons::new(db.clone()),

@@ -3,14 +3,11 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::PutTeam;
     use crate::tests::ids::new_id;
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
-        providers::{
-            match_writer::MatchWriter,
-            set_writer::SetWriter,
-            team_writer::{TeamInput, TeamWriter},
-        },
+        providers::{match_writer::MatchWriter, set_writer::SetWriter},
         scouting::ScoutingStep,
         set_start::{self, NextSet, SetStartError, SetStartForm, next_set},
         shapes::{
@@ -350,11 +347,7 @@ mod tests {
     #[tokio::test]
     async fn starting_saves_the_set_and_scouts_it() {
         let p = Sqlite::new();
-        let team = p
-            .team_writer
-            .save(TeamInput::Existing(team(8)))
-            .await
-            .unwrap();
+        let team = p.team_writer.put(team(8)).await.unwrap();
         let m = p
             .match_writer
             .create(

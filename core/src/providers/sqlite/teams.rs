@@ -2,14 +2,13 @@ use crate::{
     domain::{Team, sql::Sql},
     errors::{AppError, IOError},
     logging::logger::log_error,
-    player_form::removed,
     providers::{
         sqlite::{
             Database, not_found,
-            rows::{team_ids, team_row, team_rows, tells_of, write_team},
+            rows::{team_ids, team_row, team_rows, write_player, write_team},
             sqlite,
             summary::{forget_team, refresh},
-            video::forget_video,
+            update_row,
         },
         team_reader::TeamReader,
         team_writer::{PlayerInput, TeamInput, TeamWriter},
@@ -94,7 +93,7 @@ impl SqliteTeamWriter {
 #[async_trait]
 impl TeamWriter for SqliteTeamWriter {
     async fn save(&self, input: TeamInput) -> Result<TeamEntry, AppError> {
-        let team = match input {
+        match input {
             TeamInput::New {
                 id,
                 name,
@@ -103,19 +102,55 @@ impl TeamWriter for SqliteTeamWriter {
                 country,
                 year,
                 players,
-            } => TeamEntry {
-                id: id.unwrap_or_else(|| self.0.new_id()),
-                name,
-                classification,
-                gender,
-                country,
-                year,
-                players,
-            },
-            TeamInput::Existing(team) => team,
-        };
-        self.0.write(|tx| write_team(tx, &team))?;
-        Ok(team)
+            } => {
+                let team = TeamEntry {
+                    id: id.unwrap_or_else(|| self.0.new_id()),
+                    name,
+                    classification,
+                    gender,
+                    country,
+                    year,
+                    players,
+                };
+                self.0.write(|tx| write_team(tx, &team, self.0.now()))?;
+                Ok(team)
+            }
+            TeamInput::Existing(team) => self.0.write(|tx| {
+                match update_row(
+                    tx,
+                    "teams",
+                    team.id,
+                    &[
+                        ("name", &team.name),
+                        ("year", &team.year),
+                        ("classification", &team.classification),
+                        ("gender", &team.gender),
+                        ("country", &team.country),
+                    ],
+                )? {
+                    true => forget_team(tx, team.id).and_then(|()| read_team(tx, &team.id)),
+                    false => Err(not_found(&format!("team {}", team.id))),
+                }
+            }),
+        }
+    }
+
+    async fn add_players(
+        &self,
+        team_id: &Uuid,
+        players: &[PlayerEntry],
+    ) -> Result<TeamEntry, AppError> {
+        // nobody to add: only read, without waiting for who is writing
+        if players.is_empty() {
+            return self.0.read(|tx| read_team(tx, team_id));
+        }
+        self.0.write(|tx| {
+            read_team(tx, team_id)?;
+            players
+                .iter()
+                .try_for_each(|player| write_player(tx, *team_id, player, self.0.now()))?;
+            read_team(tx, team_id)
+        })
     }
 
     async fn save_player(
@@ -137,44 +172,34 @@ impl TeamWriter for SqliteTeamWriter {
             }),
             PlayerInput::Existing(existing) => existing,
         };
-        let mut saved = team.clone();
-        match saved.players.iter_mut().find(|p| p.id == player.id) {
-            Some(existing) => *existing = player.clone(),
-            None => saved.players.push(player.clone()),
-        }
-        self.0.write(|tx| write_team(tx, &saved))?;
-        *team = saved;
+        *team = self
+            .add_players(&team.id, std::slice::from_ref(&player))
+            .await?;
         Ok(player)
     }
 
     /// The membership is removed, never the person: a player a match tells
     /// of stays in the team, removed, the others are no longer read.
     async fn remove_player(&self, player_id: Uuid, team: &mut TeamEntry) -> Result<(), AppError> {
-        let saved = self.0.write(|tx| {
-            let told = tells_of(tx, team.id, player_id)?;
-            let saved = TeamEntry {
-                players: team
-                    .players
-                    .iter()
-                    .filter_map(|p| match (p.id == player_id, told) {
-                        (false, _) => Some(p.clone()),
-                        (true, true) => Some(removed(p)),
-                        (true, false) => None,
-                    })
-                    .collect(),
-                ..team.clone()
-            };
-            write_team(tx, &saved)?;
-            Ok(saved)
+        *team = self.0.write(|tx| {
+            read_team(tx, &team.id)?;
+            tx.execute(
+                "UPDATE team_members SET deleted = 1
+                 WHERE team_id = ?1 AND person_id = ?2 AND deleted = 0",
+                [Sql(team.id), Sql(player_id)],
+            )
+            .map_err(sqlite)?;
+            forget_team(tx, team.id)?;
+            read_team(tx, &team.id)
         })?;
-        *team = saved;
         Ok(())
     }
 
     /// D16: the matches against a name are removed with the team, those
     /// against a team stay to it, the removed team becoming a name (when
     /// it was A, B becomes A). What the removed team scouted of them is
-    /// lost. The persons stay, and so do its memberships.
+    /// lost. The persons stay, and so do its memberships, its logo and the
+    /// videos of its matches.
     async fn remove(&self, team_id: &Uuid) -> Result<(), AppError> {
         self.0.write(|tx| {
             let Some(team) = team_row(tx, *team_id)?.filter(|t| !t.deleted) else {
@@ -185,8 +210,8 @@ impl TeamWriter for SqliteTeamWriter {
                 .try_for_each(|m| {
                     // their rows of the cache go with `forget_team` below
                     tx.execute("UPDATE matches SET deleted = 1 WHERE id = ?1", [Sql(m)])
-                        .map_err(sqlite)?;
-                    forget_video(tx, m)
+                        .map(|_| ())
+                        .map_err(sqlite)
                 })?;
             // A's status doesn't come from B: its row of the cache holds
             match_ids_where(tx, *team_id, AS_B)?
@@ -203,8 +228,6 @@ impl TeamWriter for SqliteTeamWriter {
                 [Sql(*team_id)],
             )
             .map_err(sqlite)?;
-            // its logo goes with it; the photos stay with the persons
-            crate::assets::set_team_logo(tx, self.0.ids(), &team_id.to_string(), None)?;
             // its training goes with it (TODO/021 §2)
             [
                 "training_sessions",
@@ -215,7 +238,7 @@ impl TeamWriter for SqliteTeamWriter {
             .iter()
             .try_for_each(|table| {
                 tx.execute(
-                    &format!("UPDATE {table} SET deleted = 1 WHERE team_id = ?1"),
+                    &format!("UPDATE {table} SET deleted = 1 WHERE team_id = ?1 AND deleted = 0"),
                     [Sql(*team_id)],
                 )
                 .map(|_| ())
@@ -291,18 +314,20 @@ impl SqliteTeamReader {
 /// only on A's side, what was scouted of B is lost.
 fn b_lost(tx: &Transaction, m: Uuid, team: &Team) -> Result<(), AppError> {
     tx.execute(
-        "UPDATE events SET deleted = 1 WHERE match_id = ?1 AND side = 'b'",
+        "UPDATE events SET deleted = 1 WHERE match_id = ?1 AND side = 'b' AND deleted = 0",
         [Sql(m)],
     )
     .and_then(|_| {
         tx.execute(
-            "DELETE FROM set_lineups WHERE match_id = ?1 AND side = 'b'",
+            "UPDATE set_lineups SET deleted = 1
+             WHERE match_id = ?1 AND side = 'b' AND deleted = 0",
             [Sql(m)],
         )
     })
     .and_then(|_| {
         tx.execute(
-            "DELETE FROM match_roster WHERE match_id = ?1 AND team_id = ?2",
+            "UPDATE match_roster SET deleted = 1
+             WHERE match_id = ?1 AND team_id = ?2 AND deleted = 0",
             params![Sql(m), Sql(team.id)],
         )
     })
@@ -330,13 +355,30 @@ fn a_lost(tx: &Transaction, m: Uuid, team: &Team) -> Result<(), AppError> {
     )
     .and_then(|_| {
         tx.execute(
-            "DELETE FROM set_lineups WHERE match_id = ?1 AND side = 'a'",
+            "UPDATE set_lineups SET deleted = 1
+             WHERE match_id = ?1 AND side = 'a' AND deleted = 0",
             [Sql(m)],
         )
     })
     .and_then(|_| {
         tx.execute(
-            "UPDATE set_lineups SET side = 'a' WHERE match_id = ?1",
+            "INSERT INTO set_lineups (match_id, set_number, side, p1, p2, p3, p4, p5, p6,
+                 libero, fallback_libero, setter)
+             SELECT match_id, set_number, 'a', p1, p2, p3, p4, p5, p6,
+                 libero, fallback_libero, setter
+             FROM set_lineups WHERE match_id = ?1 AND side = 'b' AND deleted = 0
+             ON CONFLICT (match_id, set_number, side) DO UPDATE SET
+                 p1 = excluded.p1, p2 = excluded.p2, p3 = excluded.p3, p4 = excluded.p4,
+                 p5 = excluded.p5, p6 = excluded.p6, libero = excluded.libero,
+                 fallback_libero = excluded.fallback_libero, setter = excluded.setter,
+                 deleted = 0",
+            [Sql(m)],
+        )
+    })
+    .and_then(|_| {
+        tx.execute(
+            "UPDATE set_lineups SET deleted = 1
+             WHERE match_id = ?1 AND side = 'b' AND deleted = 0",
             [Sql(m)],
         )
     })
@@ -354,7 +396,8 @@ fn a_lost(tx: &Transaction, m: Uuid, team: &Team) -> Result<(), AppError> {
     })
     .and_then(|_| {
         tx.execute(
-            "DELETE FROM match_roster WHERE match_id = ?1 AND team_id = ?2",
+            "UPDATE match_roster SET deleted = 1
+             WHERE match_id = ?1 AND team_id = ?2 AND deleted = 0",
             params![Sql(m), Sql(team.id)],
         )
     })

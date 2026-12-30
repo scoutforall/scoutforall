@@ -183,7 +183,7 @@ pub(crate) fn links(tables: &mut [(&str, Vec<Row>)]) -> Vec<(String, String, Str
 }
 
 /// Gives the images of the archive to the teams and persons here that
-/// have none.
+/// have none; not to a person removed from the registry (D16).
 pub(crate) fn adopt(
     tx: &Connection,
     staging: &Connection,
@@ -196,7 +196,10 @@ pub(crate) fn adopt(
         };
         let here: Option<Option<String>> = tx
             .query_row(
-                &format!("SELECT {column} FROM {table} WHERE id = ?1"),
+                &format!(
+                    "SELECT {column} FROM {table} WHERE id = ?1
+                     AND (deleted = 0 OR '{table}' <> 'persons')"
+                ),
                 [owner],
                 |row| row.get(0),
             )

@@ -25,7 +25,11 @@ mod tests {
     use uuid::Uuid;
 
     fn providers() -> (SqliteTeamWriter, SqliteTraining) {
-        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let db = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         (SqliteTeamWriter::new(db.clone()), SqliteTraining::new(db))
     }
 

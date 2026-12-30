@@ -1,12 +1,16 @@
 use crate::{
+    errors::AppError,
     localization::{Labels, Language, labels},
-    providers::sqlite::{
-        Database,
-        matches::{SqliteMatchReader, SqliteMatchWriter},
-        sets::SqliteSetWriter,
-        teams::{SqliteTeamReader, SqliteTeamWriter},
+    providers::{
+        sqlite::{
+            Database,
+            matches::{SqliteMatchReader, SqliteMatchWriter},
+            sets::SqliteSetWriter,
+            teams::{SqliteTeamReader, SqliteTeamWriter},
+        },
+        team_writer::{TeamInput, TeamWriter},
     },
-    shapes::enums::LanguageEnum,
+    shapes::{enums::LanguageEnum, team::TeamEntry},
 };
 use std::{
     collections::BTreeMap,
@@ -91,6 +95,7 @@ mod stats_tests;
 mod storage_tests;
 mod substitution_tests;
 mod summary_tests;
+pub(crate) mod synced_rows_tests;
 mod team_form_tests;
 mod technique_tests;
 mod training_activity_tests;
@@ -127,7 +132,36 @@ pub(crate) fn database() -> Database {
     Database::new(
         crate::db::open_in_memory().expect("a database in memory"),
         ids::sequence(),
+        crate::tests::clock::utc_now(),
     )
+}
+
+/// A team written whole from a copy, new or not: what the app never does (a
+/// copy may be old), handy to set up a test.
+#[async_trait::async_trait]
+pub(crate) trait PutTeam {
+    async fn put(&self, team: TeamEntry) -> Result<TeamEntry, AppError>;
+}
+
+#[async_trait::async_trait]
+impl<W: TeamWriter + Sync + ?Sized> PutTeam for W {
+    async fn put(&self, team: TeamEntry) -> Result<TeamEntry, AppError> {
+        match self.save(TeamInput::Existing(team.clone())).await {
+            Ok(_) => self.add_players(&team.id, &team.players).await,
+            Err(_) => {
+                self.save(TeamInput::New {
+                    id: Some(team.id),
+                    name: team.name,
+                    year: team.year,
+                    classification: team.classification,
+                    gender: team.gender,
+                    country: team.country,
+                    players: team.players,
+                })
+                .await
+            }
+        }
+    }
 }
 
 /// The gym called "Gym" of the database: the one there, else a new one.

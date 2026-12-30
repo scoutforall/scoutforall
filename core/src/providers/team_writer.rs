@@ -82,7 +82,19 @@ pub enum PlayerInput {
 
 #[async_trait]
 pub trait TeamWriter {
+    /// A new team, with its players, or the data of one there: never its
+    /// players, which `team` may have as they were.
     async fn save(&self, team: TeamInput) -> Result<TeamEntry, AppError>;
+
+    /// Adds the players to the team (one there already is updated), the
+    /// others as they are now; the team read back.
+    async fn add_players(
+        &self,
+        team_id: &Uuid,
+        players: &[PlayerEntry],
+    ) -> Result<TeamEntry, AppError>;
+
+    /// Saves the player alone; `team` is read back.
     async fn save_player(
         &self,
         player: PlayerInput,

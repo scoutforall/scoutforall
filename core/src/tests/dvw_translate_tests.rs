@@ -2667,8 +2667,11 @@ PR;3;C;O;Rigore;;;;;";
 
         impl Providers {
             fn new() -> Self {
-                let db =
-                    Database::new(crate::db::open_in_memory().expect("a database"), sequence());
+                Self::on(crate::db::open_in_memory().expect("a database"))
+            }
+
+            fn on(connection: rusqlite::Connection) -> Self {
+                let db = Database::new(connection, sequence(), crate::tests::clock::utc_now());
                 Self {
                     team_reader: SqliteTeamReader::new(db.clone()),
                     team_writer: SqliteTeamWriter::new(db.clone()),
@@ -3140,15 +3143,41 @@ PR;3;C;O;Rigore;;;;;";
                 ..crate::shapes::player::PlayerEntry::new(new_id())
             };
             ours.players.push(three.clone());
+            crate::tests::PutTeam::put(&p.team_writer, ours.clone())
+                .await
+                .expect("the team");
             let (team, b, plan) = planned_against(
                 &three_sets_won().text(),
                 Side::Home,
                 TeamChoice::Existing(&ours),
                 OpponentChoice::Name,
             );
+            // the team changes between the preview and the import: a player
+            // renamed, another added
+            use crate::providers::team_writer::{PlayerInput, TeamWriter};
+            let late = crate::shapes::player::PlayerEntry {
+                name: "Late".to_string(),
+                number: 77,
+                ..crate::shapes::player::PlayerEntry::new(new_id())
+            };
+            let renamed = crate::shapes::player::PlayerEntry {
+                name: "Renamed".to_string(),
+                ..three.clone()
+            };
+            for player in [renamed, late.clone()] {
+                p.team_writer
+                    .save_player(PlayerInput::Existing(player), &mut ours)
+                    .await
+                    .expect("the player");
+            }
             let saved = p.save_with(&team, &b, &plan).await.expect("saved");
             let read_team = p.team(&ours.id).await;
             assert_eq!(read_team.find_player(three.id).map(|p| p.number), Some(30));
+            assert_eq!(
+                read_team.find_player(three.id).map(|p| p.name.as_str()),
+                Some("Renamed")
+            );
+            assert!(read_team.find_player(late.id).is_some_and(|p| !p.deleted));
             assert_eq!(
                 p.sql(&format!(
                     "SELECT number FROM match_roster WHERE match_id = '{}' AND person_id = '{}'",
@@ -3164,6 +3193,181 @@ PR;3;C;O;Rigore;;;;;";
             assert_eq!(read.team.find_player(three.id).map(|p| p.number), Some(3));
             // only a name: no roster of B
             assert_eq!(p.sql("SELECT count(DISTINCT team_id) FROM match_roster"), 1);
+        }
+
+        /// A player of either team changed between the preview and the
+        /// import: the score sheet is the file's, the team as it is now.
+        #[tokio::test]
+        async fn the_numbers_of_the_file_whatever_the_team_has_now() {
+            use crate::{
+                dvw::import::OpponentChoice,
+                providers::team_writer::{PlayerInput, TeamWriter},
+                shapes::{player::PlayerEntry, team::TeamEntry},
+            };
+            #[derive(Debug, Clone, Copy, PartialEq)]
+            enum Change {
+                Unused,
+                OfAnother,
+                /// from the team
+                Removed,
+                /// from the registry
+                Erased,
+            }
+            let text = three_sets_won().text();
+            for of_b in [false, true] {
+                for change in [
+                    Change::Unused,
+                    Change::OfAnother,
+                    Change::Removed,
+                    Change::Erased,
+                ] {
+                    let p = Providers::new();
+                    let named = |name: &str, side: Side| {
+                        let dvw = parse(text.as_bytes()).expect("a file");
+                        let first = &dvw.players(side)[0];
+                        TeamEntry {
+                            name: name.to_string(),
+                            year: 2014,
+                            id: new_id(),
+                            players: vec![PlayerEntry {
+                                name: format!("{} {}", first.name, first.surname),
+                                number: first.number,
+                                ..PlayerEntry::new(new_id())
+                            }],
+                            ..Default::default()
+                        }
+                    };
+                    let (a, b) = (named("Home", Side::Home), named("Visiting", Side::Visiting));
+                    for team in [&a, &b] {
+                        crate::tests::PutTeam::put(&p.team_writer, team.clone())
+                            .await
+                            .expect("the team");
+                    }
+                    let (team, opponent, plan) = planned_against(
+                        &text,
+                        Side::Home,
+                        TeamChoice::Existing(&a),
+                        OpponentChoice::Existing(&b),
+                    );
+                    let mut changed = if of_b { b.clone() } else { a.clone() };
+                    let player = changed.players[0].clone();
+                    let side = if of_b { Side::Visiting } else { Side::Home };
+                    let another = parse(text.as_bytes()).expect("a file").players(side)[1].number;
+                    let number = match change {
+                        Change::OfAnother => another,
+                        _ => 88,
+                    };
+                    match change {
+                        Change::Unused | Change::OfAnother => p
+                            .team_writer
+                            .save_player(
+                                PlayerInput::Existing(PlayerEntry {
+                                    number,
+                                    ..player.clone()
+                                }),
+                                &mut changed,
+                            )
+                            .await
+                            .map(|_| ()),
+                        Change::Erased => {
+                            crate::providers::sqlite::persons::SqlitePersons::new(p.db.clone())
+                                .remove(&player.id)
+                        }
+                        Change::Removed => {
+                            p.team_writer.remove_player(player.id, &mut changed).await
+                        }
+                    }
+                    .expect("the change");
+                    let saved = p
+                        .save_with(&team, &opponent, &plan)
+                        .await
+                        .unwrap_or_else(|e| panic!("{of_b} {change:?}: {e}"));
+                    assert_eq!(
+                        p.sql(&format!(
+                            "SELECT number FROM match_roster WHERE match_id = '{}' AND person_id = '{}'",
+                            saved.id, player.id
+                        )),
+                        i64::from(player.number),
+                        "{of_b} {change:?}"
+                    );
+                    let now = p.team(&changed.id).await;
+                    let player = now.find_player(player.id).expect("told by the match");
+                    assert_eq!(
+                        player.deleted,
+                        matches!(change, Change::Removed | Change::Erased)
+                    );
+                    // what's given back is what was saved: an erased person
+                    // has no name left, one out of the team keeps it
+                    assert_eq!(player.name.is_empty(), change == Change::Erased);
+                    let read = p
+                        .match_reader
+                        .read_single(&p.team(&a.id).await, &saved.id)
+                        .await
+                        .expect("the match");
+                    assert_eq!(saved, read, "{of_b} {change:?}");
+                    if !player.deleted {
+                        assert_eq!(player.number, number);
+                    }
+                }
+            }
+        }
+
+        /// Another connection takes the write lock as soon as the match is
+        /// told finished, and keeps it: the import, saved by then, doesn't
+        /// wait for it nor fail.
+        #[tokio::test]
+        async fn a_saved_import_needs_no_more_writes() {
+            struct Locks(Mutex<rusqlite::Connection>);
+
+            #[async_trait::async_trait]
+            impl FinishedMatches for Locks {
+                async fn finished(
+                    &self,
+                    _team_id: Uuid,
+                    _match_id: String,
+                    _at: chrono::DateTime<chrono::Utc>,
+                ) {
+                    self.0
+                        .lock()
+                        .expect("the connection")
+                        .execute_batch("BEGIN IMMEDIATE")
+                        .expect("the write lock");
+                }
+            }
+
+            let dir = tempfile::tempdir().expect("a directory");
+            let path = dir.path().join("test.db");
+            let ours = crate::db::open(&path).expect("a database");
+            // refused at once, not after the seconds the app waits
+            ours.busy_timeout(std::time::Duration::ZERO)
+                .expect("no wait");
+            let p = Providers::on(ours);
+            let other = Locks(Mutex::new(
+                crate::db::open(&path).expect("the same database"),
+            ));
+            let (team, b, plan) = planned_against(
+                &three_sets_won().text(),
+                Side::Home,
+                new_team(),
+                crate::dvw::import::OpponentChoice::Name,
+            );
+            let saved = save_import(
+                &team,
+                &b,
+                &plan,
+                &p.team_writer,
+                &p.match_reader,
+                &p.match_writer,
+                &p.set_writer,
+                &other,
+                crate::tests::clock::now(),
+            )
+            .await
+            .expect("saved");
+            assert_eq!(saved.sets.len(), 3);
+            assert_eq!(p.matches(), 1);
+            // the lock was there
+            assert!(p.db.write(|_| Ok(())).is_err());
         }
 
         /// Team B changed by the form to a name, the match scouted only on
@@ -3213,10 +3417,13 @@ PR;3;C;O;Rigore;;;;;";
                 .await
                 .expect("updated");
             assert_eq!(
-                p.text("SELECT DISTINCT team_id FROM match_roster"),
+                p.text("SELECT DISTINCT team_id FROM match_roster WHERE deleted = 0"),
                 Some(team.team.id.to_string())
             );
-            assert_eq!(p.sql("SELECT count(*) FROM match_roster"), 8);
+            assert_eq!(
+                p.sql("SELECT count(*) FROM match_roster WHERE deleted = 0"),
+                8
+            );
         }
 
         /// Team B a team and every set translating on both sides: one

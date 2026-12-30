@@ -252,11 +252,15 @@ pub fn load(db: &Connection, id: &str) -> Result<Option<Image>, AppError> {
     .map_err(|e| AppError::IO(e.into()))
 }
 
-/// Removes the image; whoever pointed to it must have been cleared first.
+/// Removes the image: its row stays, without the content; whoever pointed to
+/// it must have been cleared first.
 pub fn delete(db: &Connection, id: &str) -> Result<(), AppError> {
-    db.execute("DELETE FROM assets WHERE id = ?1", [id])
-        .map(|_| ())
-        .map_err(|e| AppError::IO(e.into()))
+    db.execute(
+        "UPDATE assets SET deleted = 1, data = x'' WHERE id = ?1 AND deleted = 0",
+        [id],
+    )
+    .map(|_| ())
+    .map_err(|e| AppError::IO(e.into()))
 }
 
 /// The logo of a team: the new one replaces the previous (removed), `None`
@@ -279,13 +283,23 @@ pub fn set_team_logo(
 }
 
 /// The photo of a person, as `set_team_logo`; `bytes` is the person already
-/// cropped.
+/// cropped. A person removed from the registry takes none (D16).
 pub fn set_person_photo(
     db: &Connection,
     new_id: &NewId,
     person_id: &str,
     bytes: Option<&[u8]>,
 ) -> Result<(), AppError> {
+    let removed: bool = db
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM persons WHERE id = ?1 AND deleted = 1)",
+            [person_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| AppError::IO(e.into()))?;
+    if removed && bytes.is_some() {
+        return Err(msg(format!("not found: person {person_id}")));
+    }
     replace(
         db,
         new_id,
@@ -316,6 +330,9 @@ fn replace(
         .optional()
         .map_err(|e| AppError::IO(e.into()))?
         .flatten();
+    if new.is_none() && previous.is_none() {
+        return Ok(());
+    }
     let new = new
         .map(|image| insert(db, new_id, kind, &image))
         .transpose()?;

@@ -168,6 +168,8 @@ pub struct Merged {
     pub same: usize,
     /// here with other data: the local ones kept
     pub kept_local: usize,
+    /// persons removed from the registry here (D16): left out
+    pub erased: usize,
 }
 
 /// What an import did.
@@ -228,6 +230,7 @@ impl Imported {
             ),
             (labels.import_teams_kept, self.teams.kept_local),
             (labels.import_players_kept, self.persons.kept_local),
+            (labels.import_players_erased, self.persons.erased),
             (labels.import_numbers_kept, self.members.kept_local),
         ]
         .into_iter()
@@ -1017,7 +1020,8 @@ pub(crate) fn agrees_person(local: &Row, row: &Row) -> bool {
 
 /// The rows of a table with a key of their own (persons, teams,
 /// competitions) here: added when missing or removed here, otherwise the
-/// local ones win.
+/// local ones win. A person removed from the registry never comes back
+/// (D16): what they were is gone for good.
 pub(crate) fn merge(
     tx: &Connection,
     table: &str,
@@ -1031,6 +1035,20 @@ pub(crate) fn merge(
         archive_assets::strip(&mut stripped);
         let row = &stripped;
         let here = local(tx, table, row)?;
+        let erased = table == "persons" && here.as_ref().is_some_and(deleted);
+        if erased {
+            // one the archive has removed too is the same
+            return Ok(match deleted(row) {
+                true => Merged {
+                    same: merged.same + 1,
+                    ..merged
+                },
+                false => Merged {
+                    erased: merged.erased + 1,
+                    ..merged
+                },
+            });
+        }
         let written = match &here {
             None => insert(tx, table, &known, row).map(|()| true),
             Some(l) if deleted(l) && !deleted(row) => update(tx, table, row).map(|()| true),
@@ -1088,7 +1106,7 @@ pub(crate) fn update(tx: &Connection, table: &str, row: &Row) -> Result<(), Stri
 }
 
 /// The members of the teams: the missing ones added, the others as they
-/// are here.
+/// are here. A person removed from the registry here is in no team (D16).
 fn merge_members(tx: &Connection, rows: &[Row]) -> Result<Merged, AppError> {
     let known = columns(tx, "team_members")?;
     rows.iter().try_fold(Merged::default(), |merged, row| {
@@ -1103,7 +1121,19 @@ fn merge_members(tx: &Connection, rows: &[Row]) -> Result<Merged, AppError> {
                 ..merged
             }),
             None => {
-                insert(tx, "team_members", &known, row)
+                let person = text(row, "person_id").unwrap_or_default();
+                let erased: bool = tx
+                    .query_row(
+                        "SELECT EXISTS (SELECT 1 FROM persons WHERE id = ?1 AND deleted = 1)",
+                        [person],
+                        |r| r.get(0),
+                    )
+                    .map_err(sqlite)?;
+                let mut row = row.clone();
+                if erased {
+                    row.insert("deleted".into(), Json::from(1));
+                }
+                insert(tx, "team_members", &known, &row)
                     .map_err(|e| AppError::IO(IOError::Msg(e)))?;
                 Ok(Merged {
                     added: merged.added + 1,

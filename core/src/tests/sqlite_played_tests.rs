@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::PutTeam;
     use crate::tests::ids::{new_id, sequence};
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
@@ -49,7 +50,11 @@ mod tests {
     }
 
     fn providers() -> P {
-        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let db = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         let language = Language::default();
         P {
             teams: SqliteTeamReader::new(db.clone()),
@@ -281,10 +286,10 @@ mod tests {
         // the cache of the list written
         summaries(p.matches.played(&b).await.unwrap());
         p.team_writer
-            .save(TeamInput::Existing(TeamEntry {
+            .put(TeamEntry {
                 name: "Cortona Volley".into(),
                 ..a.clone()
-            }))
+            })
             .await
             .unwrap();
         let [of_b] = summaries(p.matches.played(&b).await.unwrap())

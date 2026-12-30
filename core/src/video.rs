@@ -395,6 +395,16 @@ pub trait VideoProfiles: Send + Sync {
     /// other files.
     async fn identify(&self, paths: &[String], content: &Content) -> Result<usize, AppError>;
 
+    /// Moves the file one place earlier or later: only it changes place, so
+    /// what's synced is the file the user moved.
+    async fn move_file(
+        &self,
+        team_id: &Uuid,
+        match_id: &str,
+        file_id: &Uuid,
+        earlier: bool,
+    ) -> Result<(), AppError>;
+
     /// Saves the profile of the match of team A `team_id`.
     async fn write(
         &self,
@@ -438,6 +448,24 @@ fn local_time(date: &str, time: &str, offset: FixedOffset) -> Option<DateTime<Fi
 pub fn in_order(mut files: Vec<VideoFile>) -> Vec<VideoFile> {
     files.sort_by_key(|f| (f.start.is_none(), f.start));
     files
+}
+
+/// `files` with the `added` ones, each before the first that starts later
+/// or without a start, else at the end: the ones there stay in the order
+/// the user gave them.
+pub fn with_added(files: Vec<VideoFile>, added: Vec<VideoFile>) -> Vec<VideoFile> {
+    in_order(added).into_iter().fold(files, |mut files, file| {
+        let at = file
+            .start
+            .and_then(|start| {
+                files
+                    .iter()
+                    .position(|f| f.start.is_none_or(|other| other > start))
+            })
+            .unwrap_or(files.len());
+        files.insert(at, file);
+        files
+    })
 }
 
 /// Where the anchor comes from.

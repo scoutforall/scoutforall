@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::PutTeam;
     use crate::tests::ids::{new_id, sequence};
     use crate::{
         legacy::folder::read_folder,
@@ -19,7 +20,7 @@ mod tests {
                 sets::{SqliteSetReader, SqliteSetWriter},
                 teams::SqliteTeamWriter,
             },
-            team_writer::{TeamInput, TeamWriter},
+            team_writer::TeamWriter,
         },
         shapes::{
             listed::Listed,
@@ -42,7 +43,11 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::new(crate::db::open_in_memory().unwrap(), sequence())
+        Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        )
     }
 
     fn sqlite(db: &Database) -> Providers {
@@ -186,10 +191,7 @@ mod tests {
             let db = database();
             let p = sqlite(&db);
             for (team, _) in &teams {
-                p.team_writer
-                    .save(TeamInput::Existing(team.clone()))
-                    .await
-                    .unwrap();
+                p.team_writer.put(team.clone()).await.unwrap();
             }
             for (team, ms) in &teams {
                 let mut legacy_id = BTreeMap::new();
@@ -263,11 +265,7 @@ mod tests {
         async fn new(team: &TeamEntry, m: &MatchEntry) -> Self {
             let db = database();
             let sqlite = sqlite(&db);
-            sqlite
-                .team_writer
-                .save(TeamInput::Existing(team.clone()))
-                .await
-                .unwrap();
+            sqlite.team_writer.put(team.clone()).await.unwrap();
             let created = sqlite
                 .match_writer
                 .create(
@@ -513,10 +511,7 @@ mod tests {
             ..team
         };
         let p = sqlite(db);
-        p.team_writer
-            .save(TeamInput::Existing(team.clone()))
-            .await
-            .unwrap();
+        p.team_writer.put(team.clone()).await.unwrap();
         let new = scout_again(
             &p,
             &team,
@@ -597,10 +592,7 @@ mod tests {
         let (other_p, other, _) = one_set(&db).await;
         assert_eq!(rows(&db), 2);
         let listed = p.match_reader.read_summaries(&team).await.unwrap();
-        p.team_writer
-            .save(TeamInput::Existing(team.clone()))
-            .await
-            .unwrap();
+        p.team_writer.put(team.clone()).await.unwrap();
         assert_eq!(rows(&db), 1);
         assert_eq!(p.match_reader.read_summaries(&team).await.unwrap(), listed);
         assert_eq!(rows(&db), 2);
@@ -630,20 +622,14 @@ mod tests {
         let db = database();
         let (team, m) = finished_match().await;
         let p = sqlite(&db);
-        p.team_writer
-            .save(TeamInput::Existing(team.clone()))
-            .await
-            .unwrap();
+        p.team_writer.put(team.clone()).await.unwrap();
         let new = scout_again(&p, &team, &m).await;
         let over = p.match_reader.read_summaries(&team).await.unwrap();
         let Some(Ok(over)) = over.first() else {
             panic!("the match listed: {over:?}");
         };
         assert!(over.finished);
-        p.team_writer
-            .save(TeamInput::Existing(team.clone()))
-            .await
-            .unwrap();
+        p.team_writer.put(team.clone()).await.unwrap();
         assert_eq!(rows(&db), 0);
 
         let training = SqliteTraining::new(db.clone());
@@ -685,10 +671,10 @@ mod tests {
         let listed = p.match_reader.read_summaries(&team).await.unwrap();
         assert_eq!(listed[0].as_ref().unwrap().opponent, b.name);
         p.team_writer
-            .save(TeamInput::Existing(TeamEntry {
+            .put(TeamEntry {
                 name: "Rivali Arezzo".into(),
                 ..b
-            }))
+            })
             .await
             .unwrap();
         // the row of the match of A stays

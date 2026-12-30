@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod tests {
     use crate::shapes::r#match::MatchSummary;
+    use crate::tests::PutTeam;
     use crate::tests::ids::{new_id, sequence};
     use crate::tests::video_sql::without_ids;
     use crate::{
@@ -63,7 +64,11 @@ mod tests {
     }
 
     fn providers() -> P {
-        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let db = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         let language = Language::default();
         P {
             teams: SqliteTeamReader::new(db.clone()),
@@ -428,7 +433,7 @@ mod tests {
         assert_eq!(p.matches.read_all(&c).await.unwrap().len(), 2);
     }
 
-    /// The matches against a name go with the team, their video with them;
+    /// The matches against a name go with the team, their video no longer read;
     /// the queue lets them drop when uploading, as a match removed.
     #[tokio::test]
     async fn the_matches_against_a_name_go_with_the_team() {
@@ -453,7 +458,9 @@ mod tests {
             ),
             1
         );
-        assert_eq!(video_rows(&p.db), (1, 1, 1));
+        // the video stays, to come back with the match
+        assert_eq!(video_rows(&p.db), (2, 2, 2));
+        assert!(p.videos.read(&a.id, &m.id).await.is_err());
         assert_eq!(
             count(
                 &p.db,
@@ -543,19 +550,21 @@ mod tests {
                 2,
             ),
             (
-                format!("SELECT count(*) FROM set_lineups WHERE match_id = '{id}'"),
+                format!("SELECT count(*) FROM set_lineups WHERE match_id = '{id}' AND deleted = 0"),
                 1,
             ),
             (
                 format!(
                     "SELECT count(*) FROM match_roster WHERE match_id = '{id}'
-                     AND team_id = '{}'",
+                     AND team_id = '{}' AND deleted = 0",
                     b.id
                 ),
                 0,
             ),
             (
-                format!("SELECT count(*) FROM match_roster WHERE match_id = '{id}'"),
+                format!(
+                    "SELECT count(*) FROM match_roster WHERE match_id = '{id}' AND deleted = 0"
+                ),
                 7,
             ),
             (
@@ -657,11 +666,13 @@ mod tests {
                 1,
             ),
             (
-                format!("SELECT count(*) FROM set_lineups WHERE match_id = '{id}'"),
+                format!("SELECT count(*) FROM set_lineups WHERE match_id = '{id}' AND deleted = 0"),
                 0,
             ),
             (
-                format!("SELECT count(*) FROM match_roster WHERE match_id = '{id}'"),
+                format!(
+                    "SELECT count(*) FROM match_roster WHERE match_id = '{id}' AND deleted = 0"
+                ),
                 0,
             ),
             (
@@ -769,7 +780,9 @@ mod tests {
                 3,
             ),
             (
-                format!("SELECT count(*) FROM set_lineups WHERE match_id = '{id}' AND side = 'a'"),
+                format!(
+                    "SELECT count(*) FROM set_lineups WHERE match_id = '{id}' AND side = 'a' AND deleted = 0"
+                ),
                 1,
             ),
             (
@@ -864,8 +877,8 @@ mod tests {
         assert_ne!(state(&p.db), before);
     }
 
-    /// A match is one for both teams (D2): either removes it, with its
-    /// video; a team that doesn't play it doesn't.
+    /// A match is one for both teams (D2): either removes it, and
+    /// its video is no longer read; a team that doesn't play it doesn't.
     #[tokio::test]
     async fn either_team_removes_a_match() {
         let p = providers();
@@ -880,7 +893,8 @@ mod tests {
         assert_eq!(state(&p.db), before);
         p.match_writer.remove(&b.id, &m.id).await.unwrap();
         assert!(p.matches.read_all(&a).await.unwrap().is_empty());
-        assert_eq!(video_rows(&p.db), (0, 0, 0));
+        assert_eq!(video_rows(&p.db), (1, 1, 1), "it stays with the match");
+        assert!(p.videos.read(&a.id, &m.id).await.is_err());
         // removed again: nothing more
         let before = state(&p.db);
         p.match_writer.remove(&a.id, &m.id).await.unwrap();
@@ -1027,10 +1041,7 @@ mod tests {
         let m = scouted(&p, &a).await;
         let gone = a.players[1].id;
         p.persons.remove(&gone).unwrap();
-        p.team_writer
-            .save(TeamInput::Existing(a.clone()))
-            .await
-            .unwrap();
+        p.team_writer.put(a.clone()).await.unwrap();
         assert_eq!(person_row(&p.db, gone), r#"""|None|None|""|1"#);
         assert_eq!(
             count(

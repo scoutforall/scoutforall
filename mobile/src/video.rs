@@ -777,8 +777,8 @@ impl VideoReview {
         self.state().all.iter().filter_map(|e| e.offset_ms).min()
     }
 
-    /// The files chosen added, the ones already there skipped, all in the
-    /// order of their starts: from their names, in the time zone of the
+    /// The files chosen added, the ones already there skipped, each where its
+    /// start puts it among the others, which stay as they are: from their names, in the time zone of the
     /// phone (`utc_offset_s` east of UTC), otherwise from what each file
     /// says of itself (`video_start`), read on the disk or, for a document
     /// of Android, through `bytes`.
@@ -822,7 +822,7 @@ impl VideoReview {
         let fresh = fresh
             .into_iter()
             .filter(|f| !profile.files.iter().any(|there| there.path == f.path));
-        let files = video::in_order([profile.files.clone(), fresh.collect()].concat());
+        let files = video::with_added(profile.files.clone(), fresh.collect());
         // the durations read again by the player
         st.durations.clear();
         self.save(&mut st, VideoProfile { files, ..profile })
@@ -950,10 +950,21 @@ impl VideoReview {
         };
         let mut files = profile.files.clone();
         files.swap(i, j);
+        let moved = profile.files.get(i).and_then(|f| f.id);
+        let profile = VideoProfile { files, ..profile };
+        // the file the user moved, not the one it passed
+        match moved {
+            Some(id) => {
+                self.core
+                    .move_video_file(&st.team_id, &st.the_match, &id, earlier)?;
+                st.profile = Some(profile);
+            }
+            None => self.save(&mut st, profile)?,
+        }
         if i < st.durations.len() && j < st.durations.len() {
             st.durations.swap(i, j);
         }
-        self.save(&mut st, VideoProfile { files, ..profile })
+        self.reload(&mut st)
     }
 
     pub fn remove_file(&self, index: u32) -> Result<(), MobileError> {

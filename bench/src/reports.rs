@@ -55,7 +55,13 @@ pub fn write_reports(dir: &Path, out: &Path) -> R<()> {
     }
     let connection = db::open(&dir.join(layout::DATABASE)).map_err(|e| e.to_string())?;
     let names = Names::read(&connection)?;
-    let database = Database::new(connection, scout4all_mobile::ids::random());
+    let database = Database::new(
+        connection,
+        scout4all_mobile::ids::random(),
+        scout4all_mobile::clock::utc_now_of(std::sync::Arc::new(
+            scout4all_mobile::clock::SystemClock,
+        )),
+    );
     let teams = SqliteTeamReader::new(database.clone());
     let matches = SqliteMatchReader::new(database, language.clone());
     let all = AnalysisPeriod::Between {

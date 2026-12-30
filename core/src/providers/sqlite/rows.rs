@@ -9,10 +9,14 @@ use crate::{
     },
     errors::{AppError, IOError},
     providers::sqlite::{sqlite, summary::forget_team},
-    shapes::{attack::AttackDetails, enums::EventTypeEnum, snapshot::EventEntry, team::TeamEntry},
+    shapes::{
+        attack::AttackDetails, enums::EventTypeEnum, player::PlayerEntry, snapshot::EventEntry,
+        team::TeamEntry,
+    },
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 fn id(row: &Row, i: usize) -> rusqlite::Result<Uuid> {
@@ -44,15 +48,6 @@ fn tells_of_sql(person: &str) -> String {
                     AND m.deleted = 0 AND e.deleted = 0
                     AND {person} IN (e.player, e.target_player))"
     )
-}
-
-pub(crate) fn tells_of(tx: &Transaction, team: Uuid, person: Uuid) -> Result<bool, AppError> {
-    tx.query_row(
-        &format!("SELECT {}", tells_of_sql("?2")),
-        params![Sql(team), Sql(person)],
-        |row| row.get(0),
-    )
-    .map_err(sqlite)
 }
 
 /// The team, deleted or not.
@@ -164,16 +159,15 @@ fn team_rows_where(
     }))
 }
 
-/// The team as `team` has it: its row, its players (persons and
-/// memberships); the members missing from `team` are removed. A removed player's
-/// personal details aren't the team's to change: the person keeps them.
-pub(crate) fn write_team(tx: &Transaction, team: &TeamEntry) -> Result<(), AppError> {
+/// A new team, with its players.
+pub(crate) fn write_team(
+    tx: &Transaction,
+    team: &TeamEntry,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
     tx.execute(
         "INSERT INTO teams (id, name, year, classification, gender, country)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (id) DO UPDATE SET name = excluded.name, year = excluded.year,
-             classification = excluded.classification, gender = excluded.gender,
-             country = excluded.country, deleted = 0",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             Sql(team.id),
             team.name,
@@ -184,16 +178,46 @@ pub(crate) fn write_team(tx: &Transaction, team: &TeamEntry) -> Result<(), AppEr
         ],
     )
     .map_err(sqlite)?;
-    let saved: Vec<Uuid> = tx
-        .prepare("SELECT person_id FROM team_members WHERE team_id = ?1")
-        .and_then(|mut statement| {
-            statement
-                .query_map([Sql(team.id)], |row| id(row, 0))?
-                .collect::<Result<_, _>>()
-        })
-        .map_err(sqlite)?;
-    for player in &team.players {
-        let person = params![
+    team.players
+        .iter()
+        .try_for_each(|player| write_player(tx, team.id, player, now))
+}
+
+/// The player of the team: the person and the membership, written only
+/// where they change; no other player is touched. A removed player's
+/// personal details aren't the team's to change: the person keeps them.
+pub(crate) fn write_player(
+    tx: &Transaction,
+    team: Uuid,
+    player: &PlayerEntry,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    let conflict = match player.deleted {
+        false => {
+            "DO UPDATE SET name = excluded.name,
+                 birth_date = excluded.birth_date, height_cm = excluded.height_cm,
+                 notes = excluded.notes, nationality = excluded.nationality,
+                 dominant_hand = excluded.dominant_hand, federation_id = excluded.federation_id,
+                 email = excluded.email, phone = excluded.phone,
+                 birth_place = excluded.birth_place
+             WHERE persons.deleted = 0
+                 AND (name, birth_date, height_cm, notes, nationality, dominant_hand,
+                      federation_id, email, phone, birth_place)
+                     IS NOT (excluded.name, excluded.birth_date, excluded.height_cm,
+                             excluded.notes, excluded.nationality, excluded.dominant_hand,
+                             excluded.federation_id, excluded.email, excluded.phone,
+                             excluded.birth_place)"
+        }
+        true => "DO NOTHING",
+    };
+    tx.execute(
+        &format!(
+            "INSERT INTO persons (id, name, birth_date, height_cm, notes, nationality,
+                 dominant_hand, federation_id, email, phone, birth_place, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT (id) {conflict}"
+        ),
+        params![
             Sql(player.id),
             player.name,
             player.birth_date.map(Sql),
@@ -204,56 +228,30 @@ pub(crate) fn write_team(tx: &Transaction, team: &TeamEntry) -> Result<(), AppEr
             player.federation_id,
             player.email,
             player.phone,
-            player.birth_place
-        ];
-        let sql = match player.deleted {
-            false => {
-                "INSERT INTO persons (id, name, birth_date, height_cm, notes, nationality, dominant_hand, federation_id,
-                     email, phone, birth_place)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                 ON CONFLICT (id) DO UPDATE SET name = excluded.name,
-                     birth_date = excluded.birth_date, height_cm = excluded.height_cm,
-                     notes = excluded.notes, nationality = excluded.nationality,
-                     dominant_hand = excluded.dominant_hand, federation_id = excluded.federation_id,
-                     email = excluded.email, phone = excluded.phone,
-                     birth_place = excluded.birth_place
-                 WHERE persons.deleted = 0"
-            }
-            true => {
-                "INSERT INTO persons (id, name, birth_date, height_cm, notes, nationality, dominant_hand, federation_id,
-                     email, phone, birth_place)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT (id) DO NOTHING"
-            }
-        };
-        tx.execute(sql, person).map_err(sqlite)?;
-        // a person removed from the registry (D16) is in no team
-        tx.execute(
-            "INSERT INTO team_members (team_id, person_id, number, role, deleted)
-             VALUES (?1, ?2, ?3, ?4, ?5 OR (SELECT deleted FROM persons WHERE id = ?2))
-             ON CONFLICT (team_id, person_id) DO UPDATE SET number = excluded.number,
-                 role = excluded.role, deleted = excluded.deleted",
-            params![
-                Sql(team.id),
-                Sql(player.id),
-                player.number,
-                player.role,
-                player.deleted
-            ],
-        )
-        .map_err(sqlite)?;
-    }
-    for missing in saved
-        .iter()
-        .filter(|person| team.find_player(**person).is_none())
-    {
-        tx.execute(
-            "UPDATE team_members SET deleted = 1 WHERE team_id = ?1 AND person_id = ?2",
-            params![Sql(team.id), Sql(*missing)],
-        )
-        .map_err(sqlite)?;
-    }
+            player.birth_place,
+            Sql(now)
+        ],
+    )
+    .map_err(sqlite)?;
+    // a person removed from the registry (D16) is in no team
+    tx.execute(
+        "INSERT INTO team_members (team_id, person_id, number, role, deleted, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5 OR (SELECT deleted FROM persons WHERE id = ?2), ?6)
+         ON CONFLICT (team_id, person_id) DO UPDATE SET number = excluded.number,
+             role = excluded.role, deleted = excluded.deleted
+         WHERE (number, role, deleted) IS NOT (excluded.number, excluded.role, excluded.deleted)",
+        params![
+            Sql(team),
+            Sql(player.id),
+            player.number,
+            player.role,
+            player.deleted,
+            Sql(now)
+        ],
+    )
+    .map_err(sqlite)?;
     // as `team.json` did with the index of the files
-    forget_team(tx, team.id)
+    forget_team(tx, team)
 }
 
 /// The ids of the matches of team A not removed, as written.
@@ -607,7 +605,67 @@ pub(crate) fn born_here(tx: &Transaction, match_id: Uuid) -> Result<(), AppError
     .map_err(sqlite)
 }
 
-pub(crate) fn insert_roster_entry(tx: &Transaction, entry: &RosterEntry) -> Result<(), AppError> {
+/// The roster of the team in the match, as `entries` has it: the players
+/// left out are marked removed, one called up again is the same row. Only
+/// the rows that change are written. Its numbers are to be checked after
+/// (`unique_numbers`).
+pub(crate) fn write_roster(
+    tx: &Transaction,
+    match_id: Uuid,
+    team_id: Uuid,
+    entries: &[RosterEntry],
+) -> Result<(), AppError> {
+    let listed: HashSet<Uuid> = entries.iter().map(|e| e.person_id).collect();
+    if listed.len() != entries.len() {
+        return Err(AppError::IO(IOError::Msg(format!(
+            "match {match_id}: a player twice in the roster of a team"
+        ))));
+    }
+    let saved: Vec<Uuid> = tx
+        .prepare(
+            "SELECT person_id FROM match_roster
+             WHERE match_id = ?1 AND team_id = ?2 AND deleted = 0",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([Sql(match_id), Sql(team_id)], |row| id(row, 0))?
+                .collect::<Result<_, _>>()
+        })
+        .map_err(sqlite)?;
+    saved
+        .iter()
+        .filter(|person| !listed.contains(person))
+        .try_for_each(|person| {
+            tx.execute(
+                "UPDATE match_roster SET deleted = 1
+                 WHERE match_id = ?1 AND team_id = ?2 AND person_id = ?3",
+                [Sql(match_id), Sql(team_id), Sql(*person)],
+            )
+            .map(|_| ())
+            .map_err(sqlite)
+        })?;
+    entries.iter().try_for_each(|entry| {
+        tx.execute(
+            "INSERT INTO match_roster (match_id, team_id, person_id, number, role)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (match_id, team_id, person_id) DO UPDATE SET
+                 number = excluded.number, role = excluded.role, deleted = 0
+             WHERE number <> excluded.number OR role IS NOT excluded.role OR deleted <> 0",
+            params![
+                Sql(match_id),
+                Sql(team_id),
+                Sql(entry.person_id),
+                entry.number,
+                entry.role
+            ],
+        )
+        .map(|_| ())
+        .map_err(sqlite)
+    })
+}
+
+/// A player of the roster of a new match.
+fn insert_roster_entry(tx: &Transaction, entry: &RosterEntry) -> Result<(), AppError> {
     tx.execute(
         "INSERT INTO match_roster (match_id, team_id, person_id, number, role)
          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -624,7 +682,8 @@ pub(crate) fn insert_roster_entry(tx: &Transaction, entry: &RosterEntry) -> Resu
 }
 
 /// The set and its lineups, in place of those saved (a removed set comes
-/// back); not its events.
+/// back, a side without a lineup any more has it marked removed); not its
+/// events. Only the rows that change are written.
 pub(crate) fn write_set(tx: &Transaction, set: &SetRows) -> Result<(), AppError> {
     let row = &set.row;
     tx.execute(
@@ -632,7 +691,11 @@ pub(crate) fn write_set(tx: &Transaction, set: &SetRows) -> Result<(), AppError>
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (match_id, number) DO UPDATE SET serving = excluded.serving,
              lineup_rules = excluded.lineup_rules,
-             scouting_rules = excluded.scouting_rules, deleted = excluded.deleted",
+             scouting_rules = excluded.scouting_rules, deleted = excluded.deleted
+         WHERE serving IS NOT excluded.serving
+             OR lineup_rules IS NOT excluded.lineup_rules
+             OR scouting_rules IS NOT excluded.scouting_rules
+             OR deleted <> excluded.deleted",
         params![
             Sql(row.match_id),
             row.number,
@@ -643,17 +706,33 @@ pub(crate) fn write_set(tx: &Transaction, set: &SetRows) -> Result<(), AppError>
         ],
     )
     .map_err(sqlite)?;
-    tx.execute(
-        "DELETE FROM set_lineups WHERE match_id = ?1 AND set_number = ?2",
-        params![Sql(row.match_id), row.number],
-    )
-    .map_err(sqlite)?;
+    [Side::A, Side::B]
+        .into_iter()
+        .filter(|side| !set.lineups.iter().any(|l| l.side == *side))
+        .try_for_each(|side| {
+            tx.execute(
+                "UPDATE set_lineups SET deleted = 1
+                 WHERE match_id = ?1 AND set_number = ?2 AND side = ?3 AND deleted = 0",
+                params![Sql(row.match_id), row.number, side],
+            )
+            .map(|_| ())
+            .map_err(sqlite)
+        })?;
     set.lineups.iter().try_for_each(|l| {
         let [p1, p2, p3, p4, p5, p6] = l.positions;
         tx.execute(
             "INSERT INTO set_lineups (match_id, set_number, side, p1, p2, p3, p4, p5, p6,
                  libero, fallback_libero, setter)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT (match_id, set_number, side) DO UPDATE SET
+                 p1 = excluded.p1, p2 = excluded.p2, p3 = excluded.p3, p4 = excluded.p4,
+                 p5 = excluded.p5, p6 = excluded.p6, libero = excluded.libero,
+                 fallback_libero = excluded.fallback_libero, setter = excluded.setter,
+                 deleted = 0
+             WHERE (p1, p2, p3, p4, p5, p6, libero, setter)
+                     <> (excluded.p1, excluded.p2, excluded.p3, excluded.p4, excluded.p5,
+                         excluded.p6, excluded.libero, excluded.setter)
+                 OR fallback_libero IS NOT excluded.fallback_libero OR deleted <> 0",
             params![
                 Sql(l.match_id),
                 l.set_number,

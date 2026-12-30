@@ -37,7 +37,7 @@ use crate::{
     domain::adapters::VideoRows,
     domain::{
         LegacyId, Match,
-        adapters::{MatchRows, SetRows, TeamRows},
+        adapters::{EventRefs, MatchRows, SetRows, TeamRows},
         sql::Sql,
     },
     errors::{AppError, IOError},
@@ -51,7 +51,7 @@ use crate::{
     logging::logger::log_info,
     providers::sqlite::{
         Database, not_found,
-        rows::{born_here, insert_match, match_rows},
+        rows::{born_here, insert_match, match_rows, set_rows},
         sqlite, summary,
         video::{self, write_video},
     },
@@ -630,7 +630,8 @@ fn insert_checked(tx: &Transaction, rows: &MatchRows) -> Result<(), AppError> {
 /// The video written, then read back: the same rows (but the ids given to
 /// the files), or nothing is written.
 fn write_video_checked(tx: &Transaction, rows: &VideoRows, new_id: &NewId) -> Result<(), AppError> {
-    write_video(tx, rows, new_id)?;
+    let events = EventRefs::of(&set_rows(tx, rows.row.match_id)?);
+    write_video(tx, rows, &events, new_id)?;
     match video::video_rows(tx, rows.row.match_id)? {
         Some(back) if back.same_video(rows) => Ok(()),
         _ => Err(AppError::IO(IOError::Msg(format!(

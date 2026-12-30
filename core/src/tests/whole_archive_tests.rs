@@ -33,7 +33,11 @@ mod tests {
     /// Two teams and a removed one, a person in no team and a removed one,
     /// matches and sessions removed or not, a video shared by two matches.
     fn archive() -> Database {
-        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let db = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         let (team, other, gone) = (id(1), id(2), id(3));
         let (m1, m2, m3) = (id(11), id(12), id(13));
         let sql = format!(
@@ -93,7 +97,11 @@ mod tests {
 
     #[test]
     fn an_empty_archive_holds_nothing() {
-        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let db = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         assert_eq!(
             contents(&db, Path::new("/data")).unwrap(),
             Contents::default()
@@ -209,7 +217,11 @@ mod tests {
 
     #[test]
     fn every_table_of_the_schema_is_exported_or_left_on_purpose() {
-        let db = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let db = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         let tables: Vec<String> = db
             .read(|tx| {
                 Ok(tx
@@ -280,6 +292,7 @@ mod tests {
             file(&m1, 3, r"\\nas\share\c.mp4"),
         );
         db.write(|tx| {
+            crate::tests::synced_rows_tests::allow_deletes(tx);
             tx.execute_batch(&sql).unwrap();
             Ok(())
         })
@@ -406,7 +419,11 @@ mod tests {
         let m = manifest(&archive).unwrap();
         assert_eq!((m.scope, m.exported_at), (Some(Scope::Archive), at));
         // the import of a team or a match refuses it the same way
-        let here = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let here = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         assert!(matches!(
             archive::import(&here, &archive, &Language::new(LanguageEnum::En)),
             Err(AppError::IO(IOError::DatabaseNewer { .. }))
@@ -473,6 +490,7 @@ mod tests {
         let db = Database::new(
             crate::db::open(&folder.join(layout::DATABASE)).unwrap(),
             sequence(),
+            crate::tests::clock::utc_now(),
         );
         // the files of the videos aren't there
         assert_eq!(contents(&db, &folder).unwrap(), contents_of_the_example());
@@ -578,7 +596,11 @@ mod tests {
             said(check(old, &english()).map(drop)),
             labels.partial_archive_file
         );
-        let here = Database::new(crate::db::open_in_memory().unwrap(), sequence());
+        let here = Database::new(
+            crate::db::open_in_memory().unwrap(),
+            sequence(),
+            crate::tests::clock::utc_now(),
+        );
         assert_eq!(
             said(legacy_archive::open(&here, &exportable(json!({})), labels).map(drop)),
             labels.whole_archive_file

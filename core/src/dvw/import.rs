@@ -19,6 +19,7 @@ use crate::{
     errors::{AppError, MatchError},
     localization::Labels,
     match_form::{CompetitionInput, MatchInput, Opponent, RosterNumber},
+    player_form::removed,
     providers::{
         match_reader::{MatchReader, PlayedOn},
         match_writer::MatchWriter,
@@ -897,7 +898,8 @@ pub fn match_plan(
             OpponentPlan::Name(name) => Opponent::Name(name.clone()),
             OpponentPlan::Team(b) => Opponent::Team(b.team.id),
         },
-        numbers: team.match_numbers.clone(),
+        // all of them: the team may have others by the time it's saved
+        numbers: numbers_of(team),
         competition: details.competition,
         stage: details.stage,
         round: details.round,
@@ -1044,6 +1046,39 @@ pub fn imported_already_message(saved: &PlayedOn, labels: &Labels) -> String {
         .replace("{b}", &saved.names.1)
 }
 
+/// The new team, or the new players of one there: it may have changed since
+/// the plan.
+async fn save_team(
+    plan: &TeamPlan,
+    team_writer: &(impl TeamWriter + Sync + ?Sized),
+) -> Result<TeamEntry, AppError> {
+    let team = &plan.team;
+    match plan.new_team {
+        true => {
+            team_writer
+                .save(TeamInput::New {
+                    id: Some(team.id),
+                    name: team.name.clone(),
+                    year: team.year,
+                    classification: team.classification,
+                    gender: team.gender,
+                    country: team.country,
+                    players: team.players.clone(),
+                })
+                .await
+        }
+        false => {
+            let new: Vec<PlayerEntry> = team
+                .players
+                .iter()
+                .filter(|p| plan.new_players.contains(&p.id))
+                .cloned()
+                .collect();
+            team_writer.add_players(&team.id, &new).await
+        }
+    }
+}
+
 /// Saves the import: team A with its new players, team B with its own when
 /// a team, then the match and its sets, the roster of B, and the match
 /// queued for the statistics as any finished match. A match imported
@@ -1063,20 +1098,29 @@ pub async fn save_import(
     if let Some(saved) = imported_already(plan, opponent, match_reader).await? {
         return Err(AppError::Match(MatchError::MatchAlreadyExists(saved.id)));
     }
-    let saved_team = team_writer
-        .save(TeamInput::Existing(team.team.clone()))
-        .await?;
+    let saved_team = save_team(team, team_writer).await?;
     if let Some(b) = opponent.team() {
-        team_writer
-            .save(TeamInput::Existing(b.team.clone()))
-            .await?;
+        save_team(b, team_writer).await?;
     }
     let scouting = match plan.sides {
         ImportedSides::Both(_) => ScoutingMode::Both,
         ImportedSides::A(_) => ScoutingMode::A,
     };
     let entry = &plan.entry;
-    let created = match_writer.create(&saved_team, plan.input.clone()).await?;
+    // who was removed from the team since the plan played all the same
+    let gone = team
+        .team
+        .players
+        .iter()
+        .filter(|p| saved_team.find_player(p.id).is_none())
+        .map(removed);
+    let players_then = TeamEntry {
+        players: saved_team.players.iter().cloned().chain(gone).collect(),
+        ..saved_team.clone()
+    };
+    let created = match_writer
+        .create(&players_then, plan.input.clone())
+        .await?;
     let m = match_writer
         .save_source(&created, entry.source, entry.video_clock)
         .await?;
@@ -1111,10 +1155,10 @@ pub async fn save_import(
         match_writer.save_roster_of_b(&m, &plan.roster_b).await?;
     }
     finished.finished(saved_team.id, m.id.clone(), now).await;
-    Ok(MatchEntry {
-        sets: plan.entry.sets.clone(),
-        ..m
-    })
+    // as it was saved, not as it was planned; the team too, that now has who
+    // the match tells of (nobody is added)
+    let team_now = team_writer.add_players(&saved_team.id, &[]).await?;
+    match_reader.read_single(&team_now, &m.id).await
 }
 
 impl TeamIssue {

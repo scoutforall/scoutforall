@@ -6,9 +6,9 @@ use crate::ids::NewId;
 use crate::{
     domain::sql::Sql,
     errors::{AppError, IOError, TrainingError},
-    places::{place, places_after},
+    places::{place, place_moved, places_after},
     providers::{
-        sqlite::{Database, not_found, sqlite, training_cycles::check_microcycle},
+        sqlite::{Database, not_found, sqlite, training_cycles::check_microcycle, update_row},
         training_reader::TrainingReader,
         training_writer::TrainingWriter,
     },
@@ -139,12 +139,7 @@ fn write_status(
     session_id: &Uuid,
     status: SessionStatus,
 ) -> Result<(), AppError> {
-    tx.execute(
-        "UPDATE training_sessions SET status = ?2 WHERE id = ?1 AND deleted = 0",
-        params![Sql(*session_id), status],
-    )
-    .map(|_| ())
-    .map_err(sqlite)
+    update_row(tx, "training_sessions", *session_id, &[("status", &status)]).map(|_| ())
 }
 
 pub(crate) fn read_session(tx: &Transaction, id: &Uuid) -> Result<TrainingSession, AppError> {
@@ -391,35 +386,55 @@ fn group_overlap(conflicts: Vec<series::SeriesConflict>) -> AppError {
 }
 
 /// Writes the input on the session; not found if removed.
+/// Whether `input` gives the session another time, or takes it back from
+/// cancelled: only then its slot is checked. Two devices may have made
+/// sessions one on the other: their notes can still be saved.
+fn retimed(session: &TrainingSession, input: &SessionInput) -> bool {
+    (session.start, session.duration_min) != (input.start, input.duration_min)
+        || (session.status == SessionStatus::Cancelled && input.status != SessionStatus::Cancelled)
+}
+
+/// `check_microcycle` for a session with another day or another microcycle.
+fn check_moved_in(
+    tx: &Transaction,
+    session: &TrainingSession,
+    input: &SessionInput,
+) -> Result<(), AppError> {
+    match (session.start, session.microcycle_id) == (input.start, input.microcycle_id) {
+        true => Ok(()),
+        false => check_microcycle(
+            tx,
+            &session.team_id,
+            input.microcycle_id.as_ref(),
+            input.start,
+        ),
+    }
+}
+
 fn write_session(
     tx: &Transaction,
     session_id: &Uuid,
     input: &SessionInput,
 ) -> Result<TrainingSession, AppError> {
-    let changed = tx
-        .execute(
-            "UPDATE training_sessions SET microcycle_id = ?2, start_local = ?3,
-                 duration_min = ?4, actual_duration_min = ?5, venue_id = ?6, title = ?7,
-                 objectives = ?8, notes = ?9, final_remarks = ?10, status = ?11
-             WHERE id = ?1 AND deleted = 0",
-            params![
-                Sql(*session_id),
-                input.microcycle_id.map(Sql),
-                Sql(input.start),
-                input.duration_min,
-                input.actual_duration_min,
-                input.venue_id.map(Sql),
-                input.title,
-                input.objectives,
-                input.notes,
-                input.final_remarks,
-                input.status,
-            ],
-        )
-        .map_err(sqlite)?;
-    match changed {
-        0 => Err(not_found(&format!("session {session_id}"))),
-        _ => read_session(tx, session_id),
+    match update_row(
+        tx,
+        "training_sessions",
+        *session_id,
+        &[
+            ("microcycle_id", &input.microcycle_id.map(Sql)),
+            ("start_local", &Sql(input.start)),
+            ("duration_min", &input.duration_min),
+            ("actual_duration_min", &input.actual_duration_min),
+            ("venue_id", &input.venue_id.map(Sql)),
+            ("title", &input.title),
+            ("objectives", &input.objectives),
+            ("notes", &input.notes),
+            ("final_remarks", &input.final_remarks),
+            ("status", &input.status),
+        ],
+    )? {
+        false => Err(not_found(&format!("session {session_id}"))),
+        true => read_session(tx, session_id),
     }
 }
 
@@ -594,20 +609,18 @@ impl TrainingWriter for SqliteTraining {
     ) -> Result<TrainingSession, AppError> {
         self.0.write(|tx| {
             let session = read_session(tx, session_id)?;
-            check_microcycle(
-                tx,
-                &session.team_id,
-                input.microcycle_id.as_ref(),
-                input.start,
-            )?;
-            check_session(
-                tx,
-                &session.team_id,
-                Some(session_id),
-                input.status,
-                input.start,
-                input.duration_min,
-            )?;
+            check_moved_in(tx, &session, &input)?;
+            match retimed(&session, &input) {
+                true => check_session(
+                    tx,
+                    &session.team_id,
+                    Some(session_id),
+                    input.status,
+                    input.start,
+                    input.duration_min,
+                ),
+                false => Ok(()),
+            }?;
             write_session(tx, session_id, &input)
         })
     }
@@ -702,12 +715,7 @@ impl TrainingWriter for SqliteTraining {
     ) -> Result<Vec<TrainingSession>, AppError> {
         self.0.write(|tx| {
             let anchor = read_session(tx, session_id)?;
-            check_microcycle(
-                tx,
-                &anchor.team_id,
-                input.microcycle_id.as_ref(),
-                input.start,
-            )?;
+            check_moved_in(tx, &anchor, &input)?;
             let edit =
                 SeriesEdit::between(&anchor, input.start, input.duration_min, input.venue_id);
             let others: Vec<TrainingSession> = match edit.is_empty() {
@@ -725,20 +733,28 @@ impl TrainingWriter for SqliteTraining {
                 .into_iter()
                 .chain(moved.iter().map(|(start, min, _)| (*start, *min)))
                 .collect();
-            match series::conflicts_of(&windows, busy) {
-                (_, conflicts) if !conflicts.is_empty() => Err(group_overlap(conflicts)),
+            let conflicts = match retimed(&anchor, &input) {
+                true => series::conflicts_of(&windows, busy).1,
+                false => vec![],
+            };
+            match conflicts {
+                conflicts if !conflicts.is_empty() => Err(group_overlap(conflicts)),
                 _ => {
                     let first = write_session(tx, session_id, &input)?;
                     let rest = others
                         .iter()
                         .zip(moved)
                         .map(|(session, (start, minutes, venue))| {
-                            tx.execute(
-                                "UPDATE training_sessions SET start_local = ?2,
-                                     duration_min = ?3, venue_id = ?4 WHERE id = ?1",
-                                params![Sql(session.id), Sql(start), minutes, venue.map(Sql)],
-                            )
-                            .map_err(sqlite)?;
+                            update_row(
+                                tx,
+                                "training_sessions",
+                                session.id,
+                                &[
+                                    ("start_local", &Sql(start)),
+                                    ("duration_min", &minutes),
+                                    ("venue_id", &venue.map(Sql)),
+                                ],
+                            )?;
                             read_session(tx, &session.id)
                         })
                         .collect::<Result<Vec<_>, _>>()?;
@@ -934,21 +950,19 @@ impl TrainingWriter for SqliteTraining {
     ) -> Result<Activity, AppError> {
         self.0.write(|tx| {
             read_activity(tx, activity_id)?;
-            tx.execute(
-                "UPDATE training_activities SET name = ?2, description = ?3, planned_min = ?4,
-                     actual_min = ?5, notes = ?6, status = ?7
-                 WHERE id = ?1 AND deleted = 0",
-                params![
-                    Sql(*activity_id),
-                    input.name,
-                    input.description,
-                    input.planned_min,
-                    input.actual_min,
-                    input.notes,
-                    input.status,
+            update_row(
+                tx,
+                "training_activities",
+                *activity_id,
+                &[
+                    ("name", &input.name),
+                    ("description", &input.description),
+                    ("planned_min", &input.planned_min),
+                    ("actual_min", &input.actual_min),
+                    ("notes", &input.notes),
+                    ("status", &input.status),
                 ],
-            )
-            .map_err(sqlite)?;
+            )?;
             read_activity(tx, activity_id)
         })
     }
@@ -981,30 +995,14 @@ impl TrainingWriter for SqliteTraining {
                         .collect::<Result<_, _>>()
                 })
                 .map_err(sqlite)?;
-            let at = |i: Option<usize>| {
-                i.and_then(|i| listed.get(i))
-                    .map(|(_, position)| position.as_str())
-            };
-            let here = listed.iter().position(|(id, _)| id.0 == activity.id);
-            // the two it goes between: only its own place changes
-            let (before, after) = match to {
-                Move::Up => (
-                    at(here.and_then(|i| i.checked_sub(2))),
-                    at(here.and_then(|i| i.checked_sub(1))),
-                ),
-                Move::Down => (at(here.map(|i| i + 1)), at(here.map(|i| i + 2))),
-            };
-            // at the end already: no neighbour on that side
-            let neighbour = match to {
-                Move::Up => after,
-                Move::Down => before,
-            };
-            match neighbour {
+            let listed: Vec<(Uuid, String)> =
+                listed.into_iter().map(|(id, at)| (id.0, at)).collect();
+            match place_moved(&listed, &activity.id, to == Move::Up) {
                 None => Ok(()),
-                Some(_) => tx
+                Some(position) => tx
                     .execute(
                         "UPDATE training_activities SET position = ?2 WHERE id = ?1",
-                        params![Sql(activity.id), place(before, after, &activity.id)],
+                        params![Sql(activity.id), position],
                     )
                     .map(|_| ())
                     .map_err(sqlite),
@@ -1053,11 +1051,32 @@ impl TrainingWriter for SqliteTraining {
                     _ => Ok(()),
                 }
             })?;
-            tx.execute(
-                "UPDATE training_attendance SET deleted = 1 WHERE session_id = ?1",
-                [Sql(*session_id)],
-            )
-            .map_err(sqlite)?;
+            let saved: Vec<Uuid> = tx
+                .prepare(
+                    "SELECT person_id FROM training_attendance
+                     WHERE session_id = ?1 AND deleted = 0",
+                )
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([Sql(*session_id)], |r| {
+                            r.get::<_, Sql<Uuid>>(0).map(|id| id.0)
+                        })?
+                        .collect::<Result<_, _>>()
+                })
+                .map_err(sqlite)?;
+            saved
+                .iter()
+                .filter(|person| !seen.contains(person))
+                .try_for_each(|person| {
+                    tx.execute(
+                        "UPDATE training_attendance SET deleted = 1
+                         WHERE session_id = ?1 AND person_id = ?2",
+                        [Sql(*session_id), Sql(*person)],
+                    )
+                    .map(|_| ())
+                    .map_err(sqlite)
+                })?;
+            // only the rows that change
             rows.iter().try_for_each(|row| {
                 tx.execute(
                     "INSERT INTO training_attendance
@@ -1065,7 +1084,9 @@ impl TrainingWriter for SqliteTraining {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
                      ON CONFLICT (session_id, person_id) DO UPDATE SET
                          status = ?3, note = ?4, number = ?5, guest = ?6, makeup = ?7,
-                         deleted = 0",
+                         deleted = 0
+                     WHERE status <> ?3 OR note <> ?4 OR number IS NOT ?5 OR guest <> ?6
+                         OR makeup <> ?7 OR deleted <> 0",
                     params![
                         Sql(*session_id),
                         Sql(row.person_id),
