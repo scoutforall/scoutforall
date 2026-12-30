@@ -684,12 +684,16 @@ impl TeamScreen {
                     s.delete_team_text,
                     &[name.clone(), counts.removed.to_string()],
                 );
-                match counts.kept {
+                let text = match counts.kept {
                     0 => text,
                     kept => format!(
                         "{text} {}",
                         ui::fill(s.delete_team_kept, &[kept.to_string(), name])
                     ),
+                };
+                match &counts.unfinished {
+                    None => text,
+                    Some(unfinished) => format!("{text}\n\n{unfinished}"),
                 }
             }
         }
@@ -1652,6 +1656,30 @@ mod tests {
             [MatchListing::Match { opponent, scouted_by: Some(of), .. }]
                 if opponent == "Cortona" && of == &a
         ));
+    }
+
+    /// A match in progress nobody could finish without the team: told in
+    /// the question of its deletion.
+    #[test]
+    fn the_matches_nobody_can_finish_are_told_before() {
+        let s = strings(LanguageEnum::It);
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(&dir);
+        let (team, m) = crate::scouting::tests::both_sides_started(&core);
+        let scouting = core.scouting(team.clone(), m).unwrap();
+        scouting
+            .choose_eval(scout4all_core::shapes::enums::EvalEnum::Perfect)
+            .unwrap();
+        let mut screen = TeamScreen::new(core, team).unwrap();
+        screen.key(s, key!(shift - delete));
+        let Mode::Delete(deletion) = &screen.mode else {
+            unreachable!("the deletion of the team, to confirm")
+        };
+        let text = screen.deletion_text(s, deletion);
+        assert!(
+            text.ends_with("\n\nPartite in corso che non si potranno più finire: 1."),
+            "{text}"
+        );
     }
 
     #[test]

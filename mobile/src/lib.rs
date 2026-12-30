@@ -64,7 +64,7 @@ use scout4all_core::{
             archive::{self as archives, Imported, Kind, Preview},
             competitions::SqliteCompetitions,
             legacy_archive::{self, Opened, import_legacy_match, import_legacy_team},
-            matches::{SqliteMatchReader, SqliteMatchWriter},
+            matches::{SeenByB, SqliteMatchReader, SqliteMatchWriter},
             persons::SqlitePersons,
             queue::SqliteQueue,
             sets::{SqliteSetReader, SqliteSetWriter},
@@ -1455,6 +1455,10 @@ pub struct MatchDetails {
     pub both_sides: bool,
     /// the gym it's played in, if one is set
     pub venue_id: Option<String>,
+    /// what is left of the match, a team of it being removed, to tell:
+    /// seen by B with A removed (`ScoutedBy::removed`), or by A with B
+    /// removed when both are scouted: its sets can't change
+    pub notice: Option<String>,
 }
 
 /// The team of a match whose statistics are read: A, the team that
@@ -1471,6 +1475,9 @@ pub enum MatchSide {
 pub struct ScoutedBy {
     pub team_id: String,
     pub team_name: String,
+    /// removed: the match can't be opened as it sees it, and B may delete
+    /// it
+    pub removed: bool,
 }
 
 /// What removing a team does to its matches (D16), to confirm it.
@@ -1482,6 +1489,9 @@ pub struct TeamRemovalCounts {
     pub removed: u32,
     /// the sessions of training: gone with the team
     pub sessions: u32,
+    /// that some of the matches kept are in progress and nobody can go on
+    /// with them, to tell; `None` when there are none
+    pub unfinished: Option<String>,
 }
 
 /// A player to choose when starting a set.
@@ -3938,6 +3948,7 @@ impl Scout4All {
         order: ChoiceOrder,
     ) -> Result<Arc<Scouting>, MobileError> {
         let m = self.read_match(team_id, match_id)?;
+        self.changeable(&m)?;
         match next_set(&m.get_status()?, &m.team) {
             NextSet::Resume(set) => self.resumed(team_id, match_id, m, set).map(|session| {
                 Arc::new(Scouting {
@@ -5092,8 +5103,13 @@ impl Scout4All {
             let read = self
                 .runtime
                 .block_on(self.match_reader.read_summaries(&team))?;
+            let locked = self.match_reader.locked(team.id)?;
             matches.extend(read.into_iter().flatten().map(|m| {
-                let next = next_of(&m);
+                // with its team B removed, nothing to go on with
+                let next = match locked.contains_key(&m.id) {
+                    true => NextSetKind::Over,
+                    false => next_of(&m),
+                };
                 let standing = m.standing().into();
                 (
                     m.date,
@@ -5138,12 +5154,13 @@ impl Scout4All {
         match_id: String,
     ) -> Result<MatchDetails, MobileError> {
         let team = self.read_team(&team_id)?;
+        let labels = self.language.labels();
         let seen_by_b = self.match_reader.played_as_b(&team, &match_id)?;
-        let team_a = seen_by_b
-            .as_ref()
-            .map_or(team_id, |(a, _)| a.id.to_string());
-        let m = self.read_match(&team_a, &match_id)?;
+        let m =
+            self.read_match_with(seen_by_b.as_ref().map_or(&team, |seen| &seen.a), &match_id)?;
         let (row, _) = self.match_reader.details(&m.team, &match_id)?;
+        let both = row.scouting == ScoutingMode::Both;
+        let locked = self.locked(m.team.id, &match_id)?;
         let status = m.get_status()?;
         let sets = set_scores(&m)?;
         let details = MatchDetails {
@@ -5155,14 +5172,26 @@ impl Scout4All {
             lost: status.them_wins,
             finished: status.match_finished,
             sets,
-            next: next_kind(&status, &m.team),
+            next: match locked {
+                Some(_) => NextSetKind::Over,
+                None => next_kind(&status, &m.team),
+            },
             notes: m.notes.clone(),
             scouted_by: None,
-            both_sides: row.scouting == ScoutingMode::Both,
+            both_sides: both && locked.is_none(),
             venue_id: row.venue_id.map(|v| v.to_string()),
+            notice: locked,
         };
         Ok(match seen_by_b {
-            Some((a, home)) => MatchDetails {
+            Some(SeenByB { a, a_removed, home }) => MatchDetails {
+                notice: a_removed.then(|| {
+                    match both {
+                        true => labels.removed_a_statistics,
+                        false => labels.removed_a_result,
+                    }
+                    .replace("{team}", &a.name)
+                    .replace("{other}", &team.name)
+                }),
                 opponent: a.name.clone(),
                 home,
                 won: details.lost,
@@ -5179,6 +5208,7 @@ impl Scout4All {
                 next: NextSetKind::Over,
                 scouted_by: Some(ScoutedBy {
                     team_id: a.id.to_string(),
+                    removed: a_removed,
                     team_name: a.name,
                 }),
                 ..details
@@ -5194,6 +5224,15 @@ impl Scout4All {
             kept: u32::try_from(removal.kept).unwrap_or(u32::MAX),
             removed: u32::try_from(removal.removed).unwrap_or(u32::MAX),
             sessions: u32::try_from(removal.sessions).unwrap_or(u32::MAX),
+            unfinished: match self.unfinished_without(&team_id)? {
+                0 => None,
+                n => Some(
+                    self.language
+                        .labels()
+                        .removal_unfinished
+                        .replace("{n}", &n.to_string()),
+                ),
+            },
         })
     }
 
@@ -5284,6 +5323,7 @@ impl Scout4All {
         index: u32,
     ) -> Result<Arc<Correction>, MobileError> {
         let m = self.read_match(&team_id, &match_id)?;
+        self.changeable(&m)?;
         let labels = self.language.labels();
         let index = usize::try_from(index).unwrap_or(usize::MAX);
         let failed = |e: scout4all_core::event_edit::EventEditError| MobileError::Failed {
@@ -5381,6 +5421,7 @@ impl Scout4All {
         match_id: String,
     ) -> Result<Arc<SetStart>, MobileError> {
         let m = scouting::without_barred(self.read_match(&team_id, &match_id)?);
+        self.changeable(&m)?;
         match next_set(&m.get_status()?, &m.team) {
             NextSet::Start(form) => Ok(Arc::new(SetStart {
                 team: m.team,
@@ -7331,18 +7372,64 @@ impl Scout4All {
     }
 
     fn read_match(&self, team_id: &str, match_id: &str) -> Result<MatchEntry, MobileError> {
-        let team = self.read_team(team_id)?;
+        self.read_match_with(&self.read_team(team_id)?, match_id)
+    }
+
+    /// The match of team A `team`, also removed: only to show it to B.
+    fn read_match_with(&self, team: &TeamEntry, match_id: &str) -> Result<MatchEntry, MobileError> {
         let labels = self.language.labels();
         let mut m = self
             .runtime
-            .block_on(self.match_reader.read_single(&team, match_id))
+            .block_on(self.match_reader.read_single(team, match_id))
             .map_err(|e| unreadable(&e, labels.unreadable_match))?;
         name_the_removed(&mut m.team, labels);
         Ok(m)
     }
 
+    /// Why the sets of the match of team A `team` can't change: scouted on
+    /// both sides, its team B is removed. `None` when they can.
+    fn locked(&self, team: Uuid, match_id: &str) -> Result<Option<String>, MobileError> {
+        let locked = self.match_reader.locked(team)?;
+        Ok(locked
+            .get(match_id)
+            .map(|b| self.language.labels().removed_b_locked.replace("{team}", b)))
+    }
+
+    /// An error telling why, when the sets of the match can't change.
+    fn changeable(&self, m: &MatchEntry) -> Result<(), MobileError> {
+        match self.locked(m.team.id, &m.id)? {
+            Some(reason) => Err(MobileError::Failed { reason }),
+            None => Ok(()),
+        }
+    }
+
+    /// The matches in progress that stay to the other team and nobody can
+    /// go on with once the team is removed: those it scouts, and those
+    /// scouted on both sides.
+    fn unfinished_without(&self, team_id: &str) -> Result<usize, MobileError> {
+        // a team that can't be read is removed all the same
+        let Ok(team) = self.read_team(team_id) else {
+            return Ok(0);
+        };
+        let played = self
+            .runtime
+            .block_on(self.match_reader.played(&team))?
+            .into_iter()
+            .flatten();
+        let locked = self.match_reader.locked(team.id)?;
+        let as_b = self.match_reader.scouted_as_b(team.id)?;
+        Ok(played
+            .filter(|m| MatchStanding::from(m.summary.standing()) == MatchStanding::InProgress)
+            // against a name it goes with the team; the other team removed,
+            // nobody could already
+            .filter(|m| m.summary.opponent_team.is_some() && !locked.contains_key(&m.summary.id))
+            .filter(|m| m.scouted_by.is_none() || as_b.contains(&m.summary.id))
+            .count())
+    }
+
     /// The match of team A `team_id` as the team of the side sees it: B
-    /// only of a match scouted on both sides (`SqliteMatchReader::read_of_b`).
+    /// only of a match scouted on both sides (`SqliteMatchReader::read_of_b`),
+    /// also when A is removed.
     fn read_match_of(
         &self,
         team_id: &str,
@@ -7353,7 +7440,10 @@ impl Scout4All {
         match side {
             MatchSide::A => self.read_match(team_id, match_id),
             MatchSide::B => {
-                let team = self.read_team(team_id)?;
+                let team = self
+                    .team_reader
+                    .read_any(&parse_id(team_id)?)
+                    .map_err(|e| unreadable(&e, labels.unreadable_team))?;
                 let mut m = self
                     .match_reader
                     .read_of_b(&team, match_id)
@@ -9674,7 +9764,8 @@ pub(crate) mod tests {
                 next: NextSetKind::Over,
                 scouted_by: Some(ScoutedBy {
                     team_id: team.clone(),
-                    team_name: "Cortona".into()
+                    team_name: "Cortona".into(),
+                    removed: false,
                 }),
                 ..of_a
             }
@@ -9750,7 +9841,9 @@ pub(crate) mod tests {
             TeamRemovalCounts {
                 sessions: 0,
                 kept: 1,
-                removed: 1
+                removed: 1,
+                // the one against Livorno
+                unfinished: Some("Partite in corso che non si potranno più finire: 1.".into()),
             }
         );
         assert_eq!(
@@ -9758,9 +9851,149 @@ pub(crate) mod tests {
             TeamRemovalCounts {
                 sessions: 0,
                 kept: 1,
-                removed: 0
+                removed: 0,
+                // scouted by Cortona only: it goes on
+                unfinished: None,
             }
         );
+    }
+
+    /// Of a match scouted on both sides, its team B removed: A sees it, with
+    /// nothing to go on with nor to correct, told why.
+    #[test]
+    fn a_match_whose_team_b_is_removed_is_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let (team, m) = set_started_on_both_sides(&app);
+        app.scouting(team.clone(), m.clone())
+            .unwrap()
+            .choose_eval(EvalEnum::Perfect)
+            .unwrap();
+        let before = app.match_details(team.clone(), m.clone()).unwrap();
+        assert_eq!((before.both_sides, &before.notice), (true, &None));
+        let home = app.home().unwrap();
+        assert_eq!((home.in_progress.len(), home.recent.len()), (1, 0));
+        let b = team_named(&app, "Livorno");
+        let told = Some("Partite in corso che non si potranno più finire: 1.".to_string());
+        assert_eq!(app.team_removal(b.clone()).unwrap().unfinished, told);
+        assert_eq!(app.team_removal(team.clone()).unwrap().unfinished, told);
+
+        app.delete_team(b).unwrap();
+        let why = "Livorno è stata eliminata: i set di questa partita, scoutizzata per entrambe \
+                   le squadre, non si possono più continuare né correggere.";
+        let after = app.match_details(team.clone(), m.clone()).unwrap();
+        assert_eq!(
+            after,
+            MatchDetails {
+                next: NextSetKind::Over,
+                both_sides: false,
+                notice: Some(why.into()),
+                ..before
+            }
+        );
+        assert!(!after.finished);
+        let home = app.home().unwrap();
+        assert_eq!((home.in_progress.len(), home.recent.len()), (0, 1));
+        let refused = |e: Option<MobileError>| assert_eq!(e.unwrap().to_string(), why);
+        refused(app.scouting(team.clone(), m.clone()).err());
+        refused(app.set_start(team.clone(), m.clone()).err());
+        refused(app.correction(team.clone(), m.clone(), 1, 0).err());
+        assert!(app.set_events(team.clone(), m.clone(), 1).is_ok());
+        assert_eq!(app.callups_missing(team.clone(), m.clone()).unwrap(), None);
+        // its form saved as it is, its own data changed
+        let form = app.match_form(team.clone(), m.clone()).unwrap();
+        let noted = MatchForm {
+            notes: "a note".into(),
+            ..form
+        };
+        app.save_match(team.clone(), Some(m.clone()), noted)
+            .unwrap();
+        assert!(app.match_pdf(team.clone(), m.clone()).is_ok());
+        assert!(app.export_match(team.clone(), m.clone()).is_ok());
+        // nobody could go on with it already
+        assert_eq!(app.team_removal(team).unwrap().unfinished, None);
+    }
+
+    /// Its team A removed, B sees the match, with its own statistics when
+    /// both are scouted, and may only delete it.
+    #[test]
+    fn a_match_whose_team_a_is_removed_is_seen_by_b() {
+        for both in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let app = app(&dir, "it");
+            let (team, m) = set_started_on_both_sides(&app);
+            app.scouting(team.clone(), m.clone())
+                .unwrap()
+                .choose_eval(EvalEnum::Perfect)
+                .unwrap();
+            if !both {
+                sql(
+                    &dir,
+                    "UPDATE matches SET scouting = 'a';
+                     UPDATE events SET deleted = 1 WHERE side = 'b';
+                     UPDATE set_lineups SET deleted = 1 WHERE side = 'b'",
+                );
+            }
+            let b = team_named(&app, "Livorno");
+            let before = app.match_details(b.clone(), m.clone()).unwrap();
+            assert_eq!((before.both_sides, &before.notice), (both, &None));
+            let stats = || {
+                app.match_stats(
+                    team.clone(),
+                    m.clone(),
+                    MatchSide::B,
+                    StatsScope::Match,
+                    DetailFilter::default(),
+                )
+                .ok()
+            };
+            let of_b = stats();
+            assert_eq!(of_b.is_some(), both);
+
+            app.delete_team(team.clone()).unwrap();
+            let why = match both {
+                true => {
+                    "Cortona è stata eliminata: di questa partita restano il risultato e le \
+                     statistiche di Livorno."
+                }
+                false => {
+                    "Cortona è stata eliminata: di questa partita, che aveva scoutizzato, resta \
+                     il risultato visto da Livorno."
+                }
+            };
+            let after = app.match_details(b.clone(), m.clone()).unwrap();
+            assert_eq!(
+                after,
+                MatchDetails {
+                    scouted_by: Some(ScoutedBy {
+                        team_id: team.clone(),
+                        team_name: "Cortona".into(),
+                        removed: true,
+                    }),
+                    notice: Some(why.into()),
+                    ..before
+                }
+            );
+            assert_eq!(stats(), of_b);
+            assert!(app.match_details(team.clone(), m.clone()).is_err());
+            assert!(app.scouting(team.clone(), m.clone()).is_err());
+            assert!(app.export_match(b.clone(), m.clone()).is_err());
+            assert_eq!(app.team_removal(b.clone()).unwrap().unfinished, None);
+
+            app.delete_match(b.clone(), m.clone()).unwrap();
+            assert!(app.matches(b).unwrap().is_empty());
+        }
+    }
+
+    fn team_named(app: &Scout4All, wanted: &str) -> String {
+        app.teams()
+            .unwrap()
+            .into_iter()
+            .find_map(|t| match t {
+                TeamListing::Team { id, name, .. } if name == wanted => Some(id),
+                _ => None,
+            })
+            .unwrap()
     }
 
     /// The analysis and the clips of a team narrowed to a competition: the

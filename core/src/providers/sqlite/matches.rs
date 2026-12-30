@@ -46,7 +46,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// The id of a match, its UUID as text.
@@ -79,6 +79,16 @@ pub(crate) fn replayed(
     };
     let status = replay_status(&entry, language)?;
     Ok((entry, status))
+}
+
+/// What of a match its team B sees it with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeenByB {
+    pub a: TeamEntry,
+    /// removed: B then only sees the match, or removes it
+    pub a_removed: bool,
+    /// whether B plays at home
+    pub home: bool,
 }
 
 /// A match scouted on both sides, as the analysis of its team B picks it.
@@ -399,6 +409,28 @@ impl SqliteMatchReader {
         })
     }
 
+    /// The ids of the matches scouted on both sides whose team B is `team`.
+    pub fn scouted_as_b(&self, team: Uuid) -> Result<HashSet<String>, AppError> {
+        self.db.read(|tx| {
+            Ok(matches_scouted_as_b(tx, team)?
+                .into_iter()
+                .map(|(id, ..)| id)
+                .collect())
+        })
+    }
+
+    /// The matches of team A `team` scouted on both sides whose team B is
+    /// removed, with its name: their sets can't change (`sets::changeable`).
+    pub fn locked(&self, team: Uuid) -> Result<HashMap<String, String>, AppError> {
+        self.db.read(|tx| {
+            matches_both(tx, team)?
+                .into_iter()
+                .map(|(id, b, _)| Ok(team_row(tx, b)?.filter(|b| b.deleted).map(|b| (id, b.name))))
+                .filter_map(Result::transpose)
+                .collect()
+        })
+    }
+
     /// The matches that scouted the players of `team`, each from its side:
     /// those it's A of, and those scouted on both sides it's B of. The
     /// unreadable ones are left out, as in the analysis.
@@ -473,20 +505,24 @@ impl SqliteMatchReader {
         })
     }
 
-    /// The match in which `team` is B, as B sees it: team A (also when
-    /// removed: B then only sees the match, or removes it), and whether
-    /// B plays at home; `None` when the team isn't B of that match, or the
+    /// The match in which `team` is B, as B sees it; `None` when the team isn't B of that match, or the
     /// match was removed.
     pub fn played_as_b(
         &self,
         team: &TeamEntry,
         match_id: &str,
-    ) -> Result<Option<(TeamEntry, bool)>, AppError> {
+    ) -> Result<Option<SeenByB>, AppError> {
         self.db.read(|tx| {
             matches_as_b(tx, team.id)?
                 .into_iter()
                 .find(|(id, ..)| id == match_id)
-                .map(|(_, a, home)| read_any_team(tx, &a).map(|a| (a, home.is_b())))
+                .map(|(_, a, home)| {
+                    Ok(SeenByB {
+                        a_removed: !live_team(tx, a)?,
+                        a: read_any_team(tx, &a)?,
+                        home: home.is_b(),
+                    })
+                })
                 .transpose()
         })
     }

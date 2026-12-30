@@ -333,7 +333,9 @@ mod tests {
             team(&p, "Arezzo").await,
         );
         let m = played(&p, &a, Opponent::Team(b.id), 0, Home::B).await;
-        let (team_a, home) = p.matches.played_as_b(&b, &m.id).unwrap().unwrap();
+        let seen = p.matches.played_as_b(&b, &m.id).unwrap().unwrap();
+        assert!(!seen.a_removed);
+        let (team_a, home) = (seen.a, seen.home);
         assert_eq!(
             (team_a.id, team_a.name.as_str(), home),
             (a.id, "Cortona", true)

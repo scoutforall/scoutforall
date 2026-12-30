@@ -461,10 +461,11 @@ private fun rememberTeamDeletion(id: String, name: String, onDeleted: () -> Unit
     var error by remember { mutableStateOf<String?>(null) }
     val text = counts?.let { c ->
         val removed = stringResource(R.string.delete_team_text, name, c.removed.toInt())
-        when (c.kept) {
+        val kept = when (c.kept) {
             0u -> removed
             else -> "$removed ${stringResource(R.string.delete_team_kept, c.kept.toInt(), name)}"
         }
+        listOfNotNull(kept, c.unfinished).joinToString("\n\n")
     }
     Deletion(
         text.orEmpty(),

@@ -775,12 +775,11 @@ impl App {
                     Message::Video(video::Message::RelinkIn(folder))
                 });
             }
-            Go::Stats(team, m, of_b) => stats::StatsScreen::new(core, team, m).map(|screen| {
-                Screen::Stats(Box::new(match of_b {
-                    Some(b) => screen.of_b(b),
-                    None => screen,
-                }))
-            }),
+            Go::Stats(team, m, of_b) => match of_b {
+                Some(b) => stats::StatsScreen::seen_by_b(core, team, m, b),
+                None => stats::StatsScreen::new(core, team, m),
+            }
+            .map(|screen| Screen::Stats(Box::new(screen))),
             Go::Analysis(team) => stats::StatsScreen::team(core, team, self.strings)
                 .map(|screen| Screen::Stats(Box::new(screen))),
             // the call-ups come before the first set

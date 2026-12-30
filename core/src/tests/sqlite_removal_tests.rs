@@ -693,8 +693,8 @@ mod tests {
             assert_eq!(of_a.summary.sets, 1);
             // the statistics of B, when it's scouted
             assert_eq!(scouted, seen.1.1);
-            let (team_a, home) = p.matches.played_as_b(&b, &m.id).unwrap().unwrap();
-            assert_eq!((team_a.id, home), (a.id, false));
+            let of_b = p.matches.played_as_b(&b, &m.id).unwrap().unwrap();
+            assert_eq!((of_b.a.id, of_b.a_removed, of_b.home), (a.id, true, false));
             // the other is still to be sent, that of A waits
             let left = p.queue.load().await.unwrap();
             assert_eq!(left.pending().len(), 1);

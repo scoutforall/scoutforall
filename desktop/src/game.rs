@@ -152,8 +152,14 @@ impl MatchScreen {
         self.details.scouted_by.as_ref()
     }
 
+    /// Whether the match can be deleted from here: B leaves it to A, unless
+    /// A is removed.
+    fn deletable(&self) -> bool {
+        self.scouted_by().is_none_or(|a| a.removed)
+    }
+
     fn open_as_a(&self) -> Outcome {
-        match self.scouted_by() {
+        match self.scouted_by().filter(|a| !a.removed) {
             Some(a) => Outcome::OpenAs(a.team_id.clone()),
             None => Outcome::Stay,
         }
@@ -268,8 +274,9 @@ impl MatchScreen {
 
     pub fn update(&mut self, s: &Strings, message: Message) -> Outcome {
         let seen_by_b = self.scouted_by().is_some();
+        let deletable = self.deletable();
         match (message, &mut self.editor) {
-            (Message::Confirm, None) if self.asking.is_some() && !seen_by_b => self.delete(s),
+            (Message::Confirm, None) if self.asking.is_some() && deletable => self.delete(s),
             (Message::ToggleVideos, None) => {
                 self.toggle_videos();
                 Outcome::Stay
@@ -278,7 +285,7 @@ impl MatchScreen {
                 self.asking = None;
                 Outcome::Stay
             }
-            (Message::Delete, None) if !seen_by_b => {
+            (Message::Delete, None) if deletable => {
                 self.ask_deletion();
                 Outcome::Stay
             }
@@ -312,6 +319,7 @@ impl MatchScreen {
 
     pub fn key(&mut self, s: &Strings, ck: KeyCombination) -> Outcome {
         let seen_by_b = self.scouted_by().is_some();
+        let deletable = self.deletable();
         match (&mut self.editor, ck) {
             (Some(editor), ck) => {
                 let edited = editor.key(&self.core, s, ck);
@@ -327,7 +335,7 @@ impl MatchScreen {
                 self.asking = None;
                 Outcome::Stay
             }
-            (None, k) if !seen_by_b && (k == key!(backspace) || k == key!(delete)) => {
+            (None, k) if deletable && (k == key!(backspace) || k == key!(delete)) => {
                 self.ask_deletion();
                 Outcome::Stay
             }
@@ -370,10 +378,13 @@ impl MatchScreen {
         match (&self.editor, self.scouted_by()) {
             (Some(editor), _) => editor.hints(s),
             (None, _) if let Some(videos) = &self.asking => video_removal::hints(videos, s),
-            (None, Some(a)) => [(
-                "Enter".to_string(),
-                ui::fill(s.open_as_team, std::slice::from_ref(&a.team_name)),
-            )]
+            (None, Some(a)) => [match a.removed {
+                true => ("⌫".to_string(), s.delete_match.to_string()),
+                false => (
+                    "Enter".to_string(),
+                    ui::fill(s.open_as_team, std::slice::from_ref(&a.team_name)),
+                ),
+            }]
             .into_iter()
             .chain(
                 self.details
@@ -431,10 +442,10 @@ impl MatchScreen {
         let d = &self.details;
         let bold = theme::fonts().bold;
         // won or lost, once over: a quiet mark by the score
-        let result: Element<'a, Message> = match (self.next_label(s), d.won > d.lost) {
-            (Some(_), _) => space::horizontal().width(0).into(),
-            (None, true) => ui::tip(ui::icon(theme::icons::WON, 30.0, c.won), s.match_won, c),
-            (None, false) => ui::tip(ui::icon(theme::icons::LOST, 30.0, c.lost), s.match_lost, c),
+        let result: Element<'a, Message> = match (d.finished, d.won > d.lost) {
+            (false, _) => space::horizontal().width(0).into(),
+            (true, true) => ui::tip(ui::icon(theme::icons::WON, 30.0, c.won), s.match_won, c),
+            (true, false) => ui::tip(ui::icon(theme::icons::LOST, 30.0, c.lost), s.match_lost, c),
         };
         let score = row![
             column![
@@ -492,7 +503,11 @@ impl MatchScreen {
             Some(label) => {
                 ui::action(theme::icons::VOLLEYBALL, &label, Message::Next, true, c).into()
             }
-            None => space::horizontal().width(0).into(),
+            // why the sets can't go on, team B being removed
+            None => match (self.scouted_by(), &d.notice) {
+                (None, Some(notice)) => ui::body(notice.clone()).color(c.muted).into(),
+                _ => space::horizontal().width(0).into(),
+            },
         };
         let action = |icon: &'static [u8], label: &str, message: Message| {
             ui::action(icon, label, message, false, c)
@@ -500,25 +515,34 @@ impl MatchScreen {
         let actions: Element<'a, Message> = match self.scouted_by() {
             // seen by B: why only the result, and A's side to open
             Some(a) => column![
-                ui::body(ui::fill(
+                ui::body(d.notice.clone().unwrap_or_else(|| ui::fill(
                     match d.both_sides {
                         true => s.scouted_both_text,
                         false => s.scouted_by_text,
                     },
                     &[a.team_name.clone(), self.team.clone()],
-                ))
+                )))
                 .color(c.muted),
                 match d.both_sides {
                     true => Element::from(action(theme::icons::STATS, s.stats, Message::Stats)),
                     false => space::vertical().height(0).into(),
                 },
-                ui::action(
-                    theme::icons::VOLLEYBALL,
-                    &ui::fill(s.open_as_team, std::slice::from_ref(&a.team_name)),
-                    Message::OpenAsA,
-                    true,
-                    c,
-                ),
+                match a.removed {
+                    // A gone: B may delete the match
+                    true => Element::from(action(
+                        theme::icons::DELETE,
+                        s.delete_match,
+                        Message::Delete,
+                    )),
+                    false => ui::action(
+                        theme::icons::VOLLEYBALL,
+                        &ui::fill(s.open_as_team, std::slice::from_ref(&a.team_name)),
+                        Message::OpenAsA,
+                        true,
+                        c,
+                    )
+                    .into(),
+                },
             ]
             .spacing(14)
             .into(),
@@ -623,5 +647,76 @@ mod tests {
         let mut screen = MatchScreen::new(core, team, m).unwrap();
         screen.error = Some("not saved".into());
         crate::assert_told_over(crate::Screen::Match(Box::new(screen)), "not saved");
+    }
+
+    fn started() -> (tempfile::TempDir, Arc<Scout4All>, [String; 3]) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let core = Scout4All::for_tests(folder, "it".into()).unwrap();
+        let (team, m) = crate::scouting::tests::both_sides_started(&core);
+        let form = core.match_form(team.clone(), m.clone()).unwrap();
+        let b = form.opponent_team.unwrap().to_string();
+        (dir, core, [team, b, m])
+    }
+
+    /// Team A removed: B sees its statistics, can't open the match as A,
+    /// and deletes it.
+    #[test]
+    fn a_match_of_a_removed_a_is_only_deleted_by_b() {
+        let s = crate::strings::strings(scout4all_core::shapes::enums::LanguageEnum::It);
+        let (_dir, core, [team, b, m]) = started();
+        let mut screen = MatchScreen::new(core.clone(), b.clone(), m.clone()).unwrap();
+        screen.key(s, key!(backspace));
+        assert!(screen.asking.is_none(), "A's, not to delete from B");
+
+        core.delete_team(team.clone()).unwrap();
+        let mut screen = MatchScreen::new(core.clone(), b.clone(), m.clone()).unwrap();
+        let hints: Vec<String> = screen.hints(s).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(hints, ["⌫", "s", "Esc"]);
+        for k in [key!(enter), key!(e), key!(x), key!(p), key!(v), key!(1)] {
+            assert!(matches!(screen.key(s, k), Outcome::Stay));
+        }
+        assert!(matches!(screen.update(s, Message::OpenAsA), Outcome::Stay));
+        assert!(matches!(screen.key(s, key!(s)), Outcome::StatsOfB(a) if a == team));
+
+        screen.key(s, key!(backspace));
+        assert!(matches!(screen.key(s, key!(enter)), Outcome::Deleted));
+        assert!(core.matches(b).unwrap().is_empty());
+    }
+
+    /// Team B removed, of a match scouted on both sides: nothing to go on
+    /// with, a touch isn't corrected, and why is told; its data are edited.
+    #[test]
+    fn a_match_of_a_removed_b_does_not_go_on() {
+        let s = crate::strings::strings(scout4all_core::shapes::enums::LanguageEnum::It);
+        let (_dir, core, [team, b, m]) = started();
+        let scouting = core.scouting(team.clone(), m.clone()).unwrap();
+        scouting
+            .choose_eval(scout4all_core::shapes::enums::EvalEnum::Perfect)
+            .unwrap();
+        let mut screen = MatchScreen::new(core.clone(), team.clone(), m.clone()).unwrap();
+        assert!(matches!(screen.key(s, key!(enter)), Outcome::Scout(false)));
+
+        core.delete_team(b).unwrap();
+        let mut screen = MatchScreen::new(core.clone(), team.clone(), m.clone()).unwrap();
+        assert!(matches!(screen.key(s, key!(enter)), Outcome::Stay));
+        assert!(screen.next_label(s).is_none());
+        let why = screen.details.notice.clone().unwrap();
+        let mut events = crate::events::EventsScreen::new(core.clone(), team, m, 1).unwrap();
+        events.key(key!(enter));
+        assert_eq!(events.failure(), &Some(why));
+        // saved as it is, without asking for the players of B
+        screen.key(s, key!(e));
+        assert!(screen.editor.is_some());
+        for _ in 0..3 {
+            if screen.editor.is_some() {
+                screen.key(s, key!(enter));
+            }
+        }
+        assert!(
+            screen.editor.is_none(),
+            "{:?}",
+            screen.editor.map(|e| e.form.told())
+        );
     }
 }

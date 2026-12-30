@@ -118,6 +118,91 @@ class SeenByBTest {
         assertEquals(home, statsOf)
     }
 
+    /** Italia removed: Serbia sees the result, told why, and may only
+     * delete the match. */
+    @Test
+    fun theMatchOfARemovedAIsOnlyDeleted() {
+        core { it.deleteTeam(italia) }
+        var deleted = false
+        rule.setContent {
+            Scout4AllTheme {
+                MatchScreen(
+                    serbia, match, onBack = {}, onEdit = {}, onStartSet = {}, onResumeSet = {}, onSet = {}, onStats = {},
+                    onDeleted = { deleted = true },
+                )
+            }
+        }
+        val notice = core { it.matchDetails(serbia, match) }.notice!!
+        rule.waitForText(notice)
+        rule.onNodeWithText(string(R.string.score_to, 0, 25)).assertExists()
+        rule.onNode(hasText(string(R.string.open_as_team, "Italia"))).assertDoesNotExist()
+        rule.onAllNodesWithContentDescription(string(R.string.more_actions))[0].performClick()
+        rule.waitForText(string(R.string.delete_match))
+        rule.onNode(hasText(string(R.string.edit_match))).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.delete_match)).performClick()
+        rule.waitForText(string(R.string.delete))
+        rule.onNodeWithText(string(R.string.delete)).performClick()
+        rule.waitFor { deleted }
+        assertEquals(0, core { it.matches(serbia) }.size)
+    }
+
+    /** Team B removed, of a match scouted on both sides: why it doesn't go
+     * on is told, and only its statistics of A are left. */
+    @Test
+    fun theMatchOfARemovedBIsTold() {
+        val (home, m, b) = bothSides()
+        core { it.deleteTeam(b) }
+        rule.setContent {
+            Scout4AllTheme {
+                MatchScreen(home, m, onBack = {}, onEdit = {}, onStartSet = {}, onResumeSet = {}, onSet = {}, onStats = {})
+            }
+        }
+        rule.waitForText(core { it.matchDetails(home, m) }.notice!!)
+        rule.onNode(hasText(string(R.string.match_stats)) and hasClickAction()).assertExists()
+    }
+
+    /** Its form is saved all the same: team B stays the one removed, not
+     * another with its name. */
+    @Test
+    fun theMatchOfARemovedBIsEdited() {
+        val (home, m, b) = bothSides()
+        core { it.deleteTeam(b) }
+        saveTeam("Visiting")
+        var saved = false
+        rule.setContent { Scout4AllTheme { MatchFormScreen(home, m, onBack = {}, onSaved = { _, _ -> saved = true }) } }
+        rule.type(string(R.string.notes), "windy gym")
+        rule.goOn()
+        rule.save()
+        rule.waitFor { saved }
+        val form = core { it.matchForm(home, m) }
+        assertEquals("windy gym" to b, form.notes to form.opponentTeam)
+    }
+
+    /** Removing Italia, its match in progress against Serbia can't be
+     * finished by anyone: told before. */
+    @Test
+    fun theMatchesNobodyCanFinishAreToldBefore() {
+        rule.setContent {
+            Scout4AllTheme {
+                TeamScreen(italia, onBack = {}, onEdit = {}, onNewPlayer = {}, onPlayer = {}, onNewMatch = {}, onMatch = {})
+            }
+        }
+        rule.waitForText("Italia")
+        rule.onAllNodesWithContentDescription(string(R.string.more_actions))[0].performClick()
+        rule.onNodeWithText(string(R.string.delete_team)).performClick()
+        val told = core { it.teamRemoval(italia) }.unfinished!!
+        rule.waitFor { rule.onAllNodesWithText(told, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** The statistics of B, once A is removed. */
+    @Test
+    fun theStatisticsOfBStayWithoutA() {
+        val (home, m, _) = bothSides()
+        core { it.deleteTeam(home) }
+        rule.setContent { Scout4AllTheme { MatchStatsScreen(home, m, null, MatchSide.B, onBack = {}) } }
+        rule.waitForText(string(R.string.stats_summary))
+    }
+
     @Test
     fun theStatisticsOfBAreOfItsSide() {
         val (home, m, _) = bothSides()

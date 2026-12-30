@@ -32,6 +32,12 @@ impl SqliteTeamReader {
         Self(db)
     }
 
+    /// The team, removed or not: what the matches of a removed team A are
+    /// read with, for its team B.
+    pub fn read_any(&self, team_id: &Uuid) -> Result<TeamEntry, AppError> {
+        self.0.read(|tx| read_any_team(tx, team_id))
+    }
+
     /// Whether a team was ever saved here, a removed one too: the data of
     /// an installation used before.
     pub fn any_team_ever(&self) -> Result<bool, AppError> {

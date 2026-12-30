@@ -239,6 +239,11 @@ pub struct MatchEditor {
     /// the form as the core keeps it: the roster, the offset of the date,
     /// team B and the competition chosen
     data: MatchForm,
+    /// team B as saved, its name and its link: it stays, also when removed,
+    /// unless another is written or chosen
+    saved_b: (String, Option<uuid::Uuid>),
+    /// team B written or chosen here
+    b_written: bool,
     roster: Vec<RosterPlayer>,
     /// the other teams and the names met, offered as team B is written
     opponents: Vec<OpponentChoice>,
@@ -1105,6 +1110,8 @@ impl Editor {
                 team_id,
                 teams,
                 id,
+                saved_b: (data.opponent.clone(), data.opponent_team),
+                b_written: false,
                 data,
                 roster: vec![],
                 logos: opponent_logos(core, &opponents),
@@ -1192,7 +1199,12 @@ impl Editor {
         let f = &mut self.form;
         let opponent = f.text(MATCH_OPPONENT);
         // A isn't among the teams offered
-        m.data.opponent_team = linked_team(&m.opponents, &opponent, m.data.opponent_team);
+        let (name, team) = &m.saved_b;
+        let as_saved = same_name(name, &opponent) && (team.is_some() || !m.b_written);
+        m.data.opponent_team = match as_saved {
+            true => *team,
+            false => linked_team(&m.opponents, &opponent, m.data.opponent_team),
+        };
         let competition = f.text(MATCH_COMPETITION);
         let was = m.data.competition_id;
         m.data.competition_id = linked_competition(&m.competitions, &competition, was);
@@ -1756,6 +1768,9 @@ impl Editor {
                         })
                         .collect();
                 self.form.suggest(MATCH_OPPONENT, offered);
+                if let Kind::Match(m) = &mut self.kind {
+                    m.b_written = true;
+                }
                 self.linked();
             }
             (Kind::Match(_), MATCH_CREATE_OPPONENT) => self.linked(),
@@ -3580,6 +3595,38 @@ mod tests {
             again.contacts.phone.map(|p| p.shown).as_deref(),
             Some("+39 333 123 4567")
         );
+    }
+
+    /// Team B removed, another with its name in the archive (its next
+    /// season): a match saved without touching team B doesn't go to it; it
+    /// does once chosen.
+    #[test]
+    fn a_removed_team_b_is_not_changed_for_its_namesake() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = app(&dir);
+        let cortona = team(&core, "Cortona", 7);
+        let old = team(&core, "Arezzo", 0);
+        let mut e = new_match(&core, &cortona);
+        send(&mut e, &core, Input(MATCH_OPPONENT, "Arezzo".into()));
+        press(&mut e, &core, key!(enter));
+        press(&mut e, &core, key!(enter));
+        let Edited::Saved(id) = press(&mut e, &core, key!(enter)) else {
+            unreachable!("saved")
+        };
+        core.delete_team(old).unwrap();
+        let next = team(&core, "Arezzo", 0);
+        let s = strings(LanguageEnum::It);
+        for (chosen, linked) in [(false, None), (true, Some(next))] {
+            let mut e = Editor::a_match(s, &core, cortona.clone(), Some(id.clone())).unwrap();
+            if chosen {
+                send(&mut e, &core, Input(MATCH_OPPONENT, "Arezzo".into()));
+            }
+            send(&mut e, &core, Input(MATCH_ROUND, "3".into()));
+            let Kind::Match(m) = &e.kind else {
+                unreachable!("a match")
+            };
+            assert_eq!(e.match_data(m).opponent_team.map(|t| t.to_string()), linked);
+        }
     }
 
     /// A new match can be of another team A, with its players, not against

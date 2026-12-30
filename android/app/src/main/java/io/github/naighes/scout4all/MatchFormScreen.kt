@@ -143,11 +143,18 @@ sealed interface MatchFormState {
         /** The form with team B and the competition linked to what's
          * written, as on the desktop: the one linked while it's still its
          * name, else the first with that name (the most recent, as
-         * offered); a competition chosen gives its friendly. */
+         * offered); a competition chosen gives its friendly. Team B as
+         * saved stays, also when removed, unless another is written or
+         * chosen. */
         fun linked(edited: MatchForm): MatchForm {
-            val team = edited.opponentTeam
-                ?.takeIf { id -> opponents.any { it.team == id && sameName(it.name, edited.opponent) } }
-                ?: opponents.firstOrNull { it.team != null && sameName(it.name, edited.opponent) }?.team
+            val asSaved = sameName(edited.opponent, loaded.opponent) &&
+                (edited.opponentTeam == null || edited.opponentTeam == loaded.opponentTeam)
+            val team = when {
+                asSaved -> loaded.opponentTeam
+                else -> edited.opponentTeam
+                    ?.takeIf { id -> opponents.any { it.team == id && sameName(it.name, edited.opponent) } }
+                    ?: opponents.firstOrNull { it.team != null && sameName(it.name, edited.opponent) }?.team
+            }
             val competition = edited.competitionId
                 ?.takeIf { id -> competitions.any { it.id == id && sameName(it.name, edited.competition) } }
                 ?: competitions.firstOrNull { sameName(it.name, edited.competition) }?.id
