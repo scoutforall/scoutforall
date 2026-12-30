@@ -561,6 +561,18 @@ mod tests {
             VideoProfile::merged(&of(&[0, 1]), &changed, &of(&[0])),
             None
         );
+        // and the other way round
+        assert_eq!(
+            VideoProfile::merged(&of(&[0, 1]), &of(&[0]), &changed),
+            None
+        );
+        // what was only learned of it isn't a change, nor its place
+        let mut known = of(&[1, 0]);
+        known.files[0].size = Some(7);
+        known.files[0].name = Some("gara.mp4".into());
+        let left = Some(of(&[0]));
+        assert_eq!(VideoProfile::merged(&of(&[0, 1]), &of(&[0]), &known), left);
+        assert_eq!(VideoProfile::merged(&of(&[0, 1]), &known, &of(&[0])), left);
         // the same file added by both, each with its id: once
         let mut same = of(&[0, 3]);
         same.files[1].path = "2.mp4".into();

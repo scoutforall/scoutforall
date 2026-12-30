@@ -11,11 +11,12 @@ mod tests {
     use crate::{
         constants::DEFAULT_MAX_SUBSTITUTIONS,
         domain::adapters::{EventRefs, SetRows, VideoRows},
+        errors::AppError,
         localization::Language,
         providers::{
             match_reader::MatchReader,
             match_writer::MatchWriter,
-            set_writer::SetWriter,
+            set_writer::{SetRead, SetWriter},
             sqlite::{
                 Database,
                 archive::{Subject, export},
@@ -934,5 +935,75 @@ mod tests {
         let none = EventRefs::of(&[removed]);
         assert_eq!(none.id(event(0)), None);
         assert!(VideoRows::of(&profile(), id, &none).is_err());
+    }
+    /// A video open while a touch is replaced: what's asked of that touch
+    /// isn't put on the one that took its place, the others still can.
+    #[tokio::test]
+    async fn a_change_on_a_touch_replaced_since_is_refused() {
+        let db = database();
+        let p = sqlite(&db);
+        let (team, m) = scouted_match(&p).await;
+        let first = VideoProfile {
+            anchor: Some(anchor_on(event(0), start(), 1_000)),
+            ..VideoProfile::default()
+        }
+        .corrected(event(7), 400);
+        p.videos.write_now(&team.id, &m.id, &first).await.unwrap();
+        let seen = p.videos.seen_now(&team.id, &m.id).await.unwrap();
+
+        p.set_writer.remove_last_event_now(&m, 1).await.unwrap();
+        p.set_writer
+            .append_event_now(&m, 1, &rally(team.players[1].id, 3)[0])
+            .await
+            .unwrap();
+        let now = read(&p, &team, &m).await;
+        for refused in [
+            seen.profile.corrected(event(7), 900),
+            seen.profile.corrected(event(7), 0),
+            seen.profile.tied_to(event(7), start(), 5_000),
+        ] {
+            assert!(matches!(
+                p.videos.write(&team.id, &m.id, &seen, &refused).await,
+                Err(AppError::Changed(_))
+            ));
+            assert_eq!(read(&p, &team, &m).await, now);
+        }
+        let other = seen.profile.corrected(event(2), 300);
+        let saved = p
+            .videos
+            .write(&team.id, &m.id, &seen, &other)
+            .await
+            .unwrap();
+        assert_eq!(saved.profile.correction(event(2)), Some(300));
+        assert_eq!(saved.profile.correction(event(7)), None);
+        // told apart from the ones read: the match is to be read again
+        assert_ne!(saved.events, seen.events);
+
+        // the set removed, and the same one scouted again
+        let seen = p.videos.seen_now(&team.id, &m.id).await.unwrap();
+        p.set_writer.remove(&m, 1).await.unwrap();
+        p.set_writer
+            .update(&m, SetRead::Missing, &m.sets[0])
+            .await
+            .unwrap();
+        assert!(matches!(
+            p.videos
+                .write(
+                    &team.id,
+                    &m.id,
+                    &seen,
+                    &seen.profile.corrected(event(1), 50)
+                )
+                .await,
+            Err(AppError::Changed(_))
+        ));
+        // back to the sync found by itself: of no touch
+        let automatic = seen.profile.automatic();
+        let saved = p
+            .videos
+            .write(&team.id, &m.id, &seen, &automatic)
+            .await
+            .unwrap();
+        assert_eq!(saved.profile, VideoProfile::default());
     }
 }

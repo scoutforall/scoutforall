@@ -110,9 +110,8 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
     /** the files (as saved) that can't be read, to look for in a folder */
     var lost by mutableStateOf<Set<String>>(emptySet())
         private set
-    /** the file in the archive being taken off the video, and where it is
-     * in it */
-    var removing by mutableStateOf<Pair<Int, RemovableVideo>?>(null)
+    /** the file in the archive being taken off the video */
+    var removing by mutableStateOf<RemovableVideo?>(null)
         private set
     /** the copies being made, if any: meanwhile nothing else is done */
     var copying by mutableStateOf<CopyProgress?>(null)
@@ -120,6 +119,8 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
     /** what the copies and the files chosen have to say */
     var told by mutableStateOf<List<Told>>(emptyList())
         private set
+    /** where the files read by the player are */
+    private var loaded = emptyList<String>()
     @Volatile
     private var stopCopy = false
     var alignment by mutableStateOf<VideoAlignment>(VideoAlignment.Missing)
@@ -249,7 +250,7 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
         copyable = emptySet()
         lost = emptySet()
         durations = emptyList()
-        val rows = r.files()
+        var rows = r.files()
         if (rows.isNotEmpty() && !r.newer()) {
             val read = withContext(Dispatchers.IO) { rows.map { durationOf(app, it.source) } }
             // the names of the documents added before they were kept, asked
@@ -258,7 +259,17 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
                 rows.filter { !it.named && it.source.startsWith("content://") }
                     .mapNotNull { row -> documentName(app, Uri.parse(row.source))?.let { NewVideoFile(row.path, it) } }
             }
-            if (names.isNotEmpty()) app.onCore { r.nameFiles(names) }
+            if (names.isNotEmpty()) {
+                try {
+                    app.onCore { r.nameFiles(names) }
+                } catch (_: MobileException) {
+                    // changed meanwhile: named the next time
+                }
+                // other files since: these are read instead
+                val now = r.files()
+                if (now.map { it.source } != rows.map { it.source }) return loadFiles()
+                rows = now
+            }
             copyable = rows.zip(read).filter { (row, duration) -> !row.inArchive && duration != null }
                 .map { it.first.path }.toSet()
             lost = rows.zip(read).filter { it.second == null }.map { it.first.path }.toSet()
@@ -272,8 +283,25 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
                 else -> missing = first.first.name
             }
         }
+        loaded = rows.map { it.source }
         refresh()
         seek(start())
+    }
+
+    /** What the review shows after a change, also one refused: with other
+     * files since, or in another order, they're read and played again, from
+     * where the video was. */
+    private suspend fun refreshAll(files: Boolean = false) {
+        val r = review ?: return
+        when {
+            files -> loadFiles()
+            r.files().map { it.source } != loaded || durations.isNotEmpty() && r.totalMs() == 0uL -> {
+                val at = position
+                loadFiles()
+                seek(at)
+            }
+            else -> refresh()
+        }
     }
 
     /** What the review shows, read again after a change. */
@@ -477,9 +505,10 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
         viewModelScope.launch {
             try {
                 app.onCore { action(r) }
-                if (files) loadFiles() else refresh()
+                refreshAll(files)
             } catch (e: MobileException) {
                 error = e.reason
+                refreshAll()
             }
         }
     }
@@ -493,11 +522,12 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
             app.onCore { r.anchorWritten(selected.toUInt(), text) }
         } catch (e: MobileException) {
             error = e.reason
+            refreshAll()
             false
         }
         if (done) {
             whole = false
-            refresh()
+            refreshAll()
             goToEvent(selected)
         }
         return done
@@ -587,6 +617,7 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
                     told = told + Told.Originals(copies.map { it.third })
                 } catch (e: MobileException) {
                     error = e.reason
+                    refreshAll()
                 }
             }
             notCopied(false, done)
@@ -655,6 +686,7 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
             }
         } catch (e: MobileException) {
             error = e.reason
+            refreshAll()
         }
     }
 
@@ -682,6 +714,7 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
                 told = listOf(Told.Relinked(outcome.found.toInt(), outcome.left))
             } catch (e: MobileException) {
                 error = e.reason
+                refreshAll()
             } catch (e: IOException) {
                 error = e.localizedMessage ?: e.toString()
             } catch (e: RuntimeException) {
@@ -705,7 +738,7 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
             try {
                 when (val file = app.onCore { r.removableFile(index.toUInt()) }) {
                     null -> change(files = true) { it.removeFile(index.toUInt()) }
-                    else -> removing = index to file
+                    else -> removing = file
                 }
             } catch (e: MobileException) {
                 error = e.reason
@@ -717,12 +750,12 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
      * video, when asked. */
     fun confirmRemoval(delete: Boolean) {
         val r = review ?: return
-        val (index, file) = removing ?: return
+        val file = removing ?: return
         removing = null
         viewModelScope.launch {
             try {
                 told = emptyList()
-                app.onCore { r.removeFile(index.toUInt()) }
+                app.onCore { r.removeAsked(file) }
                 loadFiles()
                 if (delete) {
                     val kept = deleteVideos(app, listOf(file))
@@ -730,6 +763,7 @@ class VideoModel(private val app: Scout4AllApplication, private val request: Vid
                 }
             } catch (e: MobileException) {
                 error = e.reason
+                refreshAll()
             }
         }
     }

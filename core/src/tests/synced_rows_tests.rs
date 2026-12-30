@@ -51,6 +51,7 @@ mod tests {
     use crate::{
         assets,
         constants::DEFAULT_MAX_SUBSTITUTIONS,
+        errors::AppError,
         localization::Language,
         match_form::{MatchInput, Opponent, RosterNumber},
         providers::{
@@ -674,30 +675,41 @@ mod tests {
         for (from, earlier) in [(0, false), (1, true), (1, false), (2, true), (3, true)] {
             let before = profile_of(&p, &a, &m).await.files;
             let id = before[from].id.unwrap();
-            videos.move_file(&a.id, &m.id, &id, earlier).await.unwrap();
+            let past = if earlier { from - 1 } else { from + 1 };
+            let moved = videos
+                .move_file(&a.id, &m.id, &id, &before[past].id.unwrap(), earlier)
+                .await
+                .unwrap();
             assert_eq!(
                 some_text(&p.db, "SELECT group_concat(id) FROM temp.moved"),
                 Some(id.to_string())
             );
             sql(&p.db, "DELETE FROM temp.moved");
             let mut expected = before;
-            expected.swap(from, if earlier { from - 1 } else { from + 1 });
+            expected.swap(from, past);
             assert_eq!(profile_of(&p, &a, &m).await.files, expected);
+            assert_eq!(moved.profile.files, expected);
         }
-        // at the end already: nothing
+        // not next to each other any more, or gone: nothing
         written(&p.db);
-        let files = profile_of(&p, &a, &m).await.files;
-        for (i, earlier) in [(0, true), (3, false)] {
-            let id = files[i].id.unwrap();
-            videos.move_file(&a.id, &m.id, &id, earlier).await.unwrap();
+        let ids: Vec<Uuid> = profile_of(&p, &a, &m)
+            .await
+            .files
+            .iter()
+            .filter_map(|f| f.id)
+            .collect();
+        for (file, past, earlier) in [
+            (ids[0], ids[2], false),
+            (ids[0], ids[1], true),
+            (new_id(), ids[0], true),
+            (ids[0], new_id(), false),
+        ] {
+            assert!(matches!(
+                videos.move_file(&a.id, &m.id, &file, &past, earlier).await,
+                Err(AppError::Changed(_))
+            ));
         }
         assert_eq!(written(&p.db), Vec::<String>::new());
-        assert!(
-            videos
-                .move_file(&a.id, &m.id, &new_id(), true)
-                .await
-                .is_err()
-        );
         // one correction, one file less
         let now = profile_of(&p, &a, &m).await;
         videos

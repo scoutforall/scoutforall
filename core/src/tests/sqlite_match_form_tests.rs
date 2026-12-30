@@ -178,6 +178,22 @@ mod tests {
         assert!(changed(w.edit(&m, &was, with("b", roster(9))).await));
         let was = p.match_reader.details(&a, &m.id).unwrap().0;
         assert_eq!(was.notes, "a");
+        // a match read before its row (`m` has no notes): the form is of
+        // the row, what the edit checks
+        let later = MatchInput {
+            date: m.date + chrono::Duration::days(1),
+            max_substitutions: m.max_substitutions + 2,
+            ..with("a", roster(9))
+        };
+        w.edit(&m, &was, later.clone()).await.unwrap();
+        let (was, _) = p.match_reader.details(&a, &m.id).unwrap();
+        let form = MatchForm::of(&m, &was, None);
+        assert_eq!((m.notes.as_str(), form.notes.as_str()), ("", "a"));
+        assert_eq!(form.date, Some(later.date));
+        assert_eq!(form.max_substitutions, later.max_substitutions.to_string());
+        // and read together they are of the same moment
+        let (_, now, row, _) = p.match_reader.for_form(&a.id, &m.id).unwrap();
+        assert_eq!((now.date, &now.notes), (later.date, &row.notes));
         w.edit(&m, &was, with("a", roster(3))).await.unwrap();
         assert!(changed(w.edit(&m, &was, with("a", roster(9))).await));
 

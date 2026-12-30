@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import io.github.naighes.scout4all.core.MobileException
 import io.github.naighes.scout4all.core.RemovableVideo
 import java.io.File
 import java.io.IOException
@@ -84,14 +85,23 @@ internal suspend fun deletableVideos(context: Context, files: List<RemovableVide
     }
 
 /** The files deleted for good, after their removal from the app: the names of
- * the ones that couldn't go. */
-internal suspend fun deleteVideos(context: Context, files: List<RemovableVideo>): List<String> =
-    withContext(Dispatchers.IO) {
+ * the ones that couldn't go. One that a match came to use since the question
+ * stays where it is. */
+internal suspend fun deleteVideos(app: Scout4AllApplication, files: List<RemovableVideo>): List<String> {
+    if (files.isEmpty()) return emptyList()
+    val free = try {
+        app.core { it.stillRemovable(files) }.map { it.path }.toSet()
+    } catch (_: MobileException) {
+        // not known: none is touched
+        emptySet()
+    }
+    return withContext(Dispatchers.IO) {
         files.filterNot { video ->
             try {
                 when {
+                    video.path !in free -> false
                     video.document ->
-                        DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(video.source))
+                        DocumentsContract.deleteDocument(app.contentResolver, Uri.parse(video.source))
                     else -> File(video.source).delete()
                 }
             } catch (_: IOException) {
@@ -102,6 +112,7 @@ internal suspend fun deleteVideos(context: Context, files: List<RemovableVideo>)
             }
         }.map { it.name }
     }
+}
 
 /** The permission to write the document or the folder chosen kept, to delete
  * its videos when asked: not all of them give it. */

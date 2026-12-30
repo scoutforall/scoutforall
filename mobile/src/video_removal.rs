@@ -12,7 +12,7 @@ use crate::{
     LocalArchiveVideos, MobileError, Scout4All, parse_id,
     video::{VideoReview, VideoUser, video_user},
 };
-use scout4all_core::video::{self, VideoUse, file_name};
+use scout4all_core::video::{self, VideoFile, VideoUse, file_name};
 use std::collections::HashSet;
 
 /// A file of a video that can be deleted.
@@ -71,6 +71,27 @@ impl Scout4All {
             .collect())
     }
 
+    /// The files among `files`, asked about before a removal now done, that
+    /// can still be deleted: not the ones a match uses that wasn't told
+    /// then (linked in between, or still the one they were taken off).
+    pub fn still_removable(
+        &self,
+        files: Vec<RemovableVideo>,
+    ) -> Result<Vec<RemovableVideo>, MobileError> {
+        if files.is_empty() {
+            return Ok(files);
+        }
+        let uses = self.video_uses()?;
+        Ok(files
+            .into_iter()
+            .filter(|file| {
+                video::users_of(self.archive_folder(), &uses, &file.path, None)
+                    .into_iter()
+                    .all(|user| file.left_without.contains(&video_user(user)))
+            })
+            .collect())
+    }
+
     /// How many the files are and what they weigh, to tell.
     pub fn removable_weight(&self, files: Vec<RemovableVideo>) -> LocalArchiveVideos {
         LocalArchiveVideos {
@@ -91,9 +112,24 @@ impl VideoReview {
     /// match still has another time.
     pub fn removable_file(&self, index: u32) -> Result<Option<RemovableVideo>, MobileError> {
         let (core, match_id) = self.core_and_match();
-        let folder = core.archive_folder();
-        let files = self.files();
-        let Some(file) = files.get(index as usize).filter(|f| f.in_archive) else {
+        core.removable_file_of(&match_id, &self.saved_files(), index as usize)
+    }
+}
+
+impl Scout4All {
+    /// What to ask about taking the file at `index` of `files`, the ones
+    /// shown, off the match (`VideoReview::removable_file`).
+    pub fn removable_file_of(
+        &self,
+        match_id: &str,
+        files: &[VideoFile],
+        index: usize,
+    ) -> Result<Option<RemovableVideo>, MobileError> {
+        let folder = self.archive_folder();
+        let Some(file) = files
+            .get(index)
+            .filter(|f| video::in_archive(folder, &f.path))
+        else {
             return Ok(None);
         };
         let resolved = video::resolved_path(folder, &file.path);
@@ -104,14 +140,13 @@ impl VideoReview {
         if times > 1 {
             return Ok(None);
         }
-        let own = parse_id(&match_id)?;
-        let uses = core.video_uses()?;
+        let own = parse_id(match_id)?;
+        let uses = self.video_uses()?;
         let users = video::users_of(folder, &uses, &file.path, Some(own));
-        Ok(core.removable_at(&file.path, file.name.clone(), users))
+        let name = file.name.clone().unwrap_or_else(|| file_name(&file.path));
+        Ok(self.removable_at(&file.path, name, users))
     }
-}
 
-impl Scout4All {
     fn removable(&self, uses: &[VideoUse], removed: &HashSet<uuid::Uuid>) -> Vec<RemovableVideo> {
         video::of_matches(self.archive_folder(), uses, removed)
             .into_iter()
@@ -223,6 +258,52 @@ mod tests {
             }
         );
         assert_eq!(app.videos_of_removed_match("folder".into()).unwrap(), []);
+    }
+
+    /// Between the question and the answer another match may take the file,
+    /// or this one link it elsewhere: it doesn't go.
+    #[test]
+    fn a_file_used_since_the_question_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, team, one) = imported(&dir);
+        let (_, other_team, two) = imported(&dir);
+        let a = write(app.archive_folder(), ".videos/a.mp4", b"first");
+        let b = write(app.archive_folder(), ".videos/b.mp4", b"other!");
+        add(&app, &team, &one, &[&a, &b]);
+        let screen = review(&app, &team, &one);
+        let asked = screen.removable_file(0).unwrap().unwrap();
+        // the order changed by another window: still the one asked about
+        review(&app, &team, &one).move_file(1, true).unwrap();
+        screen.remove_asked(asked.clone()).unwrap();
+        let names =
+            |r: &VideoReview| -> Vec<String> { r.files().into_iter().map(|f| f.name).collect() };
+        assert_eq!(names(&screen), ["b.mp4"]);
+        assert_eq!(app.still_removable(vec![asked.clone()]).unwrap().len(), 1);
+        // used by another match since
+        add(&app, &other_team, &two, &[&a]);
+        assert_eq!(app.still_removable(vec![asked]).unwrap(), []);
+        // the match told of it: it can
+        add(&app, &team, &one, &[&a]);
+        let told = review(&app, &team, &one)
+            .removable_file(1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(told.left_without.len(), 1);
+        // but not while it's still in this one
+        assert_eq!(app.still_removable(vec![told.clone()]).unwrap(), []);
+        review(&app, &team, &one).remove_file(1).unwrap();
+        assert_eq!(app.still_removable(vec![told]).unwrap().len(), 1);
+
+        // linked elsewhere since: not taken off
+        let screen = review(&app, &team, &one);
+        let asked = screen.removable_file(0).unwrap().unwrap();
+        let copy = write(app.archive_folder(), ".videos/c.mp4", b"other!");
+        review(&app, &team, &one)
+            .use_copy(asked.path.clone(), copy.clone(), None, None)
+            .unwrap();
+        assert!(screen.remove_asked(asked).is_err());
+        assert_eq!(screen.files()[0].path, copy);
+        assert_eq!(names(&review(&app, &team, &one)).len(), 1);
     }
 
     /// Removing a team: only the files in the archive of the matches going

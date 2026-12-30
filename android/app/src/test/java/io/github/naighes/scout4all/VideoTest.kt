@@ -346,6 +346,37 @@ class VideoTest {
         assertEquals(0L, model!!.position)
     }
 
+    /** Another window changes the files of the video while it's open: the
+     * list, what the player reads and how long it is are the ones saved,
+     * after a change done and after one refused. */
+    @Test
+    fun theFilesOfAnotherWindowArePlayedToo() {
+        val (team, match) = servedMatch()
+        videoOf(team, match, "20261025 175500.mp4", readable = true)
+        var model: VideoModel? = null
+        rule.setContent {
+            Scout4AllTheme {
+                VideoScreen(VideoRequest.Match(team, match), onBack = {})
+                model = viewModel<VideoModel>()
+            }
+        }
+        rule.waitFor { model?.total == 600_000L }
+        val shown = model!!
+        val names = { shown.files.map { it.name } }
+        videoOf(team, match, "20261025 181000.mp4", readable = true)
+        rule.runOnUiThread { shown.anchorHere() }
+        rule.waitFor { shown.total == 1_200_000L }
+        assertEquals(listOf("20261025 175500.mp4", "20261025 181000.mp4"), names())
+        assertEquals(2, shown.player.mediaItemCount)
+        assertEquals(null, shown.error)
+
+        core { c -> c.videoReview(team, match, MatchSide.A, null).removeFile(0u) }
+        rule.runOnUiThread { shown.moveFile(0, false) }
+        rule.waitFor { shown.error != null && shown.total == 600_000L }
+        assertEquals(listOf("20261025 181000.mp4"), names())
+        assertEquals(1, shown.player.mediaItemCount)
+    }
+
     /** The actions of team B in its analysis, as a video: the match scouted
      * on both sides is there, read from B's side. */
     @Test

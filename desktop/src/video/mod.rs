@@ -42,10 +42,11 @@ use {
     margins::{Margin, Margins},
     player::{Player, Status},
     scout4all_core::{
+        domain::adapters::EventRefs,
         settings::VideoSeconds,
         shapes::{enums::PhaseEnum, r#match::MatchEntry},
         video::{
-            self, Anchor, AnchorSource, EventRef, StoredProfile, TimeEffect, VideoFile,
+            self, Anchor, AnchorSource, EventRef, ReadVideo, StoredProfile, TimeEffect, VideoFile,
             VideoProfile,
         },
         video_copy::{Content, CopyError},
@@ -57,7 +58,7 @@ use {
         strip::{ClipSpan, StripClick, clip_spans},
         video::{
             Piece, Relinked, VideoStanding as Standing, VideoUser, current, event_ref, inside,
-            own_ref, parse_time, pieces, standing, target, uncorrected, written,
+            own_ref, parse_time, pieces, shown_profile, standing, target, uncorrected, written,
         },
     },
     std::{
@@ -376,6 +377,8 @@ pub struct VideoScreen {
     /// the match of B: its events told by the touches (`Scout4All::
     /// origins_of_b`) the profile of A keeps them by
     of_b: Option<Origins>,
+    /// what the indexes of the events tell, read with the match
+    refs: EventRefs,
     /// none: written by a newer version, left as it is
     profile: Option<VideoProfile>,
     player: Option<Player>,
@@ -446,9 +449,9 @@ pub struct VideoScreen {
     copying: Option<Copying>,
     /// to know once the files changed
     told: Vec<Told>,
-    /// taking off a file the archive holds: its place, and whether to
-    /// delete it too
-    removing: Option<(usize, Removal)>,
+    /// taking off a file the archive holds: the one asked about, and
+    /// whether to delete it too
+    removing: Option<(VideoFile, Removal)>,
     /// "video not made", in the language the montage was asked in
     not_made: &'static str,
 }
@@ -544,15 +547,8 @@ impl VideoScreen {
         match_id: String,
         side: MatchSide,
     ) -> Result<VideoScreen, MobileError> {
-        let (the_match, stored) = core.video_of(&team_id, &match_id, side)?;
-        let of_b = (side == MatchSide::B)
-            .then(|| core.origins_of_b(&team_id, &match_id))
-            .transpose()?;
-        let profile = match stored {
-            StoredProfile::Missing => Some(VideoProfile::default()),
-            StoredProfile::Profile(p) => Some(p),
-            StoredProfile::Newer(_) => None,
-        };
+        let seen = core.seen_video(&team_id, &match_id, side)?;
+        let the_match = seen.the_match;
         let seconds = core.video_seconds();
         let pictures = team_pictures(&core, &the_match);
         let mut screen = VideoScreen {
@@ -563,8 +559,9 @@ impl VideoScreen {
             the_match,
             pictures,
             photos: Default::default(),
-            of_b,
-            profile,
+            of_b: seen.origins,
+            refs: seen.events,
+            profile: shown_profile(seen.stored),
             player: None,
             status: None,
             shown: None,
@@ -877,15 +874,12 @@ impl VideoScreen {
     /// A match of the team: its files, all its events in its video and the
     /// ones picked; or why it's left out.
     fn tour_match(&self, m: &MatchClips) -> Result<TourMatch, LeftOut> {
-        let (the_match, stored) = self
+        let seen = self
             .core
-            .video_of(&m.team_id, &m.match_id, m.side)
+            .seen_video(&m.team_id, &m.match_id, m.side)
             .map_err(|_| LeftOut::Unreadable)?;
-        let of_b = (m.side == MatchSide::B)
-            .then(|| self.core.origins_of_b(&m.team_id, &m.match_id))
-            .transpose()
-            .map_err(|_| LeftOut::Unreadable)?;
-        let profile = match stored {
+        let (the_match, of_b) = (seen.the_match, seen.origins);
+        let profile = match seen.stored {
             StoredProfile::Profile(p) if !p.files.is_empty() => p,
             StoredProfile::Missing | StoredProfile::Profile(_) => return Err(LeftOut::NoVideo),
             StoredProfile::Newer(_) => return Err(LeftOut::Unreadable),
@@ -1149,14 +1143,23 @@ impl VideoScreen {
         let files =
             |p: &VideoProfile| -> Vec<String> { p.files.iter().map(|f| f.path.clone()).collect() };
         let before = files(&changed);
+        let read = ReadVideo {
+            profile: read.clone(),
+            events: self.refs.clone(),
+        };
         match self
             .core
-            .save_video_of(&self.team_id, &self.the_match, read, &changed)
+            .save_video_of(&self.team_id, &self.the_match, &read, &changed)
         {
+            // other events since: the match read again with it
+            Ok(saved) if saved.events != self.refs => {
+                self.reread();
+                true
+            }
             Ok(saved) => {
                 // files added or removed in between: played too
-                let others = files(&saved) != before;
-                self.profile = Some(saved);
+                let others = files(&saved.profile) != before;
+                self.profile = Some(saved.profile);
                 if others {
                     self.open_player();
                 }
@@ -1589,24 +1592,37 @@ impl VideoScreen {
         }
     }
 
-    /// The paths saved changed meanwhile (the videos collected into the
-    /// archive): read again, from where it was.
-    pub fn reread(&mut self) {
-        let side = match self.of_b {
+    fn side(&self) -> MatchSide {
+        match self.of_b {
             Some(_) => MatchSide::B,
             None => MatchSide::A,
-        };
-        match self.core.video_of(&self.team_id, &self.match_id, side) {
-            Ok((_, StoredProfile::Profile(profile))) => {
+        }
+    }
+
+    /// The match or its video changed meanwhile (the videos collected into
+    /// the archive, another window): read again, from where it was, the
+    /// actions picked still the same touches.
+    pub fn reread(&mut self) {
+        match self
+            .core
+            .seen_video(&self.team_id, &self.match_id, self.side())
+        {
+            Ok(seen) => {
                 let at = self.position();
-                self.profile = Some(profile);
+                let side = self.side().into();
+                if let Some(clips) = &mut self.clips {
+                    clips.events = self.refs.picked(side, &clips.events, &seen.events);
+                }
+                self.the_match = seen.the_match;
+                self.of_b = seen.origins;
+                self.refs = seen.events;
+                self.profile = shown_profile(seen.stored);
                 self.open_player();
                 if let Err(e) = self.load_events() {
                     self.failed = Some(e.to_string());
                 }
                 self.seek(at);
             }
-            Ok(_) => {}
             Err(e) => self.failed = Some(e.to_string()),
         }
     }
@@ -1638,15 +1654,11 @@ impl VideoScreen {
     /// the link goes, at once.
     fn remove_asked(&mut self, i: usize) {
         self.told.clear();
-        let side = match self.of_b {
-            Some(_) => MatchSide::B,
-            None => MatchSide::A,
+        let files = self.files();
+        let Some(file) = files.get(i).cloned() else {
+            return;
         };
-        let removable = self
-            .core
-            .clone()
-            .video_review(self.team_id.clone(), self.match_id.clone(), side, None)
-            .and_then(|review| review.removable_file(u32::try_from(i).unwrap_or(u32::MAX)));
+        let removable = self.core.removable_file_of(&self.match_id, &files, i);
         match removable.map(|file| Removal::of(file.into_iter().collect())) {
             Ok(removal) if removal.files.is_empty() => {
                 self.remove_file(i);
@@ -1655,7 +1667,7 @@ impl VideoScreen {
                 if self.player.is_some() && self.status.as_ref().is_some_and(|s| s.playing) {
                     self.play_pause();
                 }
-                self.removing = Some((i, removal));
+                self.removing = Some((file, removal));
             }
             Err(e) => self.failed = Some(e.to_string()),
         }
@@ -1672,18 +1684,29 @@ impl VideoScreen {
     }
 
     /// The removal confirmed: the file off the match, then deleted when
-    /// asked and warned a second time.
+    /// asked and warned a second time. Always the file asked about,
+    /// wherever it is in the order now: linked to another path meanwhile,
+    /// nothing goes.
     fn confirm_removal(&mut self) {
-        let Some((i, removal)) = &mut self.removing else {
+        let Some((asked, removal)) = &mut self.removing else {
             return;
         };
-        let i = *i;
+        let asked = asked.clone();
         let Some(doomed) = removal.confirm() else {
             return;
         };
         self.removing = None;
+        let at = self
+            .files()
+            .iter()
+            .position(|f| f.id == asked.id && f.path == asked.path);
+        let Some(i) = at else {
+            self.reread();
+            self.failed = Some(self.core.video_changed());
+            return;
+        };
         if self.remove_file(i) {
-            let left = video_removal::delete(doomed);
+            let left = video_removal::delete(&self.core, doomed);
             if !left.is_empty() {
                 self.told.push(Told::NotDeleted(left));
             }
@@ -2057,14 +2080,15 @@ impl VideoScreen {
     /// (`VideoReview::relink_in`), then played from where they are.
     fn relink_in(&mut self, folder: &Path) {
         self.told.clear();
-        let side = match self.of_b {
-            Some(_) => MatchSide::B,
-            None => MatchSide::A,
-        };
         let relinked = self
             .core
             .clone()
-            .video_review(self.team_id.clone(), self.match_id.clone(), side, None)
+            .video_review(
+                self.team_id.clone(),
+                self.match_id.clone(),
+                self.side(),
+                None,
+            )
             .and_then(|review| review.relink_in(folder));
         match relinked {
             Ok(relinked) => {
@@ -3859,6 +3883,78 @@ pub(crate) mod screen_tests {
         assert!(saved(&screen).is_empty() && screen.told.is_empty());
         assert!(!held.exists());
         assert!(dir.path().join("held.mp4.trashed").is_file() || cfg!(windows));
+    }
+
+    /// Another window moves, relinks or takes the file between the question
+    /// and the answer: only the file asked about goes, and none still used.
+    #[test]
+    fn only_the_file_asked_about_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"video").unwrap();
+            path
+        };
+        let (a, b) = (held("a.mp4"), held("b.mp4"));
+        let mut screen = with_file(&dir, "a.mp4");
+        screen.update(Message::Chosen(vec![b.clone()]));
+        assert_eq!(saved(&screen), ["a.mp4", "b.mp4"]);
+        let other = |screen: &VideoScreen| {
+            let (team, m) = (screen.team_id.clone(), screen.match_id.clone());
+            let folder = dir.path().to_path_buf();
+            VideoScreen::new(screen.core.clone(), folder, team, m, MatchSide::A).unwrap()
+        };
+        let confirm = |screen: &mut VideoScreen| {
+            screen.update(Message::ToggleRemoved);
+            screen.update(Message::ConfirmRemoval);
+            screen.update(Message::ConfirmRemoval);
+        };
+        let there = |screen: &VideoScreen| {
+            let files = saved(&other(screen));
+            assert!(
+                files.iter().all(|f| dir.path().join(f).is_file()),
+                "{files:?}"
+            );
+            files
+        };
+        // moved before the question, and again after it
+        other(&screen).update(Message::MoveFile(1, true));
+        screen.update(Message::RemoveFile(0));
+        assert_eq!(
+            screen.removing.as_ref().unwrap().1.files[0].video.path,
+            "a.mp4"
+        );
+        other(&screen).update(Message::MoveFile(1, true));
+        other(&screen).update(Message::MoveFile(1, true));
+        confirm(&mut screen);
+        assert_eq!(there(&screen), ["b.mp4"]);
+        assert!(!a.exists() && b.is_file());
+
+        // linked to another path after the question
+        let c = held("c.mp4");
+        screen.update(Message::RemoveFile(0));
+        let mut second = other(&screen);
+        let files = second.files();
+        second.save_files(vec![VideoFile {
+            path: "c.mp4".into(),
+            ..files[0].clone()
+        }]);
+        confirm(&mut screen);
+        assert!(screen.failed.is_some());
+        assert_eq!(there(&screen), ["c.mp4"]);
+        assert_eq!(saved(&screen), ["c.mp4"]);
+        assert!(b.is_file() && c.is_file());
+
+        // taken by another match after the question
+        let (core, team, m) = imported(&dir);
+        screen.failed = None;
+        screen.update(Message::RemoveFile(0));
+        VideoScreen::new(core, dir.path().to_path_buf(), team, m, MatchSide::A)
+            .unwrap()
+            .update(Message::Chosen(vec![c.clone()]));
+        confirm(&mut screen);
+        assert!(there(&screen).is_empty() && c.is_file());
+        assert!(matches!(&screen.told[..], [Told::NotDeleted(left)] if left.len() == 1));
     }
 
     /// The files already of the match copied when asked: only the ones

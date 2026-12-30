@@ -32,7 +32,9 @@ use crate::{
         rows::{seen_sql, set_rows},
         sqlite,
     },
-    video::{PendingIdentity, Repoint, StoredProfile, VideoProfile, VideoProfiles, VideoUse},
+    video::{
+        PendingIdentity, ReadVideo, Repoint, StoredProfile, VideoProfile, VideoProfiles, VideoUse,
+    },
     video_copy::Content,
 };
 use async_trait::async_trait;
@@ -46,14 +48,8 @@ pub struct SqliteVideoProfiles(pub Database);
 #[async_trait]
 impl VideoProfiles for SqliteVideoProfiles {
     async fn read(&self, team_id: &Uuid, match_id: &str) -> Result<StoredProfile, AppError> {
-        self.0.read(|tx| {
-            let id = match_of(tx, team_id, match_id)?;
-            let events = EventRefs::of(&set_rows(tx, id)?);
-            Ok(match video_rows(tx, id)? {
-                Some(rows) => StoredProfile::Profile(rows.profile(&events)),
-                None => StoredProfile::Missing,
-            })
-        })
+        self.0
+            .read(|tx| stored_video(tx, team_id, match_id).map(|(stored, _)| stored))
     }
 
     async fn uses(&self) -> Result<Vec<VideoUse>, AppError> {
@@ -159,16 +155,25 @@ impl VideoProfiles for SqliteVideoProfiles {
         team_id: &Uuid,
         match_id: &str,
         file_id: &Uuid,
+        past: &Uuid,
         earlier: bool,
-    ) -> Result<(), AppError> {
+    ) -> Result<ReadVideo, AppError> {
         self.0.write(|tx| {
             let id = match_of(tx, team_id, match_id)?;
             let listed: Vec<(Uuid, String)> = saved_files(tx, id)?
                 .into_iter()
                 .map(|f| (f.id, f.position))
                 .collect();
-            if !listed.iter().any(|(id, _)| id == file_id) {
-                return Err(not_found(&format!("file {file_id} of match {match_id}")));
+            let (first, second) = match earlier {
+                true => (past, file_id),
+                false => (file_id, past),
+            };
+            let near = listed
+                .iter()
+                .zip(listed.iter().skip(1))
+                .any(|((a, _), (b, _))| a == first && b == second);
+            if !near {
+                return Err(AppError::Changed(format!("video of match {match_id}")));
             }
             place_moved(&listed, file_id, earlier).map_or(Ok(()), |position| {
                 tx.execute(
@@ -177,7 +182,8 @@ impl VideoProfiles for SqliteVideoProfiles {
                 )
                 .map(|_| ())
                 .map_err(sqlite)
-            })
+            })?;
+            read_video(tx, id)
         })
     }
 
@@ -185,27 +191,49 @@ impl VideoProfiles for SqliteVideoProfiles {
         &self,
         team_id: &Uuid,
         match_id: &str,
-        read: &VideoProfile,
+        read: &ReadVideo,
         profile: &VideoProfile,
-    ) -> Result<VideoProfile, AppError> {
+    ) -> Result<ReadVideo, AppError> {
         self.0.write(|tx| {
             let id = match_of(tx, team_id, match_id)?;
-            let events = EventRefs::of(&set_rows(tx, id)?);
-            let saved = || {
-                video_rows(tx, id)
-                    .map(|rows| rows.map_or_else(VideoProfile::default, |r| r.profile(&events)))
-            };
-            let profile = VideoProfile::merged(read, profile, &saved()?)
-                .ok_or_else(|| AppError::Changed(format!("video of match {match_id}")))?;
+            let now = read_video(tx, id)?;
+            // of events that were there when it was read
+            VideoRows::of(profile, id, &read.events)?;
+            let profile = VideoProfile::retold(&read.profile, profile, |event| {
+                read.events.retold(event, &now.events)
+            })
+            .and_then(|(read, mine)| VideoProfile::merged(&read, &mine, &now.profile))
+            .ok_or_else(|| AppError::Changed(format!("video of match {match_id}")))?;
             write_video(
                 tx,
-                &VideoRows::of(&profile, id, &events)?,
-                &events,
+                &VideoRows::of(&profile, id, &now.events)?,
+                &now.events,
                 self.0.ids(),
             )?;
-            saved()
+            read_video(tx, id)
         })
     }
+}
+
+/// The video of the match as saved, an empty one without, and its events.
+fn read_video(tx: &Transaction, id: Uuid) -> Result<ReadVideo, AppError> {
+    let events = EventRefs::of(&set_rows(tx, id)?);
+    let profile = video_rows(tx, id)?.map_or_else(VideoProfile::default, |r| r.profile(&events));
+    Ok(ReadVideo { profile, events })
+}
+
+/// The profile of the match of team A `team_id`, if any, and its events.
+pub(crate) fn stored_video(
+    tx: &Transaction,
+    team_id: &Uuid,
+    match_id: &str,
+) -> Result<(StoredProfile, EventRefs), AppError> {
+    let id = match_of(tx, team_id, match_id)?;
+    let events = EventRefs::of(&set_rows(tx, id)?);
+    let stored = video_rows(tx, id)?.map_or(StoredProfile::Missing, |rows| {
+        StoredProfile::Profile(rows.profile(&events))
+    });
+    Ok((stored, events))
 }
 
 /// The id of the match of team A `team_id`, neither removed.

@@ -744,6 +744,25 @@ impl EventRefs {
     pub fn event_ref(&self, id: Uuid) -> Option<EventRef> {
         self.by_id.get(&id).copied()
     }
+
+    /// The event told here by `event`, as `now` tells it.
+    pub fn retold(&self, event: EventRef, now: &EventRefs) -> Option<EventRef> {
+        self.id(event).and_then(|id| now.event_ref(id))
+    }
+
+    /// The events `picked` here in the stream of `side`, as the same stream
+    /// has them `now`; the ones gone left out.
+    pub fn picked(&self, side: Side, picked: &[EventRef], now: &EventRefs) -> Vec<EventRef> {
+        let ids: Vec<Uuid> = picked
+            .iter()
+            .filter_map(|e| self.id(EventRef { side, ..*e }))
+            .collect();
+        now.by_ref
+            .iter()
+            .filter(|((of, ..), id)| *of == side && ids.contains(id))
+            .map(|((_, set_number, index), _)| EventRef::of_a(*set_number, *index))
+            .collect()
+    }
 }
 
 /// The video of a match with its files and its corrections: the

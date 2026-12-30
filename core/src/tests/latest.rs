@@ -3,7 +3,10 @@
 //! the end of `sqlite_sides_tests`.
 
 use crate::{
-    domain::{Side, adapters::SetRows},
+    domain::{
+        Side,
+        adapters::{EventRefs, SetRows},
+    },
     errors::AppError,
     providers::{
         set_writer::{SetRead, SetWriter},
@@ -13,7 +16,7 @@ use crate::{
     },
     rally::Touches,
     shapes::{enums::TeamSideEnum, r#match::MatchEntry, set::SetEntry, snapshot::EventEntry},
-    video::{StoredProfile, VideoProfile, VideoProfiles},
+    video::{ReadVideo, StoredProfile, VideoProfile, VideoProfiles},
 };
 use uuid::Uuid;
 
@@ -57,13 +60,23 @@ impl SqliteVideoProfiles {
         match_id: &str,
         profile: &VideoProfile,
     ) -> Result<(), AppError> {
-        let now = match self.read(team_id, match_id).await? {
-            StoredProfile::Profile(now) => now,
-            StoredProfile::Missing | StoredProfile::Newer(_) => VideoProfile::default(),
-        };
+        let now = self.seen_now(team_id, match_id).await?;
         self.write(team_id, match_id, &now, profile)
             .await
             .map(|_| ())
+    }
+
+    /// The video as a screen opened now reads it.
+    pub async fn seen_now(&self, team_id: &Uuid, match_id: &str) -> Result<ReadVideo, AppError> {
+        let profile = match self.read(team_id, match_id).await? {
+            StoredProfile::Profile(now) => now,
+            StoredProfile::Missing | StoredProfile::Newer(_) => VideoProfile::default(),
+        };
+        let sets = self.0.read(|tx| set_rows(tx, match_uuid(match_id)?))?;
+        Ok(ReadVideo {
+            profile,
+            events: EventRefs::of(&sets),
+        })
     }
 }
 

@@ -644,12 +644,15 @@ impl TeamScreen {
         };
         match (deleted, mode) {
             (Ok(()), Mode::Delete(Deletion::Team(..))) => {
-                self.not_deleted = video_removal::not_deleted(&video_removal::delete(doomed), s);
+                self.not_deleted =
+                    video_removal::not_deleted(&video_removal::delete(&self.core, doomed), s);
                 Outcome::Back
             }
             (deleted, _) => {
                 self.error = match deleted {
-                    Ok(()) => video_removal::not_deleted(&video_removal::delete(doomed), s),
+                    Ok(()) => {
+                        video_removal::not_deleted(&video_removal::delete(&self.core, doomed), s)
+                    }
                     Err(e) => Some(e.to_string()),
                 };
                 self.reload();

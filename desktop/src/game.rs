@@ -262,7 +262,8 @@ impl MatchScreen {
             .delete_match(self.team_id.clone(), self.match_id.clone())
         {
             Ok(()) => {
-                self.not_deleted = video_removal::not_deleted(&video_removal::delete(doomed), s);
+                self.not_deleted =
+                    video_removal::not_deleted(&video_removal::delete(&self.core, doomed), s);
                 Outcome::Deleted
             }
             Err(e) => {

@@ -25,7 +25,7 @@
 //! an event at a moment of it, or by shifting it.
 
 use crate::{
-    domain::Side,
+    domain::{Side, adapters::EventRefs},
     errors::AppError,
     merge::{merged, woven},
     shapes::r#match::MatchEntry,
@@ -172,6 +172,30 @@ impl VideoProfile {
         }
     }
 
+    /// The profiles `read` and `mine`, made from it, with their events as
+    /// `now` tells them, those gone since left out. `None` when what `mine`
+    /// changed is of an event gone: another one may have its place.
+    pub fn retold(
+        read: &Self,
+        mine: &Self,
+        now: impl Fn(EventRef) -> Option<EventRef>,
+    ) -> Option<(Self, Self)> {
+        let gone = |event: EventRef| now(event).is_none();
+        // back to the sync found by itself: of no event
+        let automatic = mine.anchor.is_none() && mine.corrections.is_empty();
+        let corrected = read
+            .corrections
+            .iter()
+            .chain(&mine.corrections)
+            .any(|c| gone(c.event) && read.correction(c.event) != mine.correction(c.event));
+        let tied = mine.anchor != read.anchor
+            && mine.anchor.as_ref().and_then(|a| a.event).is_some_and(gone);
+        match !automatic && (corrected || tied) {
+            true => None,
+            false => Some((read.with_events(&now), mine.with_events(&now))),
+        }
+    }
+
     /// The profile `mine`, made from the one `read`, on the one saved
     /// `now`: only what was changed changes, whatever was added, removed or
     /// moved in between stays so. `None` when the same thing was changed to
@@ -221,6 +245,18 @@ fn merged_corrections(
         .collect()
 }
 
+/// Whether the file is still as `read`, but for what was learned of it.
+fn same_file(read: &VideoFile, now: &VideoFile) -> bool {
+    fn learned<T: PartialEq>(read: &Option<T>, now: &Option<T>) -> bool {
+        read.is_none() || read == now
+    }
+    read.path == now.path
+        && read.start == now.start
+        && learned(&read.name, &now.name)
+        && learned(&read.size, &now.size)
+        && learned(&read.sha256, &now.sha256)
+}
+
 fn merged_files(
     read: &[VideoFile],
     mine: &[VideoFile],
@@ -245,6 +281,16 @@ fn merged_files(
         files.iter().find(|f| id.is_some() && f.id == id).cloned()
     };
     let there = |files: &[VideoFile], f: &VideoFile| of(files, f.id).is_some();
+    // removed by one and changed by the other, whoever came first: what was
+    // only learned of it (its name, what it is) doesn't count
+    let clash = |one: &[VideoFile], other: &[VideoFile]| {
+        read.iter().any(|r| {
+            !there(one, r) && of(other, r.id).is_some_and(|changed| !same_file(r, &changed))
+        })
+    };
+    if clash(&mine, now) || clash(now, &mine) {
+        return None;
+    }
     // added by both, each with an id of its own: the one saved
     let twice = |f: &VideoFile| {
         let added = |n: &&VideoFile| !there(read, n) && n.path == f.path;
@@ -270,13 +316,9 @@ fn merged_files(
         })
         .chain(
             mine.iter()
-                .filter(|f| !there(now, f) && !twice(f))
-                .filter_map(|f| match of(read, f.id) {
-                    None => Some(Some(f.clone())),
-                    // removed in between: it doesn't come back, nor does
-                    // its change
-                    Some(read) => (read != *f).then_some(None),
-                }),
+                // one removed in between doesn't come back
+                .filter(|f| !there(now, f) && !there(read, f) && !twice(f))
+                .map(|f| Some(f.clone())),
         )
         .collect::<Option<_>>()?;
     // the order: of who moved a file, the others each after the one before it
@@ -395,6 +437,25 @@ pub enum StoredProfile {
     /// Written by a newer version: not read, and not to overwrite.
     Newer(u8),
     Profile(VideoProfile),
+}
+
+/// A profile as it was read, with the events its references told then: an
+/// index may be of another event later.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReadVideo {
+    pub profile: VideoProfile,
+    pub events: EventRefs,
+}
+
+/// A match as one of its sides sees it with its video, read together.
+#[derive(Debug, Clone)]
+pub struct SeenVideo {
+    pub the_match: MatchEntry,
+    pub stored: StoredProfile,
+    pub events: EventRefs,
+    /// seen by B: for each of its events the one of A of the same touch
+    /// (`MatchRows::origins_of_b`)
+    pub origins: Option<Vec<(u8, Vec<Option<usize>>)>>,
 }
 
 /// A file of the video of a match, with what tells the match.
@@ -528,28 +589,31 @@ pub trait VideoProfiles: Send + Sync {
     /// other files.
     async fn identify(&self, paths: &[String], content: &Content) -> Result<usize, AppError>;
 
-    /// Moves the file one place earlier or later: only it changes place, so
-    /// what's synced is the file the user moved.
+    /// Moves the file past the one next to it, `past`: only it changes
+    /// place, so what's synced is the file the user moved. The video as it
+    /// is then; `AppError::Changed`, nothing saved, when they aren't one
+    /// after the other any more.
     async fn move_file(
         &self,
         team_id: &Uuid,
         match_id: &str,
         file_id: &Uuid,
+        past: &Uuid,
         earlier: bool,
-    ) -> Result<(), AppError>;
+    ) -> Result<ReadVideo, AppError>;
 
     /// Saves the profile of the match of team A `team_id`, made from the
     /// one `read`: only what was changed is written, on the profile saved
     /// now (`VideoProfile::merged`), told as it is then. The same thing
-    /// changed in between to something else: `AppError::Changed`, nothing
-    /// saved.
+    /// changed in between to something else, or of an event gone since
+    /// (`VideoProfile::retold`): `AppError::Changed`, nothing saved.
     async fn write(
         &self,
         team_id: &Uuid,
         match_id: &str,
-        read: &VideoProfile,
+        read: &ReadVideo,
         profile: &VideoProfile,
-    ) -> Result<VideoProfile, AppError>;
+    ) -> Result<ReadVideo, AppError>;
 }
 
 /// The extensions of a video, the raw one of a recording cut short too.

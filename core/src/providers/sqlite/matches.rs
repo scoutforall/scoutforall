@@ -29,6 +29,7 @@ use crate::{
             training::check_match,
             update_row,
             venues::find_or_create,
+            video::stored_video,
         },
     },
     shapes::{
@@ -41,6 +42,7 @@ use crate::{
         team::TeamEntry,
         technique::TechniqueEnum,
     },
+    video::SeenVideo,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
@@ -130,27 +132,63 @@ impl SqliteMatchReader {
         team: &TeamEntry,
         match_id: &str,
     ) -> Result<Option<MatchEntry>, AppError> {
+        self.db.read(|tx| self.entry_of_b(tx, team, match_id))
+    }
+
+    fn entry_of_b(
+        &self,
+        tx: &Transaction,
+        team: &TeamEntry,
+        match_id: &str,
+    ) -> Result<Option<MatchEntry>, AppError> {
         let id = match_uuid(match_id)?;
-        self.db.read(|tx| {
-            let rows = match_rows(tx, id)?
-                .filter(|rows| rows.row.team_a == team.id)
-                .ok_or_else(|| not_found(&format!("match {match_id} of team {}", team.id)))?;
-            match (rows.row.scouting, &rows.row.team_b) {
-                (ScoutingMode::Both, TeamRef::Team(b)) if live_team(tx, *b)? => {
-                    rows.sets
-                        .iter()
-                        .filter(|s| !s.row.deleted)
-                        .try_for_each(|s| s.sides(rows.row.max_substitutions).map(|_| ()))?;
-                    let team_b = read_team(tx, b)?;
-                    rows.entry_of_b(team, &team_b)?
-                        .map(|entry| {
-                            numbered(entry.sets.clone(), &self.language, match_id)
-                                .map(|sets| MatchEntry { sets, ..entry })
-                        })
-                        .transpose()
-                }
-                _ => Ok(None),
+        let rows = match_rows(tx, id)?
+            .filter(|rows| rows.row.team_a == team.id)
+            .ok_or_else(|| not_found(&format!("match {match_id} of team {}", team.id)))?;
+        match (rows.row.scouting, &rows.row.team_b) {
+            (ScoutingMode::Both, TeamRef::Team(b)) if live_team(tx, *b)? => {
+                rows.sets
+                    .iter()
+                    .filter(|s| !s.row.deleted)
+                    .try_for_each(|s| s.sides(rows.row.max_substitutions).map(|_| ()))?;
+                let team_b = read_team(tx, b)?;
+                rows.entry_of_b(team, &team_b)?
+                    .map(|entry| {
+                        numbered(entry.sets.clone(), &self.language, match_id)
+                            .map(|sets| MatchEntry { sets, ..entry })
+                    })
+                    .transpose()
             }
+            _ => Ok(None),
+        }
+    }
+
+    /// The match of team A `team_id` as the side sees it (`read_of_b`),
+    /// with its video and what tells its events, all read together. `None`
+    /// for B of a match it isn't told of.
+    pub fn with_video(
+        &self,
+        team_id: &Uuid,
+        match_id: &str,
+        side: Side,
+    ) -> Result<Option<SeenVideo>, AppError> {
+        self.db.read(|tx| {
+            let team = read_team(tx, team_id)?;
+            let the_match = match side {
+                Side::A => Some(self.entry(tx, &team, match_id)?.0),
+                Side::B => self.entry_of_b(tx, &team, match_id)?,
+            };
+            let origins = match side {
+                Side::A => None,
+                Side::B => match_rows(tx, match_uuid(match_id)?)?.map(|rows| rows.origins_of_b()),
+            };
+            let (stored, events) = stored_video(tx, team_id, match_id)?;
+            Ok(the_match.map(|the_match| SeenVideo {
+                the_match,
+                stored,
+                events,
+                origins,
+            }))
         })
     }
 
@@ -225,6 +263,25 @@ impl SqliteMatchReader {
                 TeamRef::Team(b) if live_team(tx, b)? => Ok(rows.origins_of_b()),
                 _ => Ok(vec![]),
             }
+        })
+    }
+
+    /// Team A `team_id`, with all its players, its match and the `details`
+    /// of it, read together: what its form is made of, and what
+    /// `MatchWriter::edit` checks.
+    pub fn for_form(
+        &self,
+        team_id: &Uuid,
+        match_id: &str,
+    ) -> Result<(TeamEntry, MatchEntry, Match, Option<Competition>), AppError> {
+        self.db.read(|tx| {
+            let team = read_team(tx, team_id)?;
+            let (entry, _) = self.entry(tx, &team, match_id)?;
+            let row = match_rows(tx, match_uuid(match_id)?)?
+                .map(|rows| rows.row)
+                .ok_or_else(|| not_found(&format!("match {match_id} of team {team_id}")))?;
+            let (row, competition) = told(tx, row)?;
+            Ok((team, entry, row, competition))
         })
     }
 

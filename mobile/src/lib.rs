@@ -23,7 +23,7 @@ use scout4all_core::{
     competition_form::{CompetitionForm, CompetitionFormError},
     db,
     detail::{Breakdown, FUNDAMENTALS, ServePath, Tone, by_player, by_rotation_in},
-    domain::{CompetitionFormat, ScoutingMode, Side as ScoutSide, Stage},
+    domain::{Competition, CompetitionFormat, Match, ScoutingMode, Side as ScoutSide, Stage},
     dvw::{
         self,
         import::{
@@ -124,7 +124,10 @@ use scout4all_core::{
     touch_edit::TouchEdit,
     training::totals::Scope as TrainingScope,
     trend::{Replay, Series, TrendPoint},
-    video::{EventRef, Repoint, StoredProfile, VideoProfile, VideoProfiles, VideoUse, place},
+    video::{
+        EventRef, ReadVideo, Repoint, SeenVideo, StoredProfile, VideoProfile, VideoProfiles,
+        VideoUse, place,
+    },
 };
 use sender::{FIRST_RETRY, LAST_RETRY, UploadSender};
 use serde::{Deserialize, Serialize};
@@ -1521,6 +1524,15 @@ pub enum MatchSide {
     #[default]
     A,
     B,
+}
+
+impl From<MatchSide> for ScoutSide {
+    fn from(side: MatchSide) -> Self {
+        match side {
+            MatchSide::A => ScoutSide::A,
+            MatchSide::B => ScoutSide::B,
+        }
+    }
 }
 
 /// Team A of a match seen by B: the team that scouted it.
@@ -4102,12 +4114,28 @@ impl Scout4All {
         match_id: &str,
         side: MatchSide,
     ) -> Result<(MatchEntry, StoredProfile), MobileError> {
-        let m = self.read_match_of(team_id, match_id, side)?;
-        let profile = self
-            .runtime
-            .block_on(self.videos.read(&self.read_team(team_id)?.id, &m.id))
-            .map_err(|e| unreadable(&e, self.language.labels().unreadable_match))?;
-        Ok((m, profile))
+        self.seen_video(team_id, match_id, side)
+            .map(|seen| (seen.the_match, seen.stored))
+    }
+
+    /// `video_of` with what tells its events, all read together: a screen
+    /// open on it holds them, and gives them back saving (`save_video_of`).
+    pub fn seen_video(
+        &self,
+        team_id: &str,
+        match_id: &str,
+        side: MatchSide,
+    ) -> Result<SeenVideo, MobileError> {
+        let labels = self.language.labels();
+        let mut seen = self
+            .match_reader
+            .with_video(&parse_id(team_id)?, match_id, side.into())
+            .map_err(|e| unreadable(&e, labels.unreadable_match))?
+            .ok_or_else(|| MobileError::Failed {
+                reason: labels.one_side_only.to_string(),
+            })?;
+        name_the_removed(&mut seen.the_match.team, labels);
+        Ok(seen)
     }
 
     /// The events of the match, set by set, and where each is in its
@@ -4214,52 +4242,64 @@ impl Scout4All {
     /// theirs was made from (`save_video_of`).
     pub fn save_video(&self, m: &MatchEntry, profile: &VideoProfile) -> Result<(), MobileError> {
         let team = m.team.id.to_string();
-        let now = match self.video_of(&team, &m.id, MatchSide::A)?.1 {
-            StoredProfile::Profile(now) => now,
-            StoredProfile::Missing | StoredProfile::Newer(_) => VideoProfile::default(),
+        let now = self.seen_video(&team, &m.id, MatchSide::A)?;
+        let now = ReadVideo {
+            profile: match now.stored {
+                StoredProfile::Profile(now) => now,
+                StoredProfile::Missing | StoredProfile::Newer(_) => VideoProfile::default(),
+            },
+            events: now.events,
         };
         self.save_video_of(&team, m, &now, profile).map(|_| ())
     }
 
-    /// The file `file_id` of the video of the match of team A `team_id` one
-    /// place earlier or later.
+    /// The file `file_id` of the video of the match of team A `team_id`
+    /// moved past the one next to it; the video as it's saved then.
     pub(crate) fn move_video_file(
         &self,
         team_id: &str,
         m: &MatchEntry,
         file_id: &Uuid,
+        past: &Uuid,
         earlier: bool,
-    ) -> Result<(), MobileError> {
+    ) -> Result<ReadVideo, MobileError> {
         self.runtime
             .block_on(
                 self.videos
-                    .move_file(&self.read_team(team_id)?.id, &m.id, file_id, earlier),
+                    .move_file(&parse_id(team_id)?, &m.id, file_id, past, earlier),
             )
-            .map_err(failed)
+            .map_err(|e| self.video_error(e))
+    }
+
+    /// What is told when the video changed elsewhere meanwhile.
+    pub fn video_changed(&self) -> String {
+        self.language.labels().video_changed.to_string()
+    }
+
+    fn video_error(&self, e: AppError) -> MobileError {
+        MobileError::Failed {
+            reason: match e {
+                AppError::Changed(_) => self.video_changed(),
+                e => e.to_string(),
+            },
+        }
     }
 
     /// Saves the profile of the video, made from the one `read`, of the
     /// match of team A `team_id`, as either side sees it (the profile is
     /// A's: the match of B has B's team); as it's saved now, with what
-    /// changed in between (`VideoProfiles::write`).
+    /// changed in between (`VideoProfiles::write`): with other events than
+    /// the ones `read`, the match is to be read again too.
     pub fn save_video_of(
         &self,
         team_id: &str,
         m: &MatchEntry,
-        read: &VideoProfile,
+        read: &ReadVideo,
         profile: &VideoProfile,
-    ) -> Result<VideoProfile, MobileError> {
+    ) -> Result<ReadVideo, MobileError> {
         self.runtime
-            .block_on(
-                self.videos
-                    .write(&self.read_team(team_id)?.id, &m.id, read, profile),
-            )
-            .map_err(|e| MobileError::Failed {
-                reason: match e {
-                    AppError::Changed(_) => self.language.labels().video_changed.to_string(),
-                    e => e.to_string(),
-                },
-            })
+            .block_on(self.videos.write(&parse_id(team_id)?, &m.id, read, profile))
+            .map_err(|e| self.video_error(e))
     }
 }
 
@@ -5798,8 +5838,7 @@ impl Scout4All {
 
     /// The form of a match of the team, to edit it.
     pub fn match_form(&self, team_id: String, match_id: String) -> Result<MatchForm, MobileError> {
-        let m = self.read_match(&team_id, &match_id)?;
-        let (row, competition) = self.match_reader.details(&m.team, &match_id)?;
+        let (_, m, row, competition) = self.match_of_form(&team_id, &match_id)?;
         Ok(MatchForm::of(&m, &row, competition.as_ref()))
     }
 
@@ -7409,6 +7448,22 @@ impl Scout4All {
         }
     }
 
+    /// What the form of the match is made of (`SqliteMatchReader::for_form`).
+    fn match_of_form(
+        &self,
+        team_id: &str,
+        match_id: &str,
+    ) -> Result<(TeamEntry, MatchEntry, Match, Option<Competition>), MobileError> {
+        let labels = self.language.labels();
+        let (mut team, mut m, row, competition) = self
+            .match_reader
+            .for_form(&parse_id(team_id)?, match_id)
+            .map_err(|e| unreadable(&e, labels.unreadable_match))?;
+        name_the_removed(&mut team, labels);
+        name_the_removed(&mut m.team, labels);
+        Ok((team, m, row, competition))
+    }
+
     /// See `edit_match`; without `read`, whatever is there now.
     fn match_edited(
         &self,
@@ -7418,11 +7473,7 @@ impl Scout4All {
         form: MatchForm,
     ) -> Result<String, MobileError> {
         self.settled(|| {
-            let team = self.read_team(&team_id)?;
-            let m = self
-                .runtime
-                .block_on(self.match_reader.read_single(&team, &match_id))?;
-            let (row, competition) = self.match_reader.details(&team, &match_id)?;
+            let (team, m, row, competition) = self.match_of_form(&team_id, &match_id)?;
             let form = match &read {
                 Some(read) => {
                     let now = MatchForm::of(&m, &row, competition.as_ref());
@@ -10439,6 +10490,45 @@ pub(crate) mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(read(), now);
+    }
+
+    /// A form left open that changes the round: the notes, the date and the
+    /// substitutions saved since stay.
+    #[test]
+    fn a_form_of_a_match_left_open_keeps_what_was_saved_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let team = app.save_team(None, form("Cortona")).unwrap();
+        let ids: Vec<Uuid> = (1..=8)
+            .map(|n| {
+                let new = player(&format!("P{n}"), &n.to_string());
+                parse_id(&app.save_player(team.clone(), None, new, false).unwrap()).unwrap()
+            })
+            .collect();
+        let of = |n: u32| MatchForm {
+            notes: format!("nota {n}"),
+            roster: Some(ids.clone()),
+            ..match_form(
+                "Arezzo",
+                &format!("2026-10-{:02}T18:00:00+02:00", 10 + n),
+                &(6 + n).to_string(),
+            )
+        };
+        let m = app.save_match(team.clone(), None, of(0)).unwrap();
+        let read = || app.match_form(team.clone(), m.clone()).unwrap();
+        app.save_match(team.clone(), Some(m.clone()), of(1))
+            .unwrap();
+        let was = read();
+        app.save_match(team.clone(), Some(m.clone()), of(2))
+            .unwrap();
+        let round = MatchForm {
+            round: "3".into(),
+            ..was.clone()
+        };
+        app.edit_match(team.clone(), m.clone(), was, round).unwrap();
+        let now = read();
+        assert_eq!((now.notes, now.date), (of(2).notes, of(2).date));
+        assert_eq!((now.max_substitutions, now.round), ("8".into(), "3".into()));
     }
 
     /// Two forms open on the same match: the notes of one, the round and

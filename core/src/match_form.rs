@@ -253,10 +253,11 @@ impl MatchForm {
     pub fn of(m: &MatchEntry, row: &Match, competition: Option<&Competition>) -> Self {
         Self {
             opponent: m.opponent.clone(),
-            date: Some(m.date),
+            // what `MatchWriter::edit` checks is still so
+            date: Some(row.start),
             home: row.home == Home::A,
-            max_substitutions: m.max_substitutions.to_string(),
-            notes: m.notes.clone(),
+            max_substitutions: row.max_substitutions.to_string(),
+            notes: row.notes.clone(),
             roster: Some(m.roster.clone()).filter(|r| !r.is_empty()),
             opponent_team: match row.team_b {
                 TeamRef::Team(id) => Some(id),
