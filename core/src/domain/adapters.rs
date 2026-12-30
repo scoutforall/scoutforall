@@ -21,7 +21,7 @@
 //!   reference to an event no longer among them (undone, of a removed set,
 //!   of B) is left out: the anchor keeps its time, the correction goes.
 
-use crate::ids::NewId;
+use crate::ids::{self, NewId};
 use crate::{
     domain::{
         Event, Home, LegacyId, Match, MatchSet, MatchVideo, MatchVideoFile, Membership, Person,
@@ -432,6 +432,19 @@ impl SetRows {
             }],
             events,
         })
+    }
+
+    /// The set as an import makes it: the ids of its events come from their
+    /// places, the same whoever imports it (`ids::event`).
+    pub fn placed(self) -> Self {
+        let events = self.events.into_iter().map(|e| Event {
+            id: ids::event(e.match_id, e.set_number, e.seq),
+            ..e
+        });
+        SetRows {
+            events: events.collect(),
+            ..self
+        }
     }
 
     /// A set of match `match_id` scouted on both sides: the starts of A

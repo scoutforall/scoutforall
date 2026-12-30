@@ -186,6 +186,9 @@ impl AppError {
             AppError::Training(e) => e.message(labels),
             AppError::Form(e) => e.message(labels),
             AppError::Match(MatchError::SetChanged(_)) => labels.set_changed.to_string(),
+            AppError::Match(MatchError::MatchAlreadyExists(_)) => {
+                labels.match_already_exists.to_string()
+            }
             other => other.to_string(),
         }
     }

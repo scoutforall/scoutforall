@@ -64,6 +64,7 @@ use scout4all_core::{
             Database,
             archive::{self as archives, Imported, Kind, Preview},
             competitions::SqliteCompetitions,
+            dvw_import,
             legacy_archive::{self, Opened, import_legacy_match, import_legacy_team},
             matches::{SeenByB, SqliteMatchReader, SqliteMatchWriter},
             persons::SqlitePersons,
@@ -6628,10 +6629,8 @@ impl Scout4All {
             &team,
             &opponent,
             &plan,
-            &self.team_writer,
-            &self.match_reader,
-            &self.match_writer,
-            &*self.set_writer,
+            &self.db,
+            &self.language,
             &*self.finished_matches(),
             self.clock.utc(),
         ))?;
@@ -7393,7 +7392,8 @@ impl Scout4All {
             },
         };
         let side = choice.side.into();
-        let team = team_plan(file, side, team_choice, &self.new_id).map_err(|e| match e {
+        let taken = dvw_import::taken(&self.db)?;
+        let team = team_plan(file, side, team_choice, &taken).map_err(|e| match e {
             // shown next to its field, as by the form of a team
             TeamIssue::Incomplete(missing) => MobileError::InvalidTeam {
                 field: missing.into(),
@@ -7410,7 +7410,7 @@ impl Scout4All {
             (DvwOpponent::NewTeam { country }, _) => DvwOpponentChoice::New { country: *country },
             (DvwOpponent::Name | DvwOpponent::Team { .. }, _) => DvwOpponentChoice::Name,
         };
-        let opponent = opponent_plan(file, side, &team.team, opponent_choice, &self.new_id)
+        let opponent = opponent_plan(file, side, &team.team, opponent_choice, &taken)
             .map_err(|e| failed(e.describe(labels)))?;
         let date = match_date(file, day, self.clock.offset());
         let plan = match_plan(

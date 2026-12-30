@@ -86,7 +86,7 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 use zip::CompressionMethod::Deflated;
 
@@ -201,6 +201,18 @@ pub struct Imported {
     pub training: TrainingMerged,
     /// what came back with a team removed here
     pub back: Back,
+    /// the players added whose number someone here had
+    pub renumbered: Vec<Renumbered>,
+}
+
+/// A player added to a team with the first free number: someone there has
+/// the one of the archive, and keeps it. Only of the team: in the matches
+/// played the numbers stay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renumbered {
+    pub name: String,
+    pub from: u8,
+    pub to: u8,
 }
 
 /// What came back with the teams removed here that the archive has.
@@ -323,6 +335,16 @@ impl Imported {
         .into_iter()
         .filter(|(_, count)| *count > 0)
         .map(|(label, count)| format!("{label}: {count}"))
+        .chain((!self.renumbered.is_empty()).then(|| {
+            let players: Vec<String> = self
+                .renumbered
+                .iter()
+                .map(|r| format!("{} {} → {}", r.name, r.from, r.to))
+                .collect();
+            labels
+                .import_numbers_changed
+                .replace("{}", &players.join(", "))
+        }))
         .collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
@@ -955,7 +977,7 @@ pub(crate) fn merge_staged(
         merge(tx, "venues", of("venues"), |local, row| local == row)?;
         let persons = merge(tx, "persons", of("persons"), agrees_person)?;
         let teams = merge(tx, "teams", of("teams"), |local, row| local == row)?;
-        let members = merge_members(tx, of("team_members"))?;
+        let (members, renumbered) = merge_members(tx, of("team_members"))?;
         let competitions = merge(tx, "competitions", of("competitions"), |l, r| l == r)?;
         let mut imported = Imported {
             kind,
@@ -968,6 +990,7 @@ pub(crate) fn merge_staged(
             matches_here: 0,
             training: TrainingMerged::default(),
             back: Back::default(),
+            renumbered,
         };
         archive_assets::adopt(tx, &staged, &images, db.ids())?;
         for m in of("matches") {
@@ -1207,9 +1230,14 @@ pub(crate) fn update(tx: &Connection, table: &str, row: &Row) -> Result<(), Stri
 
 /// The members of the teams: the missing ones added, the others as they
 /// are here. A person removed from the registry here is in no team (D16).
-fn merge_members(tx: &Connection, rows: &[Row]) -> Result<Merged, AppError> {
+/// One added whose number someone here has takes the first free one; two
+/// with the same number in the archive (one after the other in the season)
+/// stay as they are.
+fn merge_members(tx: &Connection, rows: &[Row]) -> Result<(Merged, Vec<Renumbered>), AppError> {
     let known = columns(tx, "team_members")?;
-    rows.iter().try_fold(Merged::default(), |merged, row| {
+    let mut shirts = Shirts::read(tx, rows)?;
+    let mut renumbered = vec![];
+    let mut add = |merged: Merged, row: &Row| -> Result<Merged, AppError> {
         let fields = |r: &Row| ["number", "role", "deleted"].map(|c| r.get(c).cloned());
         match local(tx, "team_members", row)? {
             Some(l) if fields(&l) == fields(row) => Ok(Merged {
@@ -1233,6 +1261,15 @@ fn merge_members(tx: &Connection, rows: &[Row]) -> Result<Merged, AppError> {
                 if erased {
                     row.insert("deleted".into(), Json::from(1));
                 }
+                if let Some((from, to)) = shirts.change(&row) {
+                    row.insert("number".into(), Json::from(to));
+                    let name = tx
+                        .query_row("SELECT name FROM persons WHERE id = ?1", [person], |r| {
+                            r.get(0)
+                        })
+                        .map_err(sqlite)?;
+                    renumbered.push(Renumbered { name, from, to });
+                }
                 insert(tx, "team_members", &known, &row)
                     .map_err(|e| AppError::IO(IOError::Msg(e)))?;
                 Ok(Merged {
@@ -1241,15 +1278,65 @@ fn merge_members(tx: &Connection, rows: &[Row]) -> Result<Merged, AppError> {
                 })
             }
         }
-    })
+    };
+    let merged = rows.iter().try_fold(Merged::default(), &mut add)?;
+    Ok((merged, renumbered))
+}
+
+/// The numbers of the teams of an archive, by team.
+struct Shirts {
+    /// of the players here before the import
+    here: HashMap<String, HashSet<u8>>,
+    /// those, the ones of the archive and the ones given
+    used: HashMap<String, HashSet<u8>>,
+}
+
+impl Shirts {
+    fn read(tx: &Connection, rows: &[Row]) -> Result<Self, AppError> {
+        let mut here: HashMap<String, HashSet<u8>> = HashMap::new();
+        let mut used: HashMap<String, HashSet<u8>> = HashMap::new();
+        for row in rows.iter().filter(|row| !deleted(row)) {
+            let team = text(row, "team_id").unwrap_or_default().to_string();
+            if !here.contains_key(&team) {
+                let numbers: HashSet<u8> = tx
+                    .prepare("SELECT number FROM team_members WHERE team_id = ?1 AND deleted = 0")
+                    .and_then(|mut statement| statement.query_map([&team], |r| r.get(0))?.collect())
+                    .map_err(sqlite)?;
+                used.insert(team.clone(), numbers.clone());
+                here.insert(team.clone(), numbers);
+            }
+            used.entry(team).or_default().extend(number(row));
+        }
+        Ok(Self { here, used })
+    }
+
+    /// The number of the player to add and the one to give instead, the
+    /// first free from 1 (0 the last), when someone here has it; none when
+    /// all are taken.
+    fn change(&mut self, row: &Row) -> Option<(u8, u8)> {
+        let team = text(row, "team_id")?;
+        let from = number(row).filter(|_| !deleted(row))?;
+        self.here.get(team)?.get(&from)?;
+        let used = self.used.get_mut(team)?;
+        let to = (1..=99).chain([0]).find(|n| !used.contains(n))?;
+        used.insert(to);
+        Some((from, to))
+    }
+}
+
+fn number(member: &Row) -> Option<u8> {
+    member
+        .get("number")
+        .and_then(Json::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
 }
 
 /// The match added with its rows, unless it's here (by id, or by where it
 /// was before the database): whether it's added. One removed here comes
-/// back when the archive has it as it was (but the ids of the events: an
-/// archive of a version before gives them new). One `hidden` before with
-/// its team, seen now, is added too. Its row in the cache of the lists is
-/// written.
+/// back when the archive has it as it was (but the ids of the events: the
+/// versions before gave them at random to a match of an old archive). One
+/// `hidden` before with its team, seen now, is added too. Its row in the
+/// cache of the lists is written.
 fn merge_match<'a>(
     tx: &Transaction,
     staged: &Transaction,

@@ -671,54 +671,7 @@ impl MatchReader for SqliteMatchReader {
     }
 
     async fn played_on(&self, teams: &[Uuid], day: NaiveDate) -> Result<Vec<PlayedOn>, AppError> {
-        self.db.read(|tx| {
-            let mut statement = tx
-                .prepare(
-                    // not those of a removed team A: B can't change them, it
-                    // may import its own
-                    "SELECT id, team_a, team_b, start FROM matches
-                     WHERE deleted = 0 AND (team_a = ?1 OR team_b = ?1)
-                       AND team_a IN (SELECT id FROM teams WHERE deleted = 0)",
-                )
-                .map_err(sqlite)?;
-            let mut rows = vec![];
-            for team in teams {
-                let of_team = statement
-                    .query_map(params![Sql(*team)], |row| {
-                        Ok((
-                            row.get::<_, Sql<Uuid>>(0)?.0,
-                            row.get::<_, Sql<Uuid>>(1)?.0,
-                            row.get::<_, Option<Sql<Uuid>>>(2)?.map(|b| b.0),
-                            row.get::<_, Sql<DateTime<FixedOffset>>>(3)?.0,
-                        ))
-                    })
-                    .map_err(sqlite)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(sqlite)?;
-                rows.extend(of_team);
-            }
-            rows.sort_by_key(|(id, _, _, start)| (*start, *id));
-            rows.dedup_by_key(|(id, ..)| *id);
-            rows.into_iter()
-                .filter(|(.., start)| start.date_naive() == day)
-                .map(|(id, a, b, _)| {
-                    let team = read_team(tx, &a)?;
-                    Ok(self
-                        .entry(tx, &team, &id.to_string())
-                        .ok()
-                        .and_then(|(m, _)| {
-                            m.set_scores().ok().map(|scores| PlayedOn {
-                                id: m.id.clone(),
-                                team_a: a,
-                                team_b: b,
-                                names: (team.name.clone(), m.opponent.clone()),
-                                scores,
-                            })
-                        }))
-                })
-                .filter_map(Result::transpose)
-                .collect()
-        })
+        self.db.read(|tx| played_on(tx, teams, day, &self.language))
     }
 
     async fn exists(&self, team: &TeamEntry, match_id: &str) -> Result<bool, AppError> {
@@ -736,6 +689,60 @@ impl MatchReader for SqliteMatchReader {
             .map_err(sqlite)
         })
     }
+}
+
+/// See `MatchReader::played_on`.
+pub(crate) fn played_on(
+    tx: &Transaction,
+    teams: &[Uuid],
+    day: NaiveDate,
+    language: &Language,
+) -> Result<Vec<PlayedOn>, AppError> {
+    let mut statement = tx
+        .prepare(
+            // not those of a removed team A: B can't change them, it
+            // may import its own
+            "SELECT id, team_a, team_b, start FROM matches
+                     WHERE deleted = 0 AND (team_a = ?1 OR team_b = ?1)
+                       AND team_a IN (SELECT id FROM teams WHERE deleted = 0)",
+        )
+        .map_err(sqlite)?;
+    let mut rows = vec![];
+    for team in teams {
+        let of_team = statement
+            .query_map(params![Sql(*team)], |row| {
+                Ok((
+                    row.get::<_, Sql<Uuid>>(0)?.0,
+                    row.get::<_, Sql<Uuid>>(1)?.0,
+                    row.get::<_, Option<Sql<Uuid>>>(2)?.map(|b| b.0),
+                    row.get::<_, Sql<DateTime<FixedOffset>>>(3)?.0,
+                ))
+            })
+            .map_err(sqlite)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite)?;
+        rows.extend(of_team);
+    }
+    rows.sort_by_key(|(id, _, _, start)| (*start, *id));
+    rows.dedup_by_key(|(id, ..)| *id);
+    rows.into_iter()
+        .filter(|(.., start)| start.date_naive() == day)
+        .map(|(id, a, b, _)| {
+            let team = read_team(tx, &a)?;
+            Ok(replayed(tx, &team, &id.to_string(), language)
+                .ok()
+                .and_then(|(m, _)| {
+                    m.set_scores().ok().map(|scores| PlayedOn {
+                        id: m.id.clone(),
+                        team_a: a,
+                        team_b: b,
+                        names: (team.name.clone(), m.opponent.clone()),
+                        scores,
+                    })
+                }))
+        })
+        .filter_map(Result::transpose)
+        .collect()
 }
 
 pub struct SqliteMatchWriter(Database);
@@ -938,7 +945,7 @@ fn told(tx: &Transaction, row: Match) -> Result<(Match, Option<Competition>), Ap
 
 /// The roster of team B of the match, a team: `numbers` in place of the
 /// saved one, if that is still as `read` when given.
-fn write_roster_of_b(
+pub(crate) fn write_roster_of_b(
     tx: &Transaction,
     id: Uuid,
     read: Option<&[RosterNumber]>,
@@ -1115,6 +1122,63 @@ fn update_match(
     refresh(tx, id)
 }
 
+/// A new match with the id given (`MatchWriter::create`).
+pub(crate) fn create_match(
+    tx: &Transaction,
+    id: Uuid,
+    team: &TeamEntry,
+    input: MatchInput,
+    new_id: &NewId,
+    now: DateTime<Utc>,
+) -> Result<MatchEntry, AppError> {
+    let pending = input.roster.is_empty();
+    let m = MatchEntry {
+        source: Default::default(),
+        video_clock: false,
+        opponent: String::new(),
+        date: input.date,
+        id: id.to_string(),
+        team: team
+            .with_match_numbers(&input.numbers)
+            .with_roster(&input.roster),
+        home: input.home.is_a(),
+        max_substitutions: input.max_substitutions,
+        notes: input.notes,
+        roster: input.roster,
+        sets: vec![],
+    };
+    let (team_b, b) = saved_team_b(tx, team, &input.opponent, new_id, now)?;
+    let competition_id = saved_competition(tx, team, input.competition.as_ref(), new_id)?;
+    let teams: Vec<Uuid> = [Some(team.id), team_b.team_id()]
+        .into_iter()
+        .flatten()
+        .collect();
+    check_match(tx, &teams, input.date, None)?;
+    let rows = MatchRows::of(&m, id, team_b, None, new_id)?;
+    let rows = MatchRows {
+        row: Match {
+            home: input.home,
+            friendly: input.friendly,
+            competition_id,
+            stage: input.stage,
+            round: input.round,
+            scouting: input.scouting,
+            venue_id: input.venue_id,
+            ..rows.row
+        },
+        // `of` gives the whole team to a match without a roster
+        roster: match pending {
+            true => vec![],
+            false => rows.roster,
+        },
+        ..rows
+    };
+    insert_match(tx, &rows)?;
+    born_here(tx, id)?;
+    refresh(tx, id)?;
+    rows.entry(team, b.as_ref())
+}
+
 #[async_trait]
 impl MatchWriter for SqliteMatchWriter {
     /// A match with a new id: two matches against the same opponent on the
@@ -1123,55 +1187,8 @@ impl MatchWriter for SqliteMatchWriter {
     /// team (D9); empty, none yet (the call-ups to choose later).
     async fn create(&self, team: &TeamEntry, input: MatchInput) -> Result<MatchEntry, AppError> {
         let id = self.0.new_id();
-        let pending = input.roster.is_empty();
-        let m = MatchEntry {
-            source: Default::default(),
-            video_clock: false,
-            opponent: String::new(),
-            date: input.date,
-            id: id.to_string(),
-            team: team
-                .with_match_numbers(&input.numbers)
-                .with_roster(&input.roster),
-            home: input.home.is_a(),
-            max_substitutions: input.max_substitutions,
-            notes: input.notes,
-            roster: input.roster,
-            sets: vec![],
-        };
-        self.0.write(|tx| {
-            let (team_b, b) = saved_team_b(tx, team, &input.opponent, self.0.ids(), self.0.now())?;
-            let competition_id =
-                saved_competition(tx, team, input.competition.as_ref(), self.0.ids())?;
-            let teams: Vec<Uuid> = [Some(team.id), team_b.team_id()]
-                .into_iter()
-                .flatten()
-                .collect();
-            check_match(tx, &teams, input.date, None)?;
-            let rows = MatchRows::of(&m, id, team_b, None, self.0.ids())?;
-            let rows = MatchRows {
-                row: Match {
-                    home: input.home,
-                    friendly: input.friendly,
-                    competition_id,
-                    stage: input.stage,
-                    round: input.round,
-                    scouting: input.scouting,
-                    venue_id: input.venue_id,
-                    ..rows.row
-                },
-                // `of` gives the whole team to a match without a roster
-                roster: match pending {
-                    true => vec![],
-                    false => rows.roster,
-                },
-                ..rows
-            };
-            insert_match(tx, &rows)?;
-            born_here(tx, id)?;
-            refresh(tx, id)?;
-            rows.entry(team, b.as_ref())
-        })
+        self.0
+            .write(|tx| create_match(tx, id, team, input, self.0.ids(), self.0.now()))
     }
 
     async fn edit(&self, m: &MatchEntry, row: &Match, input: MatchInput) -> Result<(), AppError> {

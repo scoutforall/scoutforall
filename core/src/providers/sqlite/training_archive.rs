@@ -488,6 +488,7 @@ pub(crate) fn merge(
             matches_here: 0,
             training,
             back,
+            renumbered: vec![],
         })
     })
 }

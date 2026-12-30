@@ -435,6 +435,38 @@ fn rewrite(tx: &Transaction, rows: &SetRows, saved: &[Event]) -> Result<(), AppE
         })
 }
 
+/// The rows of set `a` of match `id`, with the start of B when it's scouted
+/// on both sides; an error when its touches don't replay.
+pub(crate) fn rows_of_sides(
+    id: Uuid,
+    max_substitutions: u8,
+    a: &SetEntry,
+    b: Option<&SetEntry>,
+    touches: &[(Side, EventEntry)],
+    new_id: &NewId,
+) -> Result<SetRows, AppError> {
+    let not_coherent = |reason: String| {
+        AppError::Match(MatchError::LoadSetError(format!(
+            "set {} of match {}: {reason}",
+            a.set_number, id
+        )))
+    };
+    match (b, touches.iter().all(|(side, _)| *side == Side::A)) {
+        (Some(b), _) => replay(a, b, touches, max_substitutions)
+            .map_err(|e| not_coherent(e.to_string()))
+            .and_then(|_| SetRows::of_both(a, b, touches, id, new_id)),
+        (None, true) => SetRows::of(
+            &SetEntry {
+                events: touches.iter().map(|(_, e)| e.clone()).collect(),
+                ..a.clone()
+            },
+            id,
+            new_id,
+        ),
+        (None, false) => Err(not_coherent("touches of B without its lineup".into())),
+    }
+}
+
 /// The first set of a match makes it of this device, wherever the match
 /// came from (one shared before it's played, scouted here); not a set of a
 /// match that has any, even removed.
@@ -639,26 +671,7 @@ impl SetWriter for SqliteSetWriter {
         touches: &[(Side, EventEntry)],
     ) -> Result<(), AppError> {
         let id = match_uuid(&m.id)?;
-        let not_coherent = |reason: String| {
-            AppError::Match(MatchError::LoadSetError(format!(
-                "set {} of match {}: {reason}",
-                a.set_number, m.id
-            )))
-        };
-        let rows = match (b, touches.iter().all(|(side, _)| *side == Side::A)) {
-            (Some(b), _) => replay(a, b, touches, m.max_substitutions)
-                .map_err(|e| not_coherent(e.to_string()))
-                .and_then(|_| SetRows::of_both(a, b, touches, id, self.db.ids())),
-            (None, true) => SetRows::of(
-                &SetEntry {
-                    events: touches.iter().map(|(_, e)| e.clone()).collect(),
-                    ..a.clone()
-                },
-                id,
-                self.db.ids(),
-            ),
-            (None, false) => Err(not_coherent("touches of B without its lineup".into())),
-        }?;
+        let rows = rows_of_sides(id, m.max_substitutions, a, b, touches, self.db.ids())?;
         self.db.write(|tx| {
             as_read(tx, id, a.set_number, read)?;
             about_to_write(tx, id, a.set_number)?;

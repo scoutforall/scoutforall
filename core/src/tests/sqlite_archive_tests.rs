@@ -22,8 +22,8 @@ pub(crate) mod tests {
                 Database,
                 archive::{
                     Back, Contacts, FORMAT, Imported, Kind, MANIFEST, Manifest, MatchPreview,
-                    Merged, Preview, Subject, TrainingMerged, export, export_with, import,
-                    manifest, preview,
+                    Merged, Preview, Renumbered, Subject, TrainingMerged, export, export_with,
+                    import, manifest, preview,
                 },
                 matches::{SqliteMatchReader, SqliteMatchWriter},
                 sets::SqliteSetWriter,
@@ -742,6 +742,7 @@ pub(crate) mod tests {
                 matches_here: 1,
                 training: Default::default(),
                 back: Default::default(),
+                renumbered: vec![],
             }
         );
         assert_eq!(rows(&s.db), before);
@@ -805,9 +806,49 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn where_it_was_tells_the_same_match() {
-        // two devices migrated the same folder: other ids, the same match
+        // two devices migrated the same folder: the same ids; one did it with
+        // a version that gave them at random: the same match all the same
         let one = migrated("v0.18.0").await;
         let two = migrated("v0.18.0").await;
+        let events = |db: &Database| -> String {
+            db.read(|tx| {
+                tx.query_row(
+                    "SELECT group_concat(id) FROM (SELECT id FROM events ORDER BY id)",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(crate::providers::sqlite::sqlite)
+            })
+            .unwrap()
+        };
+        assert_eq!(contents(&one).await, contents(&two).await);
+        assert_eq!(events(&one), events(&two));
+        two.write(|tx| {
+            tx.execute_batch("PRAGMA defer_foreign_keys = ON")
+                .map_err(crate::providers::sqlite::sqlite)?;
+            let tables: Vec<String> = tx
+                .prepare(
+                    "SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
+                     WHERE m.type = 'table' AND c.name = 'match_id'",
+                )
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            for (table, column) in [("matches", "id")]
+                .into_iter()
+                .chain(tables.iter().map(|t| (t.as_str(), "match_id")))
+            {
+                tx.execute(
+                    &format!("UPDATE {table} SET {column} = 'ffffffff' || substr({column}, 9)"),
+                    [],
+                )
+                .unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
         let (id, (_, matches)) = contents(&one).await.into_iter().next().unwrap();
         let m = Uuid::parse_str(&matches[0].id).unwrap();
         let (_, there) = contents(&two).await.remove(&id).unwrap();
@@ -911,7 +952,7 @@ pub(crate) mod tests {
             &en(),
         )
         .unwrap();
-        let add = |db: &Database, name: &str| {
+        let add = |db: &Database, name: &str, from: u8| {
             let db = db.clone();
             let name = name.to_string();
             let team = s.team.id;
@@ -920,15 +961,15 @@ pub(crate) mod tests {
                 let mut team = reader.read_single(&team).await.unwrap();
                 let mut player = players().remove(7);
                 player.name = name;
-                player.number = 50 + u8::try_from(team.players.len()).unwrap();
+                player.number = from + 2 * u8::try_from(team.players.len()).unwrap();
                 team.players.push(player);
                 SqliteTeamWriter::new(db).put(team.clone()).await.unwrap()
             }
         };
-        add(&s.db, "new there 1").await;
-        add(&s.db, "new there 2").await;
-        add(&other, "new here 1").await;
-        add(&other, "new here 2").await;
+        add(&s.db, "new there 1", 50).await;
+        add(&s.db, "new there 2", 50).await;
+        add(&other, "new here 1", 51).await;
+        add(&other, "new here 2", 51).await;
         let imported = import(
             &other,
             &export(&s.db, Subject::Team(s.team.id), crate::tests::clock::now()).unwrap(),
@@ -949,6 +990,88 @@ pub(crate) mod tests {
             .take(3)
             .collect();
         assert_eq!(names, ["new there 2", "new here 2", "new there 1"]);
+        assert_eq!(imported.renumbered, vec![]);
+    }
+
+    /// A player of the archive whose number someone here has: the first free
+    /// number in the team, told; who was here keeps theirs, and so do the
+    /// matches played. The same archive again changes nothing.
+    #[tokio::test]
+    async fn a_new_member_with_a_number_taken_gets_the_first_free_one() {
+        let s = scouted().await;
+        let archive = export(
+            &s.db,
+            Subject::TeamWithMatches(s.team.id),
+            crate::tests::clock::now(),
+        )
+        .unwrap();
+        // here the same team without its number 1, who played, whose
+        // number another has
+        let other = database();
+        let mine = PlayerEntry {
+            name: "Anna Huber".into(),
+            number: 1,
+            ..PlayerEntry::new(new_id())
+        };
+        SqliteTeamWriter::new(other.clone())
+            .save(TeamInput::New {
+                id: Some(s.team.id),
+                name: "Volley Club".into(),
+                year: 2025,
+                classification: None,
+                gender: None,
+                country: None,
+                players: vec![mine.clone()],
+            })
+            .await
+            .unwrap();
+        let imported = import(&other, &archive, &en()).unwrap();
+        // 2 and 8 are of players the archive has removed: free
+        assert_eq!(
+            imported.renumbered,
+            vec![Renumbered {
+                name: "player 1".into(),
+                from: 1,
+                to: 2
+            }]
+        );
+        let labels = crate::localization::labels(LanguageEnum::It);
+        let told = imported.summary(labels).unwrap();
+        assert!(
+            told.ends_with("Numeri di maglia già usati, cambiati: player 1 1 → 2."),
+            "{told}"
+        );
+        let team = SqliteTeamReader::new(other.clone())
+            .read_single(&s.team.id)
+            .await
+            .unwrap();
+        let number = |id: Uuid| team.find_player(id).unwrap().number;
+        assert_eq!((number(mine.id), number(s.ids[0])), (1, 2));
+        let mut active: Vec<u8> = team.active_players().iter().map(|p| p.number).collect();
+        active.sort();
+        assert_eq!(active, [1, 2, 3, 4, 5, 6, 7]);
+        let m = SqliteMatchReader::new(other.clone(), en())
+            .read_single(&team, &s.m.id)
+            .await
+            .unwrap();
+        assert_eq!(m.team.find_player(s.ids[0]).unwrap().number, 1);
+        let before = rows(&other);
+        let again = import(&other, &archive, &en()).unwrap();
+        assert_eq!(again.renumbered, vec![]);
+        assert_eq!(rows(&other), before);
+    }
+
+    /// Two of the archive with a number, one after the other in the season:
+    /// into a team that isn't here they stay as they are.
+    #[tokio::test]
+    async fn a_number_shared_in_the_archive_stays() {
+        let s = scouted().await;
+        execute(&s.db, "UPDATE team_members SET number = 3 WHERE number = 4");
+        let other = database();
+        let archive = export(&s.db, Subject::Team(s.team.id), crate::tests::clock::now()).unwrap();
+        let imported = import(&other, &archive, &en()).unwrap();
+        assert_eq!(imported.renumbered, vec![]);
+        assert_eq!(imported.members.added, 6);
     }
 
     #[tokio::test]
@@ -1303,6 +1426,7 @@ pub(crate) mod tests {
             matches_here: 0,
             training: TrainingMerged::default(),
             back: Default::default(),
+            renumbered: vec![],
         };
         assert_eq!(imported(Kind::Match).summary(EN), None);
         assert_eq!(
