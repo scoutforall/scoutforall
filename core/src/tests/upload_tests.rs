@@ -16,6 +16,7 @@ pub(crate) mod tests {
             sqlite::{
                 legacy_archive::{import_legacy_match, import_legacy_team},
                 queue::SqliteQueue,
+                rows::born_here,
                 upload::SqliteUploads,
             },
             team_reader::TeamReader,
@@ -226,6 +227,15 @@ pub(crate) mod tests {
                 ),
                 p,
             };
+            // from a file: not of this device, not queued
+            app.queue
+                .enqueue(team.id, m.id.clone(), crate::tests::clock::now())
+                .await
+                .unwrap();
+            assert_eq!(app.queued().await, vec![]);
+            // as scouted here
+            let id = Uuid::parse_str(&m.id).unwrap();
+            app.p.db.write(|tx| born_here(tx, id)).unwrap();
             app.queue
                 .enqueue(team.id, m.id.clone(), crate::tests::clock::now())
                 .await

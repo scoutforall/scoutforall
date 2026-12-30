@@ -17,7 +17,7 @@ use crate::{
     providers::sqlite::{
         Database, free_id,
         matches::{create_match, played_on, replayed, write_roster_of_b},
-        rows::{insert_event, write_player, write_set, write_team},
+        rows::{born_here, insert_event, write_player, write_set, write_team},
         sets::rows_of_sides,
         sqlite,
         summary::refresh,
@@ -118,6 +118,7 @@ pub(crate) fn save(
             update_row(tx, "matches", id, &[("venue_id", &Sql(venue.id))])?;
         }
         write_sets(tx, id, plan, db.ids())?;
+        born_here(tx, id)?;
         if opponent.team().is_some() {
             write_roster_of_b(tx, id, None, &plan.roster_b)?;
         }

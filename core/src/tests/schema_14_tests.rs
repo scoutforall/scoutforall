@@ -657,13 +657,14 @@ mod tests {
         count(db, "SELECT count(*) FROM matches_born_here")
     }
 
-    /// Made here: of this device. From a file: not, even corrected here;
-    /// unless it came without sets and it's scouted here.
+    /// Scouted here: of this device, not just created here. From a file:
+    /// not, even corrected here; unless it came without sets and it's
+    /// scouted here.
     #[tokio::test]
     async fn a_match_is_of_the_device_that_scouts_it() {
         let p = Sqlite::new();
         let (a, _, m) = match_of(&p).await;
-        assert_eq!(born_here(&p.db), 1);
+        assert_eq!(born_here(&p.db), 0);
         let archive =
             |db: &Database| export(db, Subject::Match(uuid(&m.id)), clock::now()).unwrap();
         let empty = archive(&p.db);

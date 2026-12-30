@@ -513,7 +513,8 @@ mod tests {
     /// The queue reads back in its order, a match that keeps failing last.
     #[tokio::test]
     async fn the_upload_queue_keeps_its_order() {
-        let p = sqlite(&database());
+        let db = database();
+        let p = sqlite(&db);
         assert!(p.queue_reader.load().await.unwrap().is_empty());
         let (team, first) = scouted_match(&p).await;
         let second = p
@@ -535,6 +536,11 @@ mod tests {
         queue.enqueue(team.id, first.id.clone(), crate::tests::clock::now());
         queue.enqueue(team.id, second.id.clone(), crate::tests::clock::now());
         queue.mark_retry(&team.id, &first.id);
+        // the second has no set yet: as if it had been scouted here
+        execute(
+            &db,
+            &format!("INSERT INTO matches_born_here VALUES ('{}')", second.id),
+        );
         p.queue_writer.save(&queue).await.unwrap();
         let read = p.queue_reader.load().await.unwrap();
         let pending: Vec<(Uuid, &str, u8)> = read

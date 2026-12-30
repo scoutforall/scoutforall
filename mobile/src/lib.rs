@@ -14121,6 +14121,33 @@ pub(crate) mod tests {
         assert_eq!(queued(&dir), vec![(m, 0)]);
     }
 
+    /// A match that came from a file is sent by who scouted it: never from
+    /// here, not even corrected. One waiting already goes.
+    #[test]
+    fn a_correction_of_a_match_from_a_file_is_not_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        app.accept_terms().unwrap();
+        let (team, m) = won_match(&app);
+        let correct = |app: &Scout4All| {
+            let correction = app.correction(team.clone(), m.clone(), 1, 0).unwrap();
+            app.save_correction(correction).unwrap();
+        };
+        sql(
+            &dir,
+            "DELETE FROM upload_queue; DELETE FROM matches_born_here",
+        );
+        correct(&app);
+        assert_eq!(queued(&dir), vec![]);
+        // of a version before this one, waiting for the network
+        sql(
+            &dir,
+            &format!("INSERT INTO upload_queue VALUES ('{m}', 0, 1, 3)"),
+        );
+        correct(&app);
+        assert_eq!(queued(&dir), vec![(m.clone(), 3)]);
+    }
+
     /// The match over while the correction was open: queued again too.
     #[test]
     fn a_correction_open_since_before_the_end_queues_the_match() {

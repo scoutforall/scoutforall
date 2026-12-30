@@ -10,6 +10,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use rusqlite::params;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 /// The upload queue: the team of a match is its team A. The matches of a
@@ -55,6 +56,10 @@ impl QueueReader for SqliteQueue {
 impl QueueWriter for SqliteQueue {
     /// In place of what was read of it, in its order: a match it never
     /// told of (of a team removed then, or queued since) stays after it.
+    ///
+    /// Only the matches of this device join it (`matches_born_here`): one
+    /// that came from a file, even corrected here, is sent by who scouted
+    /// it. What waits already stays, wherever it comes from.
     async fn save(&self, queue: &UploadQueue) -> Result<(), AppError> {
         let pending = queue
             .pending()
@@ -79,12 +84,22 @@ impl QueueWriter for SqliteQueue {
                         .collect::<Result<_, _>>()
                 })
                 .map_err(sqlite)?;
+            let here: HashSet<Uuid> = tx
+                .prepare("SELECT match_id FROM matches_born_here")
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([], |r| r.get::<_, Sql<Uuid>>(0).map(|id| id.0))?
+                        .collect::<Result<_, _>>()
+                })
+                .map_err(sqlite)?;
+            let before: HashSet<Uuid> = saved.iter().map(|(id, ..)| *id).collect();
             let waiting = saved.into_iter().filter(|(id, ..)| {
                 !read.contains(id) && !pending.iter().any(|(other, _)| other == id)
             });
             tx.execute("DELETE FROM upload_queue", []).map_err(sqlite)?;
             pending
                 .iter()
+                .filter(|(id, _)| before.contains(id) || here.contains(id))
                 .map(|(id, p)| (*id, p.queued_at, i64::from(p.retry_count)))
                 .chain(waiting)
                 .zip(0_i64..)

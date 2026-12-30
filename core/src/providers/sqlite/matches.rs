@@ -18,9 +18,8 @@ use crate::{
             },
             not_found,
             rows::{
-                born_here, insert_match, live_team, match_ids, match_rows, matches_as_b,
-                matches_both, matches_scouted_as_b, team_row, unique_numbers, write_roster,
-                write_team,
+                insert_match, live_team, match_ids, match_rows, matches_as_b, matches_both,
+                matches_scouted_as_b, team_row, unique_numbers, write_roster, write_team,
             },
             sets::numbered,
             sqlite,
@@ -1122,7 +1121,9 @@ fn update_match(
     refresh(tx, id)
 }
 
-/// A new match with the id given (`MatchWriter::create`).
+/// A new match with the id given (`MatchWriter::create`). It's of this
+/// device from its first set (`first_scouted_here`), not before: who
+/// creates it may not be who scouts it.
 pub(crate) fn create_match(
     tx: &Transaction,
     id: Uuid,
@@ -1174,7 +1175,6 @@ pub(crate) fn create_match(
         ..rows
     };
     insert_match(tx, &rows)?;
-    born_here(tx, id)?;
     refresh(tx, id)?;
     rows.entry(team, b.as_ref())
 }
