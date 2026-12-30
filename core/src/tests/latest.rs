@@ -10,8 +10,9 @@ use crate::{
         sqlite::{matches::match_uuid, rows::set_rows, sets::SqliteSetWriter},
     },
     rally::Touches,
-    shapes::{r#match::MatchEntry, set::SetEntry, snapshot::EventEntry},
+    shapes::{enums::TeamSideEnum, r#match::MatchEntry, set::SetEntry, snapshot::EventEntry},
 };
+use uuid::Uuid;
 
 /// The set as saved, held for its `SetRead`.
 struct Saved {
@@ -46,6 +47,35 @@ impl Saved {
 }
 
 impl SqliteSetWriter {
+    /// A set saved as an import does, whatever the one before it: `create`
+    /// wants it over.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn put(
+        &self,
+        m: &MatchEntry,
+        set_number: u8,
+        serving_team: TeamSideEnum,
+        positions: [Uuid; 6],
+        libero: Uuid,
+        fallback_libero: Option<Uuid>,
+        setter: Uuid,
+        events: Vec<EventEntry>,
+    ) -> Result<SetEntry, AppError> {
+        let set = SetEntry {
+            events,
+            ..SetEntry::new(
+                set_number,
+                serving_team,
+                positions,
+                libero,
+                fallback_libero,
+                setter,
+            )?
+        };
+        self.update(m, SetRead::Missing, &set).await?;
+        Ok(set)
+    }
+
     pub async fn append_event_now(
         &self,
         m: &MatchEntry,

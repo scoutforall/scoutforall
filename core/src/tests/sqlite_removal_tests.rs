@@ -720,6 +720,7 @@ mod tests {
             assert_eq!(back.pending().len(), queued.pending().len());
 
             p.team_writer.remove(&a.id).await.unwrap();
+            assert!(p.matches.removable(&b).unwrap().contains(&m.id));
             p.match_writer.remove(&b.id, &m.id).await.unwrap();
             assert!(told(&p, &b).await.0.iter().all(|l| l.summary.id != m.id));
         }
@@ -770,6 +771,16 @@ mod tests {
                 .await
                 .unwrap()
         };
+        // the first over, or there's no second
+        loop {
+            let first = &p.matches.read_single(&a, &m.id).await.unwrap().sets[0];
+            let now = first.compute_snapshot(m.max_substitutions).unwrap();
+            if now.get_set_winner(1).is_some() {
+                break;
+            }
+            let point = their_error();
+            p.set_writer.append_event_now(&m, 1, &point).await.unwrap();
+        }
         make(2, vec![serve(ids[0]), their_error()]).await;
         let whole = p.matches.read_single(&a, &m.id).await.unwrap();
         let before = untouched(&p.db);
@@ -1149,7 +1160,7 @@ mod tests {
     /// A match is one for both teams (D2): either removes it, and
     /// its video is no longer read; a team that doesn't play it doesn't.
     #[tokio::test]
-    async fn either_team_removes_a_match() {
+    async fn team_a_removes_a_match() {
         let p = providers();
         let a = team(&p, "A", players("a")).await;
         let b = team(&p, "B", players("b")).await;
@@ -1160,7 +1171,12 @@ mod tests {
         let before = state(&p.db);
         p.match_writer.remove(&c.id, &m.id).await.unwrap();
         assert_eq!(state(&p.db), before);
-        p.match_writer.remove(&b.id, &m.id).await.unwrap();
+        // B leaves it to A, as long as A is there
+        assert!(p.match_writer.remove(&b.id, &m.id).await.is_err());
+        assert_eq!(state(&p.db), before);
+        assert!(p.matches.removable(&b).unwrap().is_empty());
+        assert!(p.matches.removable(&a).unwrap().contains(&m.id));
+        p.match_writer.remove(&a.id, &m.id).await.unwrap();
         assert!(p.matches.read_all(&a).await.unwrap().is_empty());
         assert_eq!(video_rows(&p.db), (1, 1, 1), "it stays with the match");
         assert!(p.videos.read(&a.id, &m.id).await.is_err());

@@ -426,7 +426,7 @@ pub(crate) mod tests {
         let m = create("Cortona Volley").await.unwrap();
         let gone = create("Removed Volley").await.unwrap();
         for set in [1, 2] {
-            sets.create(
+            sets.put(
                 &m,
                 set,
                 TeamSideEnum::Us,
@@ -438,8 +438,11 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+            // undone before the second starts
+            if set == 1 {
+                sets.remove_last_event_now(&m, 1).await.unwrap();
+            }
         }
-        sets.remove_last_event_now(&m, 1).await.unwrap();
         sets.remove(&m, 2).await.unwrap();
         matches.remove(&team.id, &gone.id).await.unwrap();
         teams.remove_player(ids[1], &mut team).await.unwrap();

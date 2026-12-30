@@ -166,7 +166,7 @@ mod tests {
             .await
             .unwrap();
         p.set_writer
-            .create(
+            .put(
                 &m,
                 1,
                 TeamSideEnum::Us,
@@ -294,7 +294,7 @@ mod tests {
         let ids: Vec<Uuid> = team.players.iter().map(|p| p.id).collect();
         let again = p
             .set_writer
-            .create(
+            .put(
                 &m,
                 1,
                 TeamSideEnum::Them,
@@ -308,7 +308,7 @@ mod tests {
             .unwrap();
         assert_eq!(p.set_reader.read_all(&m).await.unwrap(), vec![again],);
         // not twice
-        let twice = p.set_writer.create(
+        let twice = p.set_writer.put(
             &m,
             1,
             TeamSideEnum::Them,
@@ -952,7 +952,7 @@ mod tests {
                     .await
                     .unwrap();
                 p.set_writer
-                    .create(
+                    .put(
                         &m,
                         1,
                         TeamSideEnum::Us,
@@ -1148,7 +1148,7 @@ mod tests {
         let (team, m) = scouted_match(&p).await;
         let ids: Vec<Uuid> = team.players.iter().map(|p| p.id).collect();
         p.set_writer
-            .create(
+            .put(
                 &m,
                 2,
                 TeamSideEnum::Them,

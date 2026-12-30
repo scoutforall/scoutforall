@@ -1076,11 +1076,15 @@ pub enum MatchListing {
         /// team A, when the team is B of a match scouted from A's side
         /// only: the result as B sees it, nothing to scout from here
         scouted_by: Option<String>,
+        /// by this team: B leaves it to A, unless A is removed
+        deletable: bool,
     },
     Unreadable {
         folder: String,
         /// why, when it's known: e.g. a set this version doesn't replay
         reason: Option<String>,
+        /// as of a match that can be read
+        deletable: bool,
     },
 }
 
@@ -4880,6 +4884,7 @@ impl Scout4All {
     /// recent first, then the unreadable ones.
     pub fn matches(&self, team_id: String) -> Result<Vec<MatchListing>, MobileError> {
         let team = self.read_team(&team_id)?;
+        let removable = self.match_reader.removable(&team)?;
         Ok(self
             .runtime
             .block_on(self.match_reader.played(&team))?
@@ -4891,6 +4896,7 @@ impl Scout4All {
                 }) => MatchListing::Match {
                     standing: m.standing().into(),
                     date: m.date.to_rfc3339(),
+                    deletable: removable.contains(&m.id),
                     id: m.id,
                     opponent: m.opponent,
                     opponent_team: m.opponent_team.map(|b| b.to_string()),
@@ -4900,6 +4906,7 @@ impl Scout4All {
                     scouted_by: scouted_by.map(|a| a.to_string()),
                 },
                 Err(unreadable) => MatchListing::Unreadable {
+                    deletable: removable.contains(&unreadable.id),
                     folder: unreadable.id,
                     reason: unreadable.reason,
                 },
@@ -5409,7 +5416,11 @@ impl Scout4All {
         saved?;
         // as the TUI: a finished match is uploaded again with the events
         // corrected (the set ends as it did)
-        let m = &correction.current_match;
+        // the match as it is now: it may have ended with the correction open
+        let m = &self.read_match(
+            &correction.current_match.team.id.to_string(),
+            &correction.current_match.id,
+        )?;
         if m.get_status().is_ok_and(|status| status.match_finished) {
             self.runtime.block_on(self.finished_matches().finished(
                 m.team.id,
@@ -9157,6 +9168,7 @@ pub(crate) mod tests {
                     lost: 0,
                     standing: MatchStanding::ToPlay,
                     scouted_by: None,
+                    deletable: true,
                 },
                 MatchListing::Match {
                     id: ids[0].clone(),
@@ -9168,10 +9180,12 @@ pub(crate) mod tests {
                     lost: 0,
                     standing: MatchStanding::ToPlay,
                     scouted_by: None,
+                    deletable: true,
                 },
                 MatchListing::Unreadable {
                     folder: ids[2].clone(),
                     reason: None,
+                    deletable: true,
                 },
             ]
         );
@@ -10009,6 +10023,33 @@ pub(crate) mod tests {
         }
     }
 
+    /// The last point of a set isn't undone once the next set is started,
+    /// nor the next set started once it's undone: never two in progress.
+    #[test]
+    fn there_are_never_two_sets_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        let (team, m) = match_with_a_set(&app);
+        let sets = || -> Vec<(u8, u8, bool)> {
+            let sets = app.match_details(team.clone(), m.clone()).unwrap().sets;
+            sets.iter().map(|s| (s.number, s.us, s.over)).collect()
+        };
+        let session = started_set(&app, &team, &m);
+        for _ in 0..25 {
+            session.choose_eval(EvalEnum::Perfect).unwrap();
+        }
+        assert_eq!(sets(), vec![(1, 25, true)]);
+        let start = ready_set(&app, &team, &m);
+        session.undo().unwrap();
+        assert!(app.start_set(start).is_err());
+        assert_eq!(sets(), vec![(1, 24, false)]);
+        session.choose_eval(EvalEnum::Perfect).unwrap();
+        assert_eq!(sets(), vec![(1, 25, true)]);
+        app.start_set(ready_set(&app, &team, &m)).unwrap();
+        assert!(session.undo().is_err());
+        assert_eq!(sets(), vec![(1, 25, true), (2, 0, false)]);
+    }
+
     /// Only the case of the name of the removed B changed in the form: it's
     /// still B, back in the match with its team.
     #[test]
@@ -10213,6 +10254,12 @@ pub(crate) mod tests {
     }
 
     fn started_set(app: &Scout4All, team: &str, m: &str) -> Arc<Scouting> {
+        app.start_set(ready_set(app, team, m)).unwrap();
+        app.scouting(team.into(), m.into()).unwrap()
+    }
+
+    /// The next set, ready to start.
+    fn ready_set(app: &Scout4All, team: &str, m: &str) -> Arc<SetStart> {
         let ids: Vec<String> = app
             .team(team.into())
             .unwrap()
@@ -10227,8 +10274,7 @@ pub(crate) mod tests {
         }
         start.choose_setter(Some(ids[0].clone())).unwrap();
         start.choose_libero(Some(ids[6].clone())).unwrap();
-        app.start_set(start).unwrap();
-        app.scouting(team.into(), m.into()).unwrap()
+        start
     }
 
     /// A match against a team of seven scouted on both sides, its first set
@@ -10775,6 +10821,7 @@ pub(crate) mod tests {
             vec![MatchListing::Unreadable {
                 folder: m,
                 reason: Some("set 1, row 2: OF after S/ isn't valid in this version".into()),
+                deletable: true,
             }]
         );
     }
@@ -13251,6 +13298,22 @@ pub(crate) mod tests {
         // sent in the meantime
         sql(&dir, "DELETE FROM upload_queue");
         let correction = app.correction(team, m.clone(), 1, 0).unwrap();
+        app.save_correction(correction).unwrap();
+        assert_eq!(queued(&dir), vec![(m, 0)]);
+    }
+
+    /// The match over while the correction was open: queued again too.
+    #[test]
+    fn a_correction_open_since_before_the_end_queues_the_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(&dir, "it");
+        app.accept_terms().unwrap();
+        let (team, m) = won_match(&app);
+        // as before its end
+        sql(&dir, "UPDATE sets SET deleted = 1 WHERE number = 3");
+        sql(&dir, "DELETE FROM match_summary; DELETE FROM upload_queue");
+        let correction = app.correction(team, m.clone(), 1, 0).unwrap();
+        sql(&dir, "UPDATE sets SET deleted = 0");
         app.save_correction(correction).unwrap();
         assert_eq!(queued(&dir), vec![(m, 0)]);
     }

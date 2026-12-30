@@ -11,7 +11,6 @@ mod tests {
         providers::{
             match_reader::MatchReader,
             match_writer::MatchWriter,
-            set_writer::SetWriter,
             sqlite::{Database, matches::SqliteMatchReader, sets::SqliteSetWriter},
             team_writer::{TeamInput, TeamWriter},
         },
@@ -125,7 +124,7 @@ mod tests {
             .unwrap();
         let set_writer = Arc::new(p.set_writer);
         let set = set_writer
-            .create(
+            .put(
                 &m,
                 1,
                 TeamSideEnum::Us,
@@ -725,7 +724,7 @@ mod tests {
         // the next set as the last event of the one before
         m.sets.push(again.set().clone());
         let next = set_writer
-            .create(
+            .put(
                 &m,
                 2,
                 TeamSideEnum::Us,
@@ -1628,7 +1627,7 @@ mod tests {
         // set 2, we serve again: a serve error
         let set_writer = Arc::new(SqliteSetWriter::new(s.db.clone(), Language::default()));
         let set = set_writer
-            .create(
+            .put(
                 &m,
                 2,
                 TeamSideEnum::Us,
@@ -1829,7 +1828,7 @@ mod tests {
         m.sets.push(s.session.set().clone());
         let set_writer = Arc::new(SqliteSetWriter::new(s.db.clone(), Language::default()));
         let set = set_writer
-            .create(
+            .put(
                 &m,
                 2,
                 TeamSideEnum::Us,
@@ -1925,7 +1924,7 @@ mod tests {
         m.sets.push(s.session.set().clone());
         let set_writer = Arc::new(SqliteSetWriter::new(s.db.clone(), Language::default()));
         let set = set_writer
-            .create(
+            .put(
                 &m,
                 2,
                 TeamSideEnum::Them,

@@ -26,6 +26,7 @@ pub enum SetRead<'a> {
 /// The writes of a match removed are an error.
 #[async_trait]
 pub trait SetWriter {
+    /// Starts a set: an error while the one before it is in progress.
     async fn create(
         &self,
         m: &MatchEntry,
@@ -64,7 +65,7 @@ pub trait SetWriter {
     ) -> Result<(), AppError>;
 
     /// Removes the last touch of the set scouted on both sides, of
-    /// whichever side, and tells it.
+    /// whichever side, and tells it. An error once the next set is started.
     async fn remove_last_touch(
         &self,
         m: &MatchEntry,
@@ -72,6 +73,8 @@ pub trait SetWriter {
         read: SetRead<'_>,
     ) -> Result<Option<(Side, EventEntry)>, AppError>;
 
+    /// Removes the last event of A, and tells it. An error once the next
+    /// set is started.
     async fn remove_last_event(
         &self,
         m: &MatchEntry,

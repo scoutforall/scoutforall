@@ -311,6 +311,26 @@ impl SqliteMatchReader {
             .collect())
     }
 
+    /// The matches the team can remove: those it's A of, and those it's B
+    /// of once A is removed (`MatchWriter::remove`).
+    pub fn removable(&self, team: &TeamEntry) -> Result<HashSet<String>, AppError> {
+        self.db.read(|tx| {
+            tx.prepare(
+                "SELECT m.id FROM matches m JOIN teams a ON a.id = m.team_a
+                 WHERE m.deleted = 0
+                   AND (m.team_a = ?1 OR (m.team_b = ?1 AND a.deleted = 1))",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([Sql(team.id)], |r| {
+                        r.get::<_, Sql<Uuid>>(0).map(|id| id.0.to_string())
+                    })?
+                    .collect()
+            })
+            .map_err(sqlite)
+        })
+    }
+
     /// Every match the team plays, from its side, the most recent first,
     /// then the unreadable ones: those it's A of (`read_summaries`), and
     /// those it's B of, scouted from A's side only: A's summary seen by B,
@@ -1149,12 +1169,26 @@ impl MatchWriter for SqliteMatchWriter {
         })
     }
 
-    /// Marked removed, with what it has (D7), by either team: one match
-    /// for both (D2). Its video stays, not read, as long as the match is
+    /// Marked removed, with what it has (D7), by team A; by team B only
+    /// once A is removed (one match for both: D2). Its video stays, not read, as long as the match is
     /// removed.
     async fn remove(&self, team_id: &Uuid, match_id: &str) -> Result<(), AppError> {
         let id = match_uuid(match_id)?;
         self.0.write(|tx| {
+            let of_a: bool = tx
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM matches m JOIN teams a ON a.id = m.team_a
+                                    WHERE m.id = ?1 AND m.deleted = 0 AND m.team_b = ?2
+                                      AND a.id <> ?2 AND a.deleted = 0)",
+                    [Sql(id), Sql(*team_id)],
+                    |row| row.get(0),
+                )
+                .map_err(sqlite)?;
+            if of_a {
+                return Err(AppError::IO(IOError::Msg(format!(
+                    "match {id}: only its team A can remove it"
+                ))));
+            }
             let removed = tx
                 .execute(
                     "UPDATE matches SET deleted = 1

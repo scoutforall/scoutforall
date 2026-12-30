@@ -359,15 +359,15 @@ private fun MatchRow(m: MatchListing, onMatch: (String) -> Unit, onUnreadable: (
             }
         }
         // why, when it's known: e.g. a set this version doesn't replay
-        // a touch deletes it, once confirmed
+        // a touch deletes it, once confirmed: not one of B, left to A
         is MatchListing.Unreadable -> BoxRow(
-            onClick = { onUnreadable(m.folder) },
+            onClick = if (m.deletable) ({ onUnreadable(m.folder) }) else null,
             modifier = modifier,
             head = { Icon(painterResource(Level.ERROR.icon), contentDescription = null, Modifier.size(32.dp), tint = Level.ERROR.color) },
         ) {
             Text(stringResource(R.string.unreadable_match), style = MaterialTheme.typography.bodyLarge)
             Text(
-                listOfNotNull(m.folder, m.reason, stringResource(R.string.unreadable_match_delete)).joinToString("\n"),
+                listOfNotNull(m.folder, m.reason, stringResource(R.string.unreadable_match_delete).takeIf { m.deletable }).joinToString("\n"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = grey,
             )

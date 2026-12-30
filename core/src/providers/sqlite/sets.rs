@@ -165,6 +165,51 @@ fn as_read(
     }
 }
 
+/// An error when a set after this one is saved: with a touch undone this
+/// one would be in progress again, and there would be two.
+fn last_one(tx: &Transaction, match_id: Uuid, set_number: u8) -> Result<(), AppError> {
+    let later: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sets
+                            WHERE match_id = ?1 AND number > ?2 AND deleted = 0)",
+            params![Sql(match_id), set_number],
+            |row| row.get(0),
+        )
+        .map_err(sqlite)?;
+    match later {
+        false => Ok(()),
+        true => Err(AppError::Match(MatchError::SetChanged(format!(
+            "set {set_number} of match {match_id}: the next one is started"
+        )))),
+    }
+}
+
+/// An error when the set before this one is in progress: undone, maybe,
+/// since the start of this one was asked.
+fn after_one_over(
+    tx: &Transaction,
+    m: &MatchEntry,
+    match_id: Uuid,
+    set_number: u8,
+) -> Result<(), AppError> {
+    let sets = set_rows(tx, match_id)?;
+    let before = sets.iter().find(|s| s.row.number + 1 == set_number);
+    let over = match before {
+        None => true,
+        Some(set) => set
+            .sides(m.max_substitutions)?
+            .a
+            .get_set_winner(set.row.number)
+            .is_some(),
+    };
+    match over {
+        true => Ok(()),
+        false => Err(AppError::Match(MatchError::SetChanged(format!(
+            "set {set_number} of match {match_id}: the one before it is in progress"
+        )))),
+    }
+}
+
 /// What of a match says whether its sets can change.
 struct Teams {
     removed: bool,
@@ -440,6 +485,7 @@ impl SetWriter for SqliteSetWriter {
                 self.language.labels().match_already_exists.to_string(),
             ))),
             _ => {
+                after_one_over(tx, m, id, set_number)?;
                 about_to_write(tx, id, set_number)?;
                 write_set(tx, &rows)?;
                 append(tx, id, set_number, &set.events, self.db.ids())?;
@@ -462,6 +508,7 @@ impl SetWriter for SqliteSetWriter {
                 self.language.labels().match_already_exists.to_string(),
             ))),
             _ => {
+                after_one_over(tx, m, id, a.set_number)?;
                 about_to_write(tx, id, a.set_number)?;
                 write_set(tx, &rows)?;
                 refresh(tx, id)
@@ -529,6 +576,7 @@ impl SetWriter for SqliteSetWriter {
         self.db.write(|tx| {
             played(tx, id, set_number)?;
             as_read(tx, id, set_number, read)?;
+            last_one(tx, id, set_number)?;
             on_both(tx, id, set_number)?;
             let removed = events(tx, id, set_number)?
                 .pop()
@@ -550,6 +598,7 @@ impl SetWriter for SqliteSetWriter {
         self.db.write(|tx| {
             played(tx, id, set_number)?;
             as_read(tx, id, set_number, read)?;
+            last_one(tx, id, set_number)?;
             of_a_only(tx, id, set_number)?;
             upgrade(tx, id, set_number)?;
             let removed = events_of_a(tx, id, set_number)?

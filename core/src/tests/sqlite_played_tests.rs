@@ -343,7 +343,7 @@ mod tests {
         assert!(p.matches.played_as_b(&a, &m.id).unwrap().is_none());
         assert!(p.matches.played_as_b(&c, &m.id).unwrap().is_none());
         assert!(p.matches.played_as_b(&b, "not a match").unwrap().is_none());
-        p.match_writer.remove(&b.id, &m.id).await.unwrap();
+        p.match_writer.remove(&a.id, &m.id).await.unwrap();
         assert!(p.matches.played_as_b(&b, &m.id).unwrap().is_none());
         assert!(p.matches.played(&b).await.unwrap().is_empty());
         assert!(p.matches.played(&a).await.unwrap().is_empty());
