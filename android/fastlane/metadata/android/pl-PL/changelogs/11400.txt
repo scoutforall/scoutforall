@@ -1,0 +1,4 @@
+- Bezpieczniejsze zapisywanie: zapisywane jest tylko to, co zostało zmienione. Jeśli te same dane zmieniono w międzyczasie gdzie indziej, aplikacja o tym informuje i ich nie nadpisuje.
+- Import: jeśli numer koszulki nowego zawodnika jest już zajęty, otrzymuje on pierwszy wolny numer, a raport o tym informuje.
+- Zawodnicy są wyświetlani według numerów koszulek.
+- Poprawki i ulepszenia.

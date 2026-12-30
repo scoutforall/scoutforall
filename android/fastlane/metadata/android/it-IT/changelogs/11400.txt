@@ -1,0 +1,4 @@
+- Salvataggi più sicuri: viene salvato solo ciò che hai cambiato. Se nel frattempo lo stesso dato è stato modificato altrove, l'app te lo dice e non lo sovrascrive.
+- Importazione: se il numero di maglia di un nuovo giocatore è già usato, riceve il primo numero libero e il rapporto lo indica.
+- I giocatori sono elencati in ordine di maglia.
+- Correzioni e migliorie.

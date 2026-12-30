@@ -1,0 +1,4 @@
+- Salvamento mais seguro: só é salvo o que você alterou. Se o mesmo dado foi alterado em outro lugar nesse meio-tempo, o app avisa e não o sobrescreve.
+- Importação: se o número da camisa de um novo jogador já estiver em uso, ele recebe o primeiro número livre e o relatório informa isso.
+- Os jogadores são listados pela ordem do número da camisa.
+- Correções e melhorias.

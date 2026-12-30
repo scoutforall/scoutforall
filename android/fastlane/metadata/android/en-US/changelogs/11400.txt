@@ -1,0 +1,4 @@
+- Safer saving: only what you changed is saved. If the same data was changed elsewhere in the meantime, the app tells you and doesn't overwrite it.
+- Import: if the shirt number of a new player is already taken, they get the first free number and the report says so.
+- Players are listed in order of shirt number.
+- Fixes and improvements.
